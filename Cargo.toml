@@ -1,0 +1,9 @@
+[package]
+name = "rnscripter"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-2.1-only"
+description = "An independent NScripter-compatible visual novel runtime"
+
+[dependencies]
+encoding_rs = "0.8.35"

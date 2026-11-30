@@ -1,0 +1,961 @@
+// SPDX-License-Identifier: LGPL-2.1-only
+
+use std::collections::{BTreeMap, HashMap};
+use std::error::Error;
+use std::fmt;
+
+use crate::script::{Op, Program, TextWait, command};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Background {
+    Color([u8; 3]),
+    Image(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sprite {
+    pub image: String,
+    pub x: i32,
+    pub y: i32,
+    pub opacity: u8,
+    pub visible: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StandingPosition {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Effect {
+    pub kind: u16,
+    pub duration_ms: u32,
+    pub mask: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextWindow {
+    pub origin: [i32; 2],
+    pub grid: [i32; 2],
+    pub font_size: [i32; 2],
+    pub spacing: [i32; 2],
+    pub char_delay_ms: i32,
+    pub bold: bool,
+    pub shadow: bool,
+    pub surface: Background,
+    pub bounds: [i32; 4],
+}
+
+/// The published frame in script coordinates. Paint sprites from largest slot to smallest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scene {
+    pub background: Background,
+    pub sprites: BTreeMap<u16, Sprite>,
+    pub standing: BTreeMap<StandingPosition, String>,
+    pub text: String,
+    pub text_window: Option<TextWindow>,
+    pub text_cursor: [i32; 2],
+    pub effect: Option<Effect>,
+}
+
+impl Default for Scene {
+    fn default() -> Self {
+        Self {
+            background: Background::Color([0, 0, 0]),
+            sprites: BTreeMap::new(),
+            standing: BTreeMap::new(),
+            text: String::new(),
+            text_window: None,
+            text_cursor: [0, 0],
+            effect: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AudioEvent {
+    Bgm {
+        path: String,
+        repeat: bool,
+    },
+    StopBgm,
+    Wave {
+        channel: u16,
+        path: String,
+        repeat: bool,
+    },
+    StopWave {
+        channel: u16,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    Advance,
+    /// Zero-based index into the current choice list.
+    Choose(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Yield<'a> {
+    /// The instruction budget was consumed. Call `run` again to continue.
+    Budget,
+    Advance,
+    Choice(&'a [String]),
+    /// Resume once the caller's monotonic clock reaches this millisecond deadline.
+    Timer {
+        until_ms: u64,
+    },
+    End,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VmError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl fmt::Display for VmError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+impl Error for VmError {}
+
+enum Pause {
+    Advance {
+        clear_page: bool,
+    },
+    Choice {
+        options: Vec<String>,
+        targets: Vec<usize>,
+    },
+    Timer {
+        until_ms: u64,
+        skippable: bool,
+    },
+    End,
+}
+
+pub struct Vm<'a> {
+    program: &'a Program,
+    pc: usize,
+    calls: Vec<usize>,
+    numbers: HashMap<u16, i32>,
+    strings: HashMap<u16, String>,
+    number_aliases: HashMap<String, i32>,
+    string_aliases: HashMap<String, String>,
+    scene: Scene,
+    staged_background: Background,
+    staged_sprites: BTreeMap<u16, Sprite>,
+    staged_standing: BTreeMap<StandingPosition, String>,
+    effects: HashMap<u16, Effect>,
+    title: Option<String>,
+    archive_enabled: bool,
+    audio: Vec<AudioEvent>,
+    pause: Option<Pause>,
+    fault: Option<VmError>,
+}
+
+type Exec<T = ()> = Result<T, String>;
+
+impl<'a> Vm<'a> {
+    pub fn new(program: &'a Program) -> Self {
+        Self {
+            program,
+            pc: program
+                .labels
+                .get("define")
+                .or_else(|| program.labels.get("start"))
+                .copied()
+                .unwrap_or(0),
+            calls: Vec::new(),
+            numbers: HashMap::new(),
+            strings: HashMap::new(),
+            number_aliases: HashMap::new(),
+            string_aliases: HashMap::new(),
+            scene: Scene::default(),
+            staged_background: Background::Color([0; 3]),
+            staged_sprites: BTreeMap::new(),
+            staged_standing: BTreeMap::new(),
+            effects: HashMap::new(),
+            title: None,
+            archive_enabled: false,
+            audio: Vec::new(),
+            pause: None,
+            fault: None,
+        }
+    }
+
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    pub fn archive_enabled(&self) -> bool {
+        self.archive_enabled
+    }
+
+    pub fn take_audio(&mut self) -> Vec<AudioEvent> {
+        std::mem::take(&mut self.audio)
+    }
+
+    pub fn number(&self, slot: u16) -> i32 {
+        self.numbers.get(&slot).copied().unwrap_or(0)
+    }
+
+    pub fn string(&self, slot: u16) -> &str {
+        self.strings
+            .get(&slot)
+            .map(String::as_str)
+            .unwrap_or_default()
+    }
+
+    /// Advance up to `budget` instructions. An input is consumed only by an
+    /// already active pause; input and clocks are supplied by the caller.
+    pub fn run(
+        &mut self,
+        now_ms: u64,
+        input: Option<Input>,
+        budget: usize,
+    ) -> Result<Yield<'_>, VmError> {
+        if let Some(error) = &self.fault {
+            return Err(error.clone());
+        }
+        self.resume(now_ms, input);
+        for _ in 0..budget {
+            if self.pause.is_some() {
+                break;
+            }
+            let Some(located) = self.program.ops.get(self.pc) else {
+                self.pause = Some(Pause::End);
+                break;
+            };
+            self.pc += 1;
+            let result = match &located.op {
+                Op::Command { name, args } => self.execute(name, args, located.line, now_ms),
+                Op::Text { text, wait } => {
+                    self.scene.text.push_str(text);
+                    match wait {
+                        TextWait::None => self.scene.text.push('\n'),
+                        TextWait::Continue => {}
+                        TextWait::Click => self.pause = Some(Pause::Advance { clear_page: false }),
+                        TextWait::Page => self.pause = Some(Pause::Advance { clear_page: true }),
+                    }
+                    Ok(())
+                }
+            };
+            if let Err(message) = result {
+                let error = VmError {
+                    line: located.line,
+                    message,
+                };
+                self.fault = Some(error.clone());
+                return Err(error);
+            }
+        }
+        Ok(match &self.pause {
+            None => Yield::Budget,
+            Some(Pause::Advance { .. }) => Yield::Advance,
+            Some(Pause::Choice { options, .. }) => Yield::Choice(options),
+            Some(Pause::Timer { until_ms, .. }) => Yield::Timer {
+                until_ms: *until_ms,
+            },
+            Some(Pause::End) => Yield::End,
+        })
+    }
+
+    fn resume(&mut self, now_ms: u64, input: Option<Input>) {
+        match (&self.pause, input) {
+            (Some(Pause::Advance { clear_page }), Some(Input::Advance)) => {
+                if *clear_page {
+                    self.clear_text();
+                }
+            }
+            (Some(Pause::Choice { targets, .. }), Some(Input::Choose(index))) => {
+                let Some(target) = targets.get(index) else {
+                    return;
+                };
+                self.pc = *target;
+                self.clear_text();
+            }
+            (
+                Some(Pause::Timer {
+                    until_ms,
+                    skippable,
+                }),
+                _,
+            ) if now_ms >= *until_ms || (*skippable && input == Some(Input::Advance)) => {}
+            _ => return,
+        }
+        self.pause = None;
+    }
+
+    fn clear_text(&mut self) {
+        self.scene.text.clear();
+        self.scene.text_cursor = [0, 0];
+    }
+
+    fn execute(&mut self, name: &str, raw: &str, line: usize, now_ms: u64) -> Exec {
+        if name.eq_ignore_ascii_case("if") || name.eq_ignore_ascii_case("notif") {
+            return self.conditional(name, raw, line, now_ms);
+        }
+        let args = arguments(raw)?;
+        match name {
+            "game" => {
+                count(&args, 0, 0)?;
+                self.pc = self.label("*start")?;
+            }
+            "nsa" => {
+                count(&args, 0, 0)?;
+                self.archive_enabled = true;
+            }
+            "caption" => {
+                count(&args, 1, 1)?;
+                self.title = Some(self.string_expr(args[0])?);
+            }
+            "effect" => {
+                count(&args, 2, 4)?;
+                let tag = self.sprite_slot(args[0])?;
+                if !(2..=255).contains(&tag) {
+                    return Err("effect tag out of range".into());
+                }
+                let effect = self.effect_parameters(&args[1..])?;
+                self.effects.insert(tag, effect);
+            }
+            // This runtime does not open native menus or track global variables or backlog.
+            "rmenu" => {
+                if args.is_empty() || !args.len().is_multiple_of(2) {
+                    return Err("rmenu expects caption/action pairs".into());
+                }
+            }
+            "killmenu" | "rmode" => {
+                count(&args, 1, 1)?;
+                self.number_expr(args[0])?;
+            }
+            "defaultfont" => {
+                count(&args, 1, 1)?;
+                self.string_expr(args[0])?;
+            }
+            "globalon" | "lookbackflush" => count(&args, 0, 0)?,
+            "end" => {
+                count(&args, 0, 0)?;
+                self.pause = Some(Pause::End);
+            }
+            "goto" | "gosub" => {
+                count(&args, 1, 1)?;
+                let target = self.label(args[0])?;
+                if name == "gosub" {
+                    self.calls.push(self.pc);
+                }
+                self.pc = target;
+            }
+            "return" => {
+                count(&args, 0, 1)?;
+                let saved = self.calls.pop().ok_or("return without gosub")?;
+                self.pc = match args.first() {
+                    Some(label) => self.label(label)?,
+                    None => saved,
+                };
+            }
+            "numalias" | "stralias" => {
+                count(&args, 2, 2)?;
+                let alias = args[0];
+                if !valid_alias(alias) {
+                    return Err(format!("invalid alias {alias:?}"));
+                }
+                let alias = alias.to_ascii_lowercase();
+                if name == "numalias" {
+                    let value = self.number_expr(args[1])?;
+                    self.number_aliases.insert(alias, value);
+                } else {
+                    let value = self.string_expr(args[1])?;
+                    self.string_aliases.insert(alias, value);
+                }
+            }
+            "mov" => {
+                count(&args, 2, 2)?;
+                if args[0].starts_with('$') {
+                    let slot = self.slot(args[0], '$')?;
+                    let value = self.string_expr(args[1])?;
+                    self.strings.insert(slot, value);
+                } else {
+                    let slot = self.slot(args[0], '%')?;
+                    let value = self.number_expr(args[1])?;
+                    self.numbers.insert(slot, value);
+                }
+            }
+            "add" | "sub" | "mul" | "div" | "mod" | "inc" | "dec" => {
+                self.arithmetic(name, &args)?
+            }
+            "click" => {
+                count(&args, 0, 0)?;
+                self.pause = Some(Pause::Advance { clear_page: false });
+            }
+            "br" | "textclear" => {
+                count(&args, 0, 0)?;
+                if name == "br" {
+                    self.scene.text.push('\n');
+                } else {
+                    self.clear_text();
+                }
+            }
+            "select" => {
+                if args.is_empty() || !args.len().is_multiple_of(2) {
+                    return Err("select expects text and label pairs".into());
+                }
+                let mut options = Vec::new();
+                let mut targets = Vec::new();
+                for [caption, label] in args.as_chunks::<2>().0 {
+                    let caption = self.string_expr(caption)?;
+                    if !caption.is_empty() {
+                        options.push(caption);
+                        targets.push(self.label(label)?);
+                    }
+                }
+                if options.is_empty() {
+                    return Err("select has no visible choices".into());
+                }
+                self.pause = Some(Pause::Choice { options, targets });
+            }
+            "setwindow" => self.set_window(&args)?,
+            "locate" => {
+                count(&args, 2, 2)?;
+                self.scene.text_cursor = [self.number_expr(args[0])?, self.number_expr(args[1])?];
+            }
+            "bg" => {
+                count(&args, 2, 4)?;
+                let effect = self.effect(&args[1..])?;
+                self.staged_background = self.background(args[0])?;
+                self.staged_standing.clear();
+                self.publish(effect, now_ms);
+            }
+            "ld" => {
+                count(&args, 3, 5)?;
+                let position = standing_position(args[0])?;
+                let image = self.string_expr(args[1])?;
+                let effect = self.effect(&args[2..])?;
+                self.staged_standing.insert(position, image);
+                self.publish(effect, now_ms);
+            }
+            "cl" => {
+                count(&args, 2, 4)?;
+                let effect = self.effect(&args[1..])?;
+                if args[0].eq_ignore_ascii_case("a") {
+                    self.staged_standing.clear();
+                } else {
+                    self.staged_standing.remove(&standing_position(args[0])?);
+                }
+                self.publish(effect, now_ms);
+            }
+            "lsp" | "lsph" => {
+                count(&args, 4, 5)?;
+                let slot = self.sprite_slot(args[0])?;
+                let sprite = Sprite {
+                    image: self.string_expr(args[1])?,
+                    x: self.number_expr(args[2])?,
+                    y: self.number_expr(args[3])?,
+                    opacity: self.opacity(args.get(4).copied())?,
+                    visible: name == "lsp",
+                };
+                self.staged_sprites.insert(slot, sprite);
+            }
+            "csp" => {
+                count(&args, 1, 1)?;
+                let slot = self.number_expr(args[0])?;
+                if slot == -1 {
+                    self.staged_sprites.clear();
+                } else {
+                    let slot = u16::try_from(slot).map_err(|_| "invalid sprite slot")?;
+                    self.staged_sprites.remove(&slot);
+                }
+            }
+            "vsp" => {
+                count(&args, 2, 2)?;
+                let slot = self.sprite_slot(args[0])?;
+                let visible = self.number_expr(args[1])? != 0;
+                if let Some(sprite) = self.staged_sprites.get_mut(&slot) {
+                    sprite.visible = visible;
+                }
+            }
+            "print" => {
+                count(&args, 1, 3)?;
+                let effect = self.effect(&args)?;
+                self.publish(effect, now_ms);
+            }
+            "wait" | "delay" => {
+                count(&args, 1, 1)?;
+                let ms = self.number_expr(args[0])?;
+                if ms > 0 {
+                    self.pause = Some(Pause::Timer {
+                        until_ms: now_ms.saturating_add(ms as u64),
+                        skippable: name == "delay",
+                    });
+                }
+            }
+            "bgm" | "bgmonce" | "play" | "playonce" => {
+                count(&args, 1, 1)?;
+                self.audio.push(AudioEvent::Bgm {
+                    path: self.string_expr(args[0])?,
+                    repeat: matches!(name, "bgm" | "play"),
+                });
+            }
+            "bgmstop" | "playstop" => {
+                count(&args, 0, 0)?;
+                self.audio.push(AudioEvent::StopBgm);
+            }
+            "dwave" | "dwaveloop" => {
+                count(&args, 2, 2)?;
+                self.audio.push(AudioEvent::Wave {
+                    channel: self.sprite_slot(args[0])?,
+                    path: self.string_expr(args[1])?,
+                    repeat: name == "dwaveloop",
+                });
+            }
+            "dwavestop" => {
+                count(&args, 1, 1)?;
+                self.audio.push(AudioEvent::StopWave {
+                    channel: self.sprite_slot(args[0])?,
+                });
+            }
+            _ => return Err(format!("unsupported command {name:?}")),
+        }
+        Ok(())
+    }
+
+    fn arithmetic(&mut self, name: &str, args: &[&str]) -> Exec {
+        if name == "add" && args.first().is_some_and(|arg| arg.starts_with('$')) {
+            count(args, 2, 2)?;
+            let slot = self.slot(args[0], '$')?;
+            let suffix = self.string_expr(args[1])?;
+            self.strings.entry(slot).or_default().push_str(&suffix);
+            return Ok(());
+        }
+        let unary = matches!(name, "inc" | "dec");
+        let len = if unary { 1 } else { 2 };
+        count(args, len, len)?;
+        let slot = self.slot(args[0], '%')?;
+        let a = self.number(slot);
+        let b = if unary { 1 } else { self.number_expr(args[1])? };
+        let value = match name {
+            "add" | "inc" => a.wrapping_add(b),
+            "sub" | "dec" => a.wrapping_sub(b),
+            "mul" => a.wrapping_mul(b),
+            "div" if b != 0 => a.wrapping_div(b),
+            "mod" if b != 0 => a.wrapping_rem(b),
+            _ => return Err("division by zero".into()),
+        };
+        self.numbers.insert(slot, value);
+        Ok(())
+    }
+
+    fn conditional(&mut self, name: &str, raw: &str, line: usize, now_ms: u64) -> Exec {
+        let mut rest = raw;
+        let mut comparison = self.comparison(rest)?;
+        let mut satisfied = comparison.0;
+        rest = comparison.1;
+        while let Some(next) = rest.strip_prefix('&') {
+            comparison = self.comparison(next.strip_prefix('&').unwrap_or(next))?;
+            satisfied &= comparison.0;
+            rest = comparison.1;
+        }
+        let (cmd, args) = command(rest);
+        if cmd.is_empty() {
+            return Err("condition requires an inline command".into());
+        }
+        if satisfied == (name == "if") {
+            if matches!(cmd.to_ascii_lowercase().as_str(), "if" | "notif") {
+                return Err("nested inline condition is unsupported".into());
+            }
+            self.execute(&cmd.to_ascii_lowercase(), args, line, now_ms)
+        } else {
+            while self
+                .program
+                .ops
+                .get(self.pc)
+                .is_some_and(|op| op.line == line)
+            {
+                self.pc += 1;
+            }
+            Ok(())
+        }
+    }
+
+    fn comparison<'b>(&self, input: &'b str) -> Exec<(bool, &'b str)> {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        let input = input.trim_start();
+        let is_string = matches!(input.as_bytes().first(), Some(b'"' | b'$'));
+        let left_end = if is_string {
+            string_end(input)?
+        } else {
+            NumberParser::parse(self, input)?.1
+        };
+        let left = input[..left_end].trim_end();
+        let rhs = input[left_end..].trim_start();
+        let (op, rhs) = [">=", "<=", "==", "!=", "<>", "=", ">", "<"]
+            .into_iter()
+            .find_map(|op| rhs.strip_prefix(op).map(|next| (op, next.trim_start())))
+            .ok_or("expected comparison operator")?;
+        let (ordering, consumed) = if is_string {
+            let end = string_end(rhs)?;
+            (
+                self.string_expr(left)?.cmp(&self.string_expr(&rhs[..end])?),
+                end,
+            )
+        } else {
+            let (right, end) = NumberParser::parse(self, rhs)?;
+            (self.number_expr(left)?.cmp(&right), end)
+        };
+        let matched = match op {
+            "=" | "==" => ordering == Equal,
+            "!=" | "<>" => ordering != Equal,
+            ">" => ordering == Greater,
+            "<" => ordering == Less,
+            ">=" => ordering != Less,
+            "<=" => ordering != Greater,
+            _ => unreachable!(),
+        };
+        Ok((matched, rhs[consumed..].trim_start()))
+    }
+
+    fn label(&self, name: &str) -> Exec<usize> {
+        let name = name.strip_prefix('*').ok_or("expected *label")?;
+        self.program
+            .labels
+            .get(&name.to_ascii_lowercase())
+            .copied()
+            .ok_or_else(|| format!("unknown label *{name}"))
+    }
+
+    fn slot(&self, value: &str, sigil: char) -> Exec<u16> {
+        let ident = value
+            .strip_prefix(sigil)
+            .ok_or_else(|| format!("expected {sigil} variable"))?;
+        let value = self.constant(ident)?;
+        u16::try_from(value).map_err(|_| "variable slot out of range".into())
+    }
+
+    fn constant(&self, name: &str) -> Exec<i32> {
+        name.parse::<i32>()
+            .ok()
+            .or_else(|| self.number_aliases.get(&name.to_ascii_lowercase()).copied())
+            .ok_or_else(|| format!("unknown number {name:?}"))
+    }
+
+    fn number_expr(&self, input: &str) -> Exec<i32> {
+        let (number, end) = NumberParser::parse(self, input)?;
+        if !input[end..].trim().is_empty() {
+            return Err(format!("unexpected text in expression {input:?}"));
+        }
+        Ok(number)
+    }
+
+    fn string_expr(&self, input: &str) -> Exec<String> {
+        let input = input.trim();
+        if input.starts_with('"') {
+            if string_end(input)? == input.len() {
+                return Ok(input[1..input.len() - 1].to_owned());
+            }
+            return Err(format!("invalid string {input:?}"));
+        }
+        if input.starts_with('$') {
+            return Ok(self.string(self.slot(input, '$')?).to_owned());
+        }
+        self.string_aliases
+            .get(&input.to_ascii_lowercase())
+            .cloned()
+            .ok_or_else(|| format!("unknown string {input:?}"))
+    }
+
+    fn background(&self, input: &str) -> Exec<Background> {
+        if let Some(color) = input.strip_prefix('#') {
+            if color.len() != 6 || !color.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(format!("invalid background color {input:?}"));
+            }
+            let rgb = u32::from_str_radix(color, 16).map_err(|e| e.to_string())?;
+            let [_, r, g, b] = rgb.to_be_bytes();
+            return Ok(Background::Color([r, g, b]));
+        }
+        match input {
+            "black" => Ok(Background::Color([0, 0, 0])),
+            "white" => Ok(Background::Color([255; 3])),
+            _ => Ok(Background::Image(self.string_expr(input)?)),
+        }
+    }
+
+    fn set_window(&mut self, args: &[&str]) -> Exec {
+        count(args, 14, 16)?;
+        let mut settings = [0; 11];
+        for (number, expression) in settings.iter_mut().zip(args) {
+            *number = self.number_expr(expression)?;
+        }
+        let [x, y, cols, rows, fw, fh, sx, sy, delay, bold, shadow] = settings;
+        let surface = self.background(args[11])?;
+        let x0 = self.number_expr(args[12])?;
+        let y0 = self.number_expr(args[13])?;
+        let bounds = match (&surface, args.len()) {
+            (Background::Color(_), 16) => [
+                x0,
+                y0,
+                self.number_expr(args[14])?,
+                self.number_expr(args[15])?,
+            ],
+            (Background::Image(_), 14) => [x0, y0, x0, y0],
+            _ => return Err("invalid geometry for text window surface".into()),
+        };
+        self.scene.text_window = Some(TextWindow {
+            origin: [x, y],
+            grid: [cols, rows],
+            font_size: [fw, fh],
+            spacing: [sx, sy],
+            char_delay_ms: delay,
+            bold: bold != 0,
+            shadow: shadow != 0,
+            surface,
+            bounds,
+        });
+        self.clear_text();
+        Ok(())
+    }
+
+    fn effect_parameters(&self, args: &[&str]) -> Exec<Effect> {
+        let kind = self.sprite_slot(args[0])?;
+        if !(1..=18).contains(&kind) {
+            return Err(format!("unsupported effect kind {kind}"));
+        }
+        let duration_ms = match (kind, args.get(1)) {
+            (1, _) | (_, None) => 0,
+            (_, Some(raw)) => {
+                u32::try_from(self.number_expr(raw)?).map_err(|_| "negative effect duration")?
+            }
+        };
+        let mask = args.get(2).map(|raw| self.string_expr(raw)).transpose()?;
+        Ok(Effect {
+            kind,
+            duration_ms,
+            mask,
+        })
+    }
+
+    fn effect(&self, args: &[&str]) -> Exec<Option<Effect>> {
+        if args.len() > 1 {
+            return self.effect_parameters(args).map(Some);
+        }
+        match self.sprite_slot(args[0])? {
+            0 => Ok(None),
+            1 => Ok(Some(Effect {
+                kind: 1,
+                duration_ms: 0,
+                mask: None,
+            })),
+            tag => self
+                .effects
+                .get(&tag)
+                .cloned()
+                .map(Some)
+                .ok_or_else(|| format!("unknown effect {tag}")),
+        }
+    }
+
+    fn publish(&mut self, effect: Option<Effect>, now_ms: u64) {
+        let Some(effect) = effect else { return };
+        if effect.duration_ms > 0 {
+            self.pause = Some(Pause::Timer {
+                until_ms: now_ms.saturating_add(u64::from(effect.duration_ms)),
+                skippable: false,
+            });
+        }
+        self.scene.background.clone_from(&self.staged_background);
+        self.scene.sprites.clone_from(&self.staged_sprites);
+        self.scene.standing.clone_from(&self.staged_standing);
+        self.scene.effect = Some(effect);
+    }
+
+    fn sprite_slot(&self, input: &str) -> Exec<u16> {
+        u16::try_from(self.number_expr(input)?).map_err(|_| "slot out of range".into())
+    }
+
+    fn opacity(&self, input: Option<&str>) -> Exec<u8> {
+        match input {
+            None => Ok(255),
+            Some(raw) => {
+                u8::try_from(self.number_expr(raw)?).map_err(|_| "opacity out of range".into())
+            }
+        }
+    }
+}
+
+fn standing_position(value: &str) -> Exec<StandingPosition> {
+    match value.to_ascii_lowercase().as_str() {
+        "l" => Ok(StandingPosition::Left),
+        "c" => Ok(StandingPosition::Center),
+        "r" => Ok(StandingPosition::Right),
+        _ => Err(format!("invalid standing picture position {value:?}")),
+    }
+}
+
+fn count(args: &[&str], min: usize, max: usize) -> Exec {
+    if (min..=max).contains(&args.len()) {
+        Ok(())
+    } else if min == max {
+        Err(format!("expected {min} arguments, got {}", args.len()))
+    } else {
+        Err(format!(
+            "expected {min} to {max} arguments, got {}",
+            args.len()
+        ))
+    }
+}
+
+fn arguments(raw: &str) -> Exec<Vec<&str>> {
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut start = 0;
+    let mut quoted = false;
+    let mut args = Vec::new();
+    for (index, byte) in raw.bytes().enumerate() {
+        match byte {
+            b'"' => quoted = !quoted,
+            b',' if !quoted => {
+                args.push(raw[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    if quoted {
+        return Err("unterminated string".into());
+    }
+    args.push(raw[start..].trim());
+    if args.contains(&"") {
+        return Err("missing argument".into());
+    }
+    Ok(args)
+}
+
+fn string_end(input: &str) -> Exec<usize> {
+    if let Some(quoted) = input.strip_prefix('"') {
+        return quoted
+            .find('"')
+            .map(|i| i + 2)
+            .ok_or_else(|| "unterminated string".into());
+    }
+    let len = input
+        .bytes()
+        .enumerate()
+        .take_while(|&(i, b)| ident_byte(b) || (i == 0 && b == b'$'))
+        .count();
+    if len == 0 {
+        Err("expected string".into())
+    } else {
+        Ok(len)
+    }
+}
+
+fn ident_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+fn valid_alias(value: &str) -> bool {
+    value
+        .as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && value.bytes().all(ident_byte)
+}
+
+struct NumberParser<'a, 'b, 'c> {
+    vm: &'a Vm<'b>,
+    input: &'c str,
+    offset: usize,
+}
+
+impl<'a, 'b, 'c> NumberParser<'a, 'b, 'c> {
+    fn parse(vm: &'a Vm<'b>, input: &'c str) -> Exec<(i32, usize)> {
+        let mut parser = Self {
+            vm,
+            input,
+            offset: 0,
+        };
+        let number = parser.expression(0, 0)?;
+        Ok((number, parser.offset))
+    }
+
+    fn expression(&mut self, precedence: u8, depth: u8) -> Exec<i32> {
+        if depth >= 64 {
+            return Err("expression nesting limit exceeded".into());
+        }
+        let mut lhs = match self.peek() {
+            Some(b'+') => {
+                self.offset += 1;
+                self.expression(3, depth + 1)?
+            }
+            Some(b'-') => {
+                self.offset += 1;
+                self.expression(3, depth + 1)?.wrapping_neg()
+            }
+            Some(b'(') => {
+                self.offset += 1;
+                let number = self.expression(0, depth + 1)?;
+                if self.peek() != Some(b')') {
+                    return Err("expected ')'".into());
+                }
+                self.offset += 1;
+                number
+            }
+            _ => self.atom()?,
+        };
+        while let Some(op) = self.peek() {
+            let next = match op {
+                b'+' | b'-' => 1,
+                b'*' | b'/' | b'%' => 2,
+                _ => break,
+            };
+            if next < precedence {
+                break;
+            }
+            self.offset += 1;
+            let rhs = self.expression(next + 1, depth + 1)?;
+            lhs = match op {
+                b'+' => lhs.wrapping_add(rhs),
+                b'-' => lhs.wrapping_sub(rhs),
+                b'*' => lhs.wrapping_mul(rhs),
+                b'/' if rhs != 0 => lhs.wrapping_div(rhs),
+                b'%' if rhs != 0 => lhs.wrapping_rem(rhs),
+                _ => return Err("division by zero".into()),
+            };
+        }
+        Ok(lhs)
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.offset += self.input[self.offset..]
+            .bytes()
+            .take_while(u8::is_ascii_whitespace)
+            .count();
+        self.input.as_bytes().get(self.offset).copied()
+    }
+
+    fn atom(&mut self) -> Exec<i32> {
+        let start = self.offset;
+        let var = self.peek() == Some(b'%');
+        self.offset += usize::from(var);
+        self.offset += self.input[self.offset..]
+            .bytes()
+            .take_while(|b| ident_byte(*b))
+            .count();
+        let token = &self.input[start..self.offset];
+        if var {
+            Ok(self.vm.number(self.vm.slot(token, '%')?))
+        } else {
+            self.vm.constant(token)
+        }
+    }
+}

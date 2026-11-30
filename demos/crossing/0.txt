@@ -1,0 +1,30 @@
+*define
+numalias visits,0
+game
+
+*start
+bg #193142,1
+gosub *arrival
+select "Take the ferry",*ferry,"Follow the shore",*shore
+
+*arrival
+inc %visits
+`The lantern is lit.\
+return
+
+*ferry
+bg #1c5349,1
+`You cross the river.\
+goto *finish
+
+*shore
+bg #764729,1
+`You follow the quiet shore.\
+
+*finish
+if %visits=1 goto *ending
+end
+
+*ending
+`The light stays with you.\
+end
