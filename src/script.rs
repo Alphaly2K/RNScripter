@@ -2,6 +2,8 @@
 
 use std::{borrow::Cow, collections::HashMap, error::Error, fmt};
 
+use sha2::{Digest, Sha256};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScriptFormat {
     Plain,
@@ -43,6 +45,9 @@ impl Error for ScriptError {}
 pub struct Program {
     pub(crate) ops: Vec<Located>,
     pub(crate) labels: HashMap<String, usize>,
+    screen_size: (u32, u32),
+    pub(crate) digest: [u8; 32],
+    pub(crate) global_start: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,12 +85,47 @@ impl Program {
         Self::parse(&text)
     }
 
+    /// The logical resolution declared by the script header.
+    pub fn screen_size(&self) -> (u32, u32) {
+        self.screen_size
+    }
+
     pub fn parse(source: &str) -> Result<Self, ScriptError> {
+        let digest = Sha256::digest(source.as_bytes()).into();
+        let source = source.trim_start_matches('\u{feff}');
+        let screen_size = source
+            .lines()
+            .next()
+            .map(str::trim)
+            .map(str::to_ascii_lowercase);
+        let screen_size = match screen_size.as_deref() {
+            Some(header) if header.starts_with(";mode800") => (800, 600),
+            Some(header) if header.starts_with(";mode400") => (400, 300),
+            Some(header) if header.starts_with(";mode320") => (320, 240),
+            _ => (640, 480),
+        };
+        let global_start = source
+            .lines()
+            .next()
+            .and_then(|line| {
+                line.split(';').find_map(|directive| {
+                    let directive = directive.trim_ascii_start();
+                    let digits = directive.strip_prefix("value")?.trim_ascii_start();
+                    let end = digits
+                        .find(|ch: char| !ch.is_ascii_digit())
+                        .unwrap_or(digits.len());
+                    digits[..end].parse().ok()
+                })
+            })
+            .unwrap_or(200);
         let mut program = Self {
             ops: Vec::new(),
             labels: HashMap::new(),
+            screen_size,
+            digest,
+            global_start,
         };
-        let mut lines = source.trim_start_matches('\u{feff}').lines().enumerate();
+        let mut lines = source.lines().enumerate();
         while let Some((index, raw)) = lines.next() {
             let mut line = index + 1;
             let mut rest = raw.trim_start_matches([' ', '\t']);

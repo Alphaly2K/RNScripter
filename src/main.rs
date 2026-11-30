@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use rnscripter::{Input, Program, ScriptEncoding, ScriptFormat, Vm, Yield};
+use rnscripter::{Input, Program, ScriptEncoding, ScriptFormat, SystemRequest, Vm, Yield};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut encoding = ScriptEncoding::Utf8;
@@ -49,6 +49,42 @@ fn main() -> Result<(), Box<dyn Error>> {
         let state = match state {
             Yield::Choice(options) => Some(options.to_vec()),
             Yield::Advance => None,
+            Yield::Button => {
+                let Some(line) = prompt("Button ID (0 for outside, -1 for cancel): ")? else {
+                    return Ok(());
+                };
+                input = line.trim().parse().ok().map(Input::Button);
+                continue;
+            }
+            Yield::System(SystemRequest::Load) => {
+                let Some(line) = prompt("Save file path (Enter to cancel): ")? else {
+                    return Ok(());
+                };
+                let path = line.trim();
+                if path.is_empty() {
+                    input = Some(Input::Advance);
+                } else {
+                    let restored = std::fs::read(path)
+                        .map_err(|error| -> Box<dyn Error> { Box::new(error) })
+                        .and_then(|data| {
+                            vm.restore_state(&data, start.elapsed().as_millis() as u64)
+                                .map_err(|error| error.into())
+                        });
+                    if let Err(error) = restored {
+                        eprintln!("Could not load save: {error}");
+                    }
+                }
+                continue;
+            }
+            Yield::System(SystemRequest::Reset) => {
+                vm.reset_game()?;
+                continue;
+            }
+            Yield::System(SystemRequest::End) => break,
+            Yield::System(_) => {
+                input = Some(Input::Advance);
+                continue;
+            }
             Yield::Timer { until_ms } => {
                 std::thread::sleep(std::time::Duration::from_millis(
                     until_ms.saturating_sub(now),

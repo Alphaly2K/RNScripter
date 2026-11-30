@@ -12,6 +12,6 @@ mod vm;
 pub use nsa::{NsaArchive, NsaError};
 pub use script::{Program, ScriptEncoding, ScriptError, ScriptFormat, TextWait};
 pub use vm::{
-    AudioEvent, Background, Effect, Input, Scene, Sprite, StandingPosition, TextWindow, Vm,
-    VmError, Yield,
+    AudioEvent, Background, Button, Effect, Input, MenuItem, SaveError, Scene, Shake, ShakeAxis,
+    Sprite, StandingPosition, SystemRequest, TextWindow, Vm, VmError, Yield,
 };

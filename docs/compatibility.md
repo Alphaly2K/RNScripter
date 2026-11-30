@@ -11,10 +11,14 @@ printf '\n2\n\n\n' | cargo run --locked -- --trace demos/crossing/0.txt
 
 Both engines show an arrival page followed by the route menu. The ferry route switches to `#1c5349` and the shore route switches to `#764729`. Each shows its own dialogue, advances to the common ending, and finishes. `cargo test --locked` tests both routes with the core API.
 
-Download *Utakata* (泡沫) from the [NScripter author's archive](https://nscripter.com/archive/). The tested ZIP has SHA-256 `39a0771ec895ed427461f211c758afe56e6ac44629ea8cf8dbf423a7859414bc`. Run Yuri with the extracted game directory, a Japanese font and `--enc:sjis`. The RNScripter terminal host can inspect the same script.
+Download *Utakata* (泡沫) from the [NScripter author's archive](https://nscripter.com/archive/). The tested ZIP has SHA-256 `39a0771ec895ed427461f211c758afe56e6ac44629ea8cf8dbf423a7859414bc`. Point the desktop host at the extracted game directory. Yuri uses the same directory with a Japanese font and `--enc:sjis`.
 
 ```sh
-cargo run --locked -- --trace --shift-jis /path/to/utakata/0.TXT
+cargo run --locked --features desktop --bin rnscripter-play -- --shift-jis /path/to/utakata
 ```
 
-At the title, choose `始めから`. Both runs reach the first train dialogue. RNScripter emits the title background, standing picture, and music paths and exposes the two title choices. The check covers game flow through the first dialogue. Comparing the rendered title and playing through the rest of the story require a graphical host and additional archive and command support.
+Choose `始めから` to reach the first train dialogue. The macOS desktop verification covered the title and opening, script right click menu, save and quit, and reopening the same save from `続きから`. The first dialogue frame matched before and after restarting. The desktop host rendered intermediate transition frames and preserved global progress across restarting separately from the save slots. WAV and macOS MIDI playback were checked with audio samples, including looping MIDI.
+
+The core was exercised with an advancing test clock and choice inputs. It reached all eleven ending flags in unlock order and returned to the title. The NSA decoder was checked against all 21 entries extracted by `nsadec` from the sample's archive. The public sample is a separate manual check. Normal `cargo test --locked` runs with only repository fixtures.
+
+The supported subset includes basic variables and control flow, dialogue, choices and atlas buttons, backgrounds and sprites, scene transitions and shake, system menus, save slots, global variables, and uncompressed, SPB, and LZSS entries in NSA. RNScripter uses its own save format. Sprite animation, advanced text commands, Ogg and MP3, and MIDI outside macOS remain compatibility gaps. Timing and pixel accuracy across the full NScripter effect set have yet to be compared with the reference.

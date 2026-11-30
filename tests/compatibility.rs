@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use rnscripter::{Background, Input, Program, Vm, Yield};
+use rnscripter::{Background, Input, Program, Shake, ShakeAxis, SystemRequest, Vm, Yield};
 
 #[test]
 fn crossing_matches_both_reference_routes() {
@@ -59,10 +59,12 @@ fn publishing_an_effect_yields_a_frame_and_keeps_script_waits_distinct() {
     );
     assert_eq!(vm.scene().background, Background::Color([17, 34, 51]));
     assert_eq!(vm.scene().sprites[&2].image, "hero.bmp");
+    assert_eq!(vm.scene().effect.as_ref().unwrap().duration_ms, 50);
     assert_eq!(
         vm.run(62, None, 100).unwrap(),
         Yield::Timer { until_ms: 72 }
     );
+    assert!(vm.scene().effect.is_none());
     assert_eq!(
         vm.run(63, Some(Input::Advance), 100).unwrap(),
         Yield::Timer { until_ms: 72 }
@@ -72,4 +74,48 @@ fn publishing_an_effect_yields_a_frame_and_keeps_script_waits_distinct() {
         Yield::Timer { until_ms: 92 }
     );
     assert_eq!(vm.run(73, Some(Input::Advance), 100).unwrap(), Yield::End);
+}
+
+#[test]
+fn window_effect_and_quake_expose_distinct_host_state() {
+    let program = Program::parse(
+        r#"*define
+windoweffect 10,8
+rmenu "Save",save,"Restore",load
+game
+*start
+rmode 0
+texton
+rmode 1
+quakey 5,10
+textoff
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 8 });
+    assert!(vm.right_menu().is_none());
+    assert!(vm.scene().text_window_visible);
+    assert_eq!(vm.scene().effect.as_ref().unwrap().duration_ms, 8);
+    assert_eq!(vm.run(8, None, 100).unwrap(), Yield::Timer { until_ms: 28 });
+    let menu = vm.right_menu().unwrap();
+    assert_eq!(menu[1].caption, "Restore");
+    assert_eq!(menu[1].action, SystemRequest::Load);
+    assert_eq!(
+        vm.scene().shake,
+        Some(Shake {
+            axis: ShakeAxis::Vertical,
+            amplitude: 5,
+            duration_ms: 20,
+        })
+    );
+    assert!(vm.scene().effect.is_none());
+    assert_eq!(
+        vm.run(28, None, 100).unwrap(),
+        Yield::Timer { until_ms: 36 }
+    );
+    assert!(vm.scene().shake.is_none());
+    assert!(!vm.scene().text_window_visible);
+    assert_eq!(vm.run(36, None, 100).unwrap(), Yield::End);
 }

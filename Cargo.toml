@@ -2,8 +2,37 @@
 name = "rnscripter"
 version = "0.1.0"
 edition = "2024"
+default-run = "rnscripter"
 license = "LGPL-2.1-only"
 description = "An independent NScripter-compatible visual novel runtime"
 
 [dependencies]
 encoding_rs = "0.8.35"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[features]
+desktop = ["dep:sdl2", "dep:fontdue", "dep:image"]
+
+[dependencies.sdl2]
+version = "0.38"
+features = ["use-pkgconfig"]
+optional = true
+
+[dependencies.fontdue]
+version = "0.9.5"
+default-features = false
+features = ["std"]
+optional = true
+
+[dependencies.image]
+version = "0.25.10"
+default-features = false
+features = ["bmp", "jpeg", "png"]
+optional = true
+
+[[bin]]
+name = "rnscripter-play"
+path = "src/desktop/main.rs"
+required-features = ["desktop"]

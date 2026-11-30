@@ -1,0 +1,561 @@
+// SPDX-License-Identifier: LGPL-2.1-only
+
+mod assets;
+mod audio;
+mod draw;
+mod menu;
+mod saves;
+mod transition;
+
+use std::collections::VecDeque;
+use std::env;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use rnscripter::{Input, Program, ScriptEncoding, ScriptFormat, SystemRequest, Vm, Yield};
+use sdl2::event::Event;
+use sdl2::keyboard::Keycode;
+use sdl2::messagebox::{MessageBoxFlag, show_simple_message_box};
+use sdl2::mouse::MouseButton;
+use sdl2::pixels::Color;
+use sdl2::render::BlendMode;
+
+use assets::{GameFiles, HostResult};
+use audio::Playback;
+use draw::{ChoiceLayout, Draw};
+use menu::{Action, Menu};
+use saves::Saves;
+use transition::Transitions;
+
+struct Options {
+    root: PathBuf,
+    font: Option<PathBuf>,
+    encoding: Option<ScriptEncoding>,
+    software: bool,
+    mute: bool,
+    save_dir: Option<PathBuf>,
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("rnscripter-play: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> HostResult<()> {
+    let Some(options) = options()? else {
+        return Ok(());
+    };
+    let files = GameFiles::open(&options.root)?;
+    let (path, script) = files.script()?;
+    let format = if path
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("nscript.dat"))
+    {
+        ScriptFormat::NscriptDat
+    } else {
+        ScriptFormat::Plain
+    };
+    let encoding = options.encoding.unwrap_or(match format {
+        ScriptFormat::Plain if std::str::from_utf8(&script).is_ok() => ScriptEncoding::Utf8,
+        _ => ScriptEncoding::ShiftJis,
+    });
+    let program = Program::from_bytes(&script, format, encoding)?;
+    let assets = files.assets()?;
+    let (width, height) = program.screen_size();
+    let size = (width, height);
+    let sdl = sdl2::init()?;
+    let video = sdl.video()?;
+    let window = video
+        .window("RNScripter", width, height)
+        .position_centered()
+        .resizable()
+        .build()?;
+    let mut canvas = if options.software {
+        window.into_canvas().software().build()?
+    } else {
+        window.into_canvas().build()?
+    };
+    canvas.set_logical_size(width, height)?;
+    canvas.set_blend_mode(BlendMode::Blend);
+    let creator = canvas.texture_creator();
+    let mut transitions = Transitions::new(&creator, size)?;
+    let mut draw = Draw::new(&creator, &assets, options.font.as_deref(), size)?;
+    let mut events = sdl.event_pump()?;
+    let mut vm = Vm::new(&program);
+    let mut saves = Saves::new(&options.root, options.save_dir)?;
+    if let Err(error) = saves.restore_globals(&mut vm) {
+        eprintln!("Could not load global variables: {error}");
+    }
+    let mut menu: Option<Menu> = None;
+    let mut history = VecDeque::new();
+    let mut hide_text = false;
+    let mut auto_interval = None;
+    let mut advance_at = 0;
+    let clock = Instant::now();
+    let mut input = None;
+    let mut current = State::Budget;
+    let mut selected = 0;
+    let mut pointer = None;
+    let mut dirty = true;
+    let mut set_title = false;
+    let mut playback = if options.mute {
+        None
+    } else {
+        match Playback::new(&sdl) {
+            Ok(playback) => Some(playback),
+            Err(error) => {
+                eprintln!("Audio device unavailable: {error}");
+                None
+            }
+        }
+    };
+
+    loop {
+        let now = clock.elapsed().as_millis() as u64;
+        let mut action = None;
+        if auto_interval.is_some()
+            && menu.is_none()
+            && matches!(current, State::Advance)
+            && now >= advance_at
+            && !hide_text
+        {
+            input = Some(Input::Advance);
+        }
+        if menu.is_none() && (input.is_some() || current.ready(now)) {
+            let previous_timer = if let State::Timer(until) = current {
+                Some(until)
+            } else {
+                None
+            };
+            current = match vm.run(now, input.take(), 8192)? {
+                Yield::End => State::End,
+                Yield::Advance => State::Advance,
+                Yield::Button => State::Button,
+                Yield::Timer { until_ms } => State::Timer(until_ms),
+                Yield::Budget => State::Budget,
+                Yield::System(request) => {
+                    action = Some(Action::System(request));
+                    State::System
+                }
+                Yield::Choice(options) => {
+                    selected = 0;
+                    State::Choice(options.to_vec())
+                }
+            };
+            if let Some(interval) = auto_interval {
+                advance_at = now.saturating_add(interval);
+            }
+            if vm.take_lookback_flush() {
+                history.clear();
+            }
+            if matches!(current, State::Advance) {
+                let text = vm.scene().text.trim_end();
+                if !text.is_empty() && history.back().is_none_or(|page| page != text) {
+                    if history.len() == 64 {
+                        history.pop_front();
+                    }
+                    history.push_back(text.into());
+                }
+            }
+            if let State::Timer(until) = current
+                && previous_timer != Some(until)
+            {
+                if let Some(effect) = &vm.scene().effect {
+                    transitions.start(&mut canvas, effect, until, &assets)?;
+                }
+                if let Some(shake) = vm.scene().shake {
+                    transitions.start_shake(shake, until);
+                }
+            }
+            if let Err(error) = saves.persist_globals(&vm) {
+                eprintln!("Could not store global variables: {error}");
+            }
+            if matches!(current, State::End) {
+                return Ok(());
+            }
+            if !set_title && let Some(title) = vm.title() {
+                canvas.window_mut().set_title(title)?;
+                set_title = true;
+            }
+            for event in vm.take_audio() {
+                if let Some(playback) = &mut playback
+                    && let Err(error) = playback.handle(event, &assets)
+                {
+                    eprintln!("{error}");
+                }
+            }
+            dirty = true;
+        }
+
+        if let Some(playback) = &mut playback
+            && let Err(error) = playback.tick()
+        {
+            eprintln!("{error}");
+        }
+        let scene = vm.scene();
+        let choices = match &current {
+            State::Choice(options) => Some(ChoiceLayout::new(scene, size, options.len())),
+            _ => None,
+        };
+        let menu_layout = menu
+            .as_ref()
+            .map(|menu| ChoiceLayout::menu(size, menu.labels.len(), menu.body.is_some()));
+        if dirty || transitions.is_active() {
+            transitions.render(&mut canvas, now, dirty, |canvas| {
+                draw.scene(canvas, scene, hide_text)?;
+                if let (State::Choice(options), Some(layout)) = (&current, &choices) {
+                    draw.choices(canvas, layout, options, selected)?;
+                }
+                let hover = match (&current, pointer) {
+                    (State::Button, Some((x, y))) => scene
+                        .buttons
+                        .iter()
+                        .find(|button| button.contains(x, y))
+                        .copied(),
+                    _ => None,
+                };
+                if let Some(button) = hover.or(scene.selected_button) {
+                    draw.button(canvas, scene, button)?;
+                }
+                Ok(())
+            })?;
+            if let (Some(menu), Some(layout)) = (&menu, &menu_layout) {
+                canvas.set_draw_color(Color::RGBA(0, 0, 0, 168));
+                canvas.fill_rect(None)?;
+                if let Some(body) = &menu.body {
+                    draw.history(&mut canvas, body)?;
+                }
+                draw.choices(&mut canvas, layout, &menu.labels, menu.selected)?;
+            }
+            canvas.present();
+            dirty = false;
+        }
+
+        let delay = match current {
+            State::Budget => 0,
+            State::Timer(until) => until.saturating_sub(now).min(16) as u32,
+            _ => 32,
+        };
+        let initial = if delay == 0 || action.is_some() {
+            events.poll_event()
+        } else {
+            events.wait_event_timeout(delay)
+        };
+        for event in initial.into_iter().chain(events.poll_iter()) {
+            if matches!(event, Event::Quit { .. }) {
+                return Ok(());
+            }
+            if let Some(open) = &mut menu {
+                match event {
+                    Event::Window { .. } => dirty = true,
+                    Event::MouseMotion { x, y, .. } => {
+                        if let Some(index) =
+                            menu_layout.as_ref().and_then(|layout| layout.hit(x, y))
+                        {
+                            open.selected = index;
+                            dirty = true;
+                        }
+                    }
+                    Event::MouseButtonDown {
+                        mouse_btn: MouseButton::Left,
+                        x,
+                        y,
+                        ..
+                    } => {
+                        action = menu_layout
+                            .as_ref()
+                            .and_then(|layout| layout.hit(x, y))
+                            .and_then(|index| open.action(index));
+                    }
+                    Event::MouseButtonDown {
+                        mouse_btn: MouseButton::Right,
+                        ..
+                    }
+                    | Event::KeyDown {
+                        keycode: Some(Keycode::Escape),
+                        repeat: false,
+                        ..
+                    } => {
+                        action = Some(Action::Back);
+                    }
+                    Event::KeyDown {
+                        keycode: Some(key),
+                        repeat: false,
+                        ..
+                    } => match key {
+                        Keycode::Up | Keycode::Down => {
+                            open.move_selection(key == Keycode::Up);
+                            dirty = true;
+                        }
+                        Keycode::Return | Keycode::Space => action = open.action(open.selected),
+                        _ => {}
+                    },
+                    _ => {}
+                }
+                if action.is_some() {
+                    break;
+                }
+                continue;
+            }
+            if action.is_some() {
+                continue;
+            }
+            if hide_text
+                && matches!(
+                    event,
+                    Event::MouseButtonDown { .. } | Event::KeyDown { repeat: false, .. }
+                )
+            {
+                hide_text = false;
+                dirty = true;
+                break;
+            }
+            match event {
+                Event::Window { .. } => {
+                    dirty = true;
+                }
+                Event::MouseMotion { x, y, .. } => {
+                    pointer = Some((x, y));
+                    if let Some(choice) = choices.as_ref().and_then(|layout| layout.hit(x, y)) {
+                        selected = choice;
+                    }
+                    dirty = true;
+                }
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Left,
+                    x,
+                    y,
+                    ..
+                } if input.is_none() => {
+                    input = match current {
+                        State::Choice(_) => choices
+                            .as_ref()
+                            .and_then(|layout| layout.hit(x, y))
+                            .map(Input::Choose),
+                        State::Button => Some(Input::Button(
+                            scene
+                                .buttons
+                                .iter()
+                                .find(|button| button.contains(x, y))
+                                .map_or(0, |button| button.id),
+                        )),
+                        State::Advance | State::Timer(_) => Some(Input::Advance),
+                        State::Budget | State::System | State::End => None,
+                    }
+                }
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Right,
+                    ..
+                } if input.is_none() && matches!(current, State::Button) => {
+                    input = Some(Input::Button(-1));
+                }
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Right,
+                    ..
+                } if input.is_none() && matches!(current, State::Advance | State::Choice(_)) => {
+                    if let Some(items) = vm.right_menu() {
+                        auto_interval = None;
+                        menu = Some(Menu::system(items));
+                        dirty = true;
+                        break;
+                    }
+                }
+                Event::KeyDown {
+                    keycode: Some(key),
+                    repeat: false,
+                    ..
+                } if input.is_none() => match (&current, key) {
+                    (State::Advance | State::Choice(_) | State::Button, Keycode::Escape) => {
+                        if let Some(items) = vm.right_menu() {
+                            auto_interval = None;
+                            menu = Some(Menu::system(items));
+                            dirty = true;
+                            break;
+                        }
+                        if matches!(current, State::Button) {
+                            input = Some(Input::Button(-1));
+                        }
+                    }
+                    (
+                        State::Advance | State::Choice(_) | State::Button,
+                        Keycode::F5 | Keycode::F9,
+                    ) => {
+                        auto_interval = None;
+                        menu = Some(Menu::slots(&saves, key == Keycode::F5));
+                        dirty = true;
+                        break;
+                    }
+                    (State::Choice(options), Keycode::Up | Keycode::Down) => {
+                        let count = options.len();
+                        selected = if key == Keycode::Up {
+                            (selected + count - 1) % count
+                        } else {
+                            (selected + 1) % count
+                        };
+                        dirty = true;
+                    }
+                    (State::Choice(_), Keycode::Return | Keycode::Space) => {
+                        input = Some(Input::Choose(selected))
+                    }
+                    (State::Button, Keycode::Return | Keycode::Space) => {
+                        if let Some(button) = pointer.and_then(|(x, y)| {
+                            scene.buttons.iter().find(|button| button.contains(x, y))
+                        }) {
+                            input = Some(Input::Button(button.id));
+                        }
+                    }
+                    (State::Advance | State::Timer(_), Keycode::Return | Keycode::Space) => {
+                        input = Some(Input::Advance)
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        if let Some(action) = action {
+            dirty = true;
+            match action {
+                Action::System(request) => {
+                    menu = None;
+                    match request {
+                        SystemRequest::Save | SystemRequest::Load => {
+                            menu = Some(Menu::slots(&saves, request == SystemRequest::Save));
+                        }
+                        SystemRequest::Menu => {
+                            menu = Some(Menu::system(vm.right_menu().unwrap_or_default()));
+                        }
+                        SystemRequest::Reset => {
+                            auto_interval = None;
+                            history.clear();
+                            if report(vm.reset_game().map_err(Into::into), canvas.window()) {
+                                current = State::Budget;
+                            }
+                        }
+                        SystemRequest::WindowErase => hide_text = true,
+                        SystemRequest::Lookback => {
+                            menu = Some(Menu::history(&history, history.len().saturating_sub(1)));
+                        }
+                        SystemRequest::Skip => auto_interval = Some(60),
+                        SystemRequest::AutoMode => auto_interval = Some(1800),
+                        SystemRequest::End => return Ok(()),
+                    }
+                    if menu.is_none() && matches!(current, State::System) {
+                        input = Some(Input::Advance);
+                    }
+                }
+                Action::History(index) => menu = Some(Menu::history(&history, index)),
+                Action::SaveSlot(slot) => {
+                    let result = vm
+                        .save_state_at(now)
+                        .map_err(Into::into)
+                        .and_then(|data| saves.write_slot(slot, &data).map_err(Into::into));
+                    if report(result, canvas.window()) {
+                        menu = None;
+                        if matches!(current, State::System) {
+                            input = Some(Input::Advance);
+                        }
+                    }
+                }
+                Action::LoadSlot(slot) if saves.has_slot(slot) => {
+                    let result = saves
+                        .load_slot(slot)
+                        .map_err(Into::into)
+                        .and_then(|data| vm.restore_state(&data, now).map_err(Into::into));
+                    if report(result, canvas.window()) {
+                        current = State::Budget;
+                        menu = None;
+                        history.clear();
+                    }
+                }
+                Action::LoadSlot(_) => {}
+                Action::Back => {
+                    if matches!(current, State::System) {
+                        input = Some(Input::Advance);
+                    }
+                    menu = None;
+                }
+            }
+        }
+    }
+}
+
+fn report(result: HostResult<()>, window: &sdl2::video::Window) -> bool {
+    if let Err(error) = result {
+        eprintln!("{error}");
+        let _ = show_simple_message_box(
+            MessageBoxFlag::ERROR,
+            "RNScripter",
+            &error.to_string(),
+            window,
+        );
+        return false;
+    }
+    true
+}
+
+enum State {
+    Budget,
+    End,
+    Advance,
+    Choice(Vec<String>),
+    Button,
+    System,
+    Timer(u64),
+}
+
+impl State {
+    fn ready(&self, now: u64) -> bool {
+        match self {
+            Self::Budget => true,
+            Self::Timer(until) => now >= *until,
+            _ => false,
+        }
+    }
+}
+
+fn options() -> HostResult<Option<Options>> {
+    let mut font = None;
+    let mut root = None;
+    let mut encoding = None;
+    let mut software = false;
+    let mut mute = false;
+    let mut save_dir = None;
+    let mut args = env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("-h" | "--help") => {
+                println!(
+                    "Usage: rnscripter-play [--font FONT] [--shift-jis | --utf8] [--software] [--mute] [--save-dir DIRECTORY] GAME_DIRECTORY"
+                );
+                return Ok(None);
+            }
+            Some("--font") => {
+                font = Some(PathBuf::from(args.next().ok_or("--font requires a path")?))
+            }
+            Some("--shift-jis") => encoding = Some(ScriptEncoding::ShiftJis),
+            Some("--utf8") => encoding = Some(ScriptEncoding::Utf8),
+            Some("--software") => software = true,
+            Some("--mute") => mute = true,
+            Some("--save-dir") => {
+                save_dir = Some(PathBuf::from(
+                    args.next().ok_or("--save-dir requires a path")?,
+                ));
+            }
+            Some(flag) if flag.starts_with('-') => {
+                return Err(format!("unknown option {flag}").into());
+            }
+            _ if root.is_none() => root = Some(PathBuf::from(arg)),
+            _ => return Err("only one game directory can be specified".into()),
+        }
+    }
+    Ok(Some(Options {
+        root: root.ok_or("specify a game directory or use --help")?,
+        font,
+        encoding,
+        software,
+        mute,
+        save_dir,
+    }))
+}

@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: LGPL-2.1-only
+
+use super::*;
+
+const MAGIC: &[u8] = b"RNS\0";
+const GLOBAL_MAGIC: &[u8] = b"RNG\0";
+const VERSION: u8 = 1;
+
+#[derive(Debug)]
+pub enum SaveError {
+    Faulted,
+    InvalidHeader,
+    UnsupportedVersion(u8),
+    WrongScript,
+    InvalidState(&'static str),
+    Format(serde_json::Error),
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Faulted => f.write_str("cannot save a VM that has stopped with an error"),
+            Self::InvalidHeader => f.write_str("invalid RNScripter save header"),
+            Self::UnsupportedVersion(version) => write!(f, "unsupported save version {version}"),
+            Self::WrongScript => f.write_str("save was created from a different script"),
+            Self::InvalidState(message) => write!(f, "invalid save state: {message}"),
+            Self::Format(error) => write!(f, "invalid save data: {error}"),
+        }
+    }
+}
+
+impl Error for SaveError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Format(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(super) struct LoopingAudio {
+    bgm: Option<String>,
+    waves: BTreeMap<u16, String>,
+}
+
+impl LoopingAudio {
+    pub(super) fn update(&mut self, event: &AudioEvent) {
+        match event {
+            AudioEvent::StopAll => *self = Self::default(),
+            AudioEvent::Bgm { path, repeat } => self.bgm = repeat.then(|| path.clone()),
+            AudioEvent::StopBgm => self.bgm = None,
+            AudioEvent::Wave {
+                channel,
+                path,
+                repeat,
+            } if *repeat => {
+                self.waves.insert(*channel, path.clone());
+            }
+            AudioEvent::Wave { channel, .. } | AudioEvent::StopWave { channel } => {
+                self.waves.remove(channel);
+            }
+        }
+    }
+
+    fn restart(&self) -> Vec<AudioEvent> {
+        let bgm = self.bgm.iter().map(|path| AudioEvent::Bgm {
+            path: path.clone(),
+            repeat: true,
+        });
+        let waves = self.waves.iter().map(|(&channel, path)| AudioEvent::Wave {
+            channel,
+            path: path.clone(),
+            repeat: true,
+        });
+        std::iter::once(AudioEvent::StopAll)
+            .chain(bgm)
+            .chain(waves)
+            .collect()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    script: [u8; 32],
+    pc: usize,
+    calls: Vec<usize>,
+    numbers: BTreeMap<u16, i32>,
+    strings: BTreeMap<u16, String>,
+    number_aliases: BTreeMap<String, i32>,
+    string_aliases: BTreeMap<String, String>,
+    scene: Scene,
+    staged_background: Background,
+    staged_sprites: BTreeMap<u16, Sprite>,
+    staged_standing: BTreeMap<StandingPosition, String>,
+    buttons: Vec<Button>,
+    effects: BTreeMap<u16, Effect>,
+    title: Option<String>,
+    archive_enabled: bool,
+    globals_enabled: bool,
+    right_menu_enabled: bool,
+    right_menu: Vec<MenuItem>,
+    looping_audio: LoopingAudio,
+    pause: Option<SavedPause>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Globals {
+    script: [u8; 32],
+    numbers: BTreeMap<u16, i32>,
+    strings: BTreeMap<u16, String>,
+}
+
+#[derive(Serialize, Deserialize)]
+enum SavedPause {
+    Advance {
+        clear_page: bool,
+    },
+    Choice {
+        options: Vec<String>,
+        targets: Vec<usize>,
+    },
+    Button {
+        slot: u16,
+        preserve: bool,
+    },
+    Timer {
+        remaining_ms: u64,
+        skippable: bool,
+    },
+    System(SystemRequest),
+    End,
+}
+
+impl SavedPause {
+    fn capture(pause: &Pause, now_ms: u64) -> Self {
+        match pause {
+            Pause::Advance { clear_page } => Self::Advance {
+                clear_page: *clear_page,
+            },
+            Pause::Choice { options, targets } => Self::Choice {
+                options: options.clone(),
+                targets: targets.clone(),
+            },
+            Pause::Button { slot, preserve } => Self::Button {
+                slot: *slot,
+                preserve: *preserve,
+            },
+            Pause::Timer {
+                until_ms,
+                skippable,
+            } => Self::Timer {
+                remaining_ms: until_ms.saturating_sub(now_ms),
+                skippable: *skippable,
+            },
+            Pause::System(request) => Self::System(*request),
+            Pause::End => Self::End,
+        }
+    }
+
+    fn restore(self, now_ms: u64) -> Pause {
+        match self {
+            Self::Advance { clear_page } => Pause::Advance { clear_page },
+            Self::Choice { options, targets } => Pause::Choice { options, targets },
+            Self::Button { slot, preserve } => Pause::Button { slot, preserve },
+            Self::Timer {
+                remaining_ms,
+                skippable,
+            } => Pause::Timer {
+                until_ms: now_ms.saturating_add(remaining_ms),
+                skippable,
+            },
+            Self::System(request) => Pause::System(request),
+            Self::End => Pause::End,
+        }
+    }
+}
+
+impl Vm<'_> {
+    /// Serialize the state using the clock from the most recent `run` or restore.
+    pub fn save_state(&self) -> Result<Vec<u8>, SaveError> {
+        self.save_state_at(self.last_now_ms)
+    }
+
+    /// Serialize the state and capture the timer delay remaining at `now_ms`.
+    pub fn save_state_at(&self, now_ms: u64) -> Result<Vec<u8>, SaveError> {
+        if self.fault.is_some() {
+            return Err(SaveError::Faulted);
+        }
+        let mut numbers = self.numbers.clone();
+        let mut strings = self.strings.clone();
+        if self.globals_enabled {
+            let start = self.program.global_start;
+            numbers.split_off(&start);
+            strings.split_off(&start);
+        }
+        let state = Snapshot {
+            script: self.program.digest,
+            pc: self.pc,
+            calls: self.calls.clone(),
+            numbers,
+            strings,
+            number_aliases: self.number_aliases.clone(),
+            string_aliases: self.string_aliases.clone(),
+            scene: self.scene.clone(),
+            staged_background: self.staged_background.clone(),
+            staged_sprites: self.staged_sprites.clone(),
+            staged_standing: self.staged_standing.clone(),
+            buttons: self.buttons.clone(),
+            effects: self.effects.clone(),
+            title: self.title.clone(),
+            archive_enabled: self.archive_enabled,
+            globals_enabled: self.globals_enabled,
+            right_menu_enabled: self.right_menu_enabled,
+            right_menu: self.right_menu.clone(),
+            looping_audio: self.looping_audio.clone(),
+            pause: self
+                .pause
+                .as_ref()
+                .filter(|pause| !matches!(pause, Pause::System(SystemRequest::Save)))
+                .map(|pause| SavedPause::capture(pause, now_ms)),
+        };
+        encode(MAGIC, &state)
+    }
+
+    /// Restore a save for the same script at the caller's current clock.
+    /// The next `take_audio()` begins with `StopAll`, followed by the saved
+    /// looping tracks, which restart from their beginning.
+    pub fn restore_state(&mut self, data: &[u8], now_ms: u64) -> Result<(), SaveError> {
+        let mut state: Snapshot = decode(MAGIC, data)?;
+        if state.script != self.program.digest {
+            return Err(SaveError::WrongScript);
+        }
+        let eof = self.program.ops.len();
+        if state.pc > eof || state.calls.iter().any(|&target| target > eof) {
+            return Err(SaveError::InvalidState("instruction address out of range"));
+        }
+        if let Some(SavedPause::Choice { options, targets }) = &state.pause
+            && (options.is_empty()
+                || options.len() != targets.len()
+                || targets.iter().any(|&target| target > eof))
+        {
+            return Err(SaveError::InvalidState("invalid choice targets"));
+        }
+        if state.globals_enabled {
+            let start = self.program.global_start;
+            if state.numbers.range(start..).next().is_some()
+                || state.strings.range(start..).next().is_some()
+            {
+                return Err(SaveError::InvalidState("global variables in game save"));
+            }
+            state.numbers.append(&mut self.numbers.split_off(&start));
+            state.strings.append(&mut self.strings.split_off(&start));
+        }
+        self.pc = state.pc;
+        self.calls = state.calls;
+        self.numbers = state.numbers;
+        self.strings = state.strings;
+        self.number_aliases = state.number_aliases;
+        self.string_aliases = state.string_aliases;
+        self.scene = state.scene;
+        self.staged_background = state.staged_background;
+        self.staged_sprites = state.staged_sprites;
+        self.staged_standing = state.staged_standing;
+        self.buttons = state.buttons;
+        self.effects = state.effects;
+        self.title = state.title;
+        self.archive_enabled = state.archive_enabled;
+        self.globals_enabled = state.globals_enabled;
+        self.right_menu_enabled = state.right_menu_enabled;
+        self.right_menu = state.right_menu;
+        self.lookback_flush_pending = true;
+        self.audio = state.looping_audio.restart();
+        self.looping_audio = state.looping_audio;
+        self.last_now_ms = now_ms;
+        self.pause = state.pause.map(|pause| pause.restore(now_ms));
+        self.fault = None;
+        Ok(())
+    }
+
+    /// Serialize the script's global variables for the host's persistent storage.
+    pub fn save_globals(&self) -> Result<Vec<u8>, SaveError> {
+        let start = self.program.global_start;
+        encode(
+            GLOBAL_MAGIC,
+            &Globals {
+                script: self.program.digest,
+                numbers: self
+                    .numbers
+                    .range(start..)
+                    .map(|(&slot, &value)| (slot, value))
+                    .collect(),
+                strings: self
+                    .strings
+                    .range(start..)
+                    .map(|(&slot, value)| (slot, value.clone()))
+                    .collect(),
+            },
+        )
+    }
+
+    /// Import globals before the first `run` or replace the current global values.
+    pub fn restore_globals(&mut self, data: &[u8]) -> Result<(), SaveError> {
+        let mut globals: Globals = decode(GLOBAL_MAGIC, data)?;
+        if globals.script != self.program.digest {
+            return Err(SaveError::WrongScript);
+        }
+        let start = self.program.global_start;
+        if globals.numbers.range(..start).next().is_some()
+            || globals.strings.range(..start).next().is_some()
+        {
+            return Err(SaveError::InvalidState("local variables in global save"));
+        }
+        self.numbers.split_off(&start);
+        self.strings.split_off(&start);
+        self.numbers.append(&mut globals.numbers);
+        self.strings.append(&mut globals.strings);
+        Ok(())
+    }
+}
+
+fn encode<T: Serialize>(magic: &[u8], value: &T) -> Result<Vec<u8>, SaveError> {
+    let mut data = magic.to_vec();
+    data.push(VERSION);
+    serde_json::to_writer(&mut data, value).map_err(SaveError::Format)?;
+    Ok(data)
+}
+
+fn decode<T: serde::de::DeserializeOwned>(magic: &[u8], data: &[u8]) -> Result<T, SaveError> {
+    let (&version, body) = data
+        .strip_prefix(magic)
+        .and_then(|data| data.split_first())
+        .ok_or(SaveError::InvalidHeader)?;
+    if version != VERSION {
+        return Err(SaveError::UnsupportedVersion(version));
+    }
+    serde_json::from_slice(body).map_err(SaveError::Format)
+}

@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: LGPL-2.1-only
+
+use rnscripter::{AudioEvent, Input, Program, SaveError, SystemRequest, Vm, Yield};
+
+const SCRIPT: &str = r#"*define
+nsa
+caption "Example"
+numalias count,10
+stralias location,"garden"
+effect 2,10,5
+game
+*start
+mov %count,4
+mov $1,location
+bgm "music.ogg"
+dwaveloop 2,"rain.wav"
+dwave 3,"voice.wav"
+lsp 1,"first.bmp",2,4
+print 1
+lsp 1,"second.bmp",8,16
+gosub *wait_here
+select "Continue",*ending
+*ending
+systemcall load
+add %count,2
+end
+*wait_here
+wait 50
+add %count,3
+print 2
+return
+"#;
+
+#[test]
+fn save_restores_a_fresh_vm_with_rebased_timing_and_staged_graphics() {
+    let program = Program::parse(SCRIPT).unwrap();
+    let mut original = Vm::new(&program);
+    assert_eq!(
+        original.run(100, None, 100).unwrap(),
+        Yield::Timer { until_ms: 150 }
+    );
+    assert_eq!(original.take_audio().len(), 3);
+    let saved = original.save_state_at(120).unwrap();
+
+    let mut restored = Vm::new(&program);
+    restored.restore_state(&saved, 1000).unwrap();
+    assert_eq!(restored.save_state().unwrap(), saved);
+    assert_eq!(restored.title(), Some("Example"));
+    assert!(restored.archive_enabled());
+    assert_eq!(restored.string(1), "garden");
+    assert_eq!(restored.number(10), 4);
+    assert_eq!(restored.scene().sprites[&1].image, "first.bmp");
+    assert_eq!(
+        restored.take_audio(),
+        [
+            AudioEvent::StopAll,
+            AudioEvent::Bgm {
+                path: "music.ogg".into(),
+                repeat: true
+            },
+            AudioEvent::Wave {
+                channel: 2,
+                path: "rain.wav".into(),
+                repeat: true
+            },
+        ],
+    );
+    assert_eq!(
+        restored.run(1029, None, 100).unwrap(),
+        Yield::Timer { until_ms: 1030 }
+    );
+    assert_eq!(
+        restored.run(1030, None, 100).unwrap(),
+        Yield::Timer { until_ms: 1035 }
+    );
+    assert_eq!(restored.number(10), 7);
+    assert_eq!(restored.scene().sprites[&1].image, "second.bmp");
+    assert_eq!(
+        restored.run(1035, None, 100).unwrap(),
+        Yield::Choice(&["Continue".into()])
+    );
+    let choice_save = restored.save_state().unwrap();
+    original.restore_state(&choice_save, 2000).unwrap();
+    assert_eq!(
+        original.run(2000, Some(Input::Choose(0)), 100).unwrap(),
+        Yield::System(SystemRequest::Load)
+    );
+    assert_eq!(
+        original.run(2000, None, 100).unwrap(),
+        Yield::System(SystemRequest::Load)
+    );
+    assert_eq!(
+        original.run(2000, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(original.number(10), 9);
+}
+
+#[test]
+fn invalid_saves_leave_the_live_vm_intact() {
+    let program = Program::parse(SCRIPT).unwrap();
+    let other_program = Program::parse(&format!("{SCRIPT}\n")).unwrap();
+    let other_save = Vm::new(&other_program).save_state().unwrap();
+    let mut live = Vm::new(&program);
+    live.run(0, None, 100).unwrap();
+    let valid = live.save_state().unwrap();
+    let body_start = valid.iter().position(|&byte| byte == b'{').unwrap();
+    let mut body: serde_json::Value = serde_json::from_slice(&valid[body_start..]).unwrap();
+    body["pc"] = serde_json::Value::from(u32::MAX);
+    let mut bad_address = valid[..body_start].to_vec();
+    serde_json::to_writer(&mut bad_address, &body).unwrap();
+
+    assert!(matches!(
+        live.restore_state(&other_save, 100),
+        Err(SaveError::WrongScript)
+    ));
+    assert!(matches!(
+        live.restore_state(&bad_address, 100),
+        Err(SaveError::InvalidState(_))
+    ));
+    assert_eq!(live.save_state().unwrap(), valid);
+    assert_eq!(live.take_audio().len(), 3);
+}
+
+#[test]
+fn loading_progress_and_reset_keep_global_values() {
+    let program = Program::parse(
+        r#";value250
+*define
+globalon
+game
+*start
+mov %249,3
+add %250,1
+mov $250,"seen"
+click
+add %250,1
+reset
+"#,
+    )
+    .unwrap();
+    let mut live = Vm::new(&program);
+    assert_eq!(live.run(0, None, 100).unwrap(), Yield::Advance);
+    assert!(live.globals_enabled());
+    let progress = live.save_state().unwrap();
+    assert_eq!(
+        live.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(live.take_audio(), [AudioEvent::StopAll]);
+    assert_eq!(live.number(250), 3);
+    live.restore_state(&progress, 100).unwrap();
+    assert_eq!(live.number(250), 3);
+
+    let globals = live.save_globals().unwrap();
+    let mut restored = Vm::new(&program);
+    restored.restore_globals(&globals).unwrap();
+    restored.restore_state(&progress, 0).unwrap();
+    assert_eq!(restored.number(249), 3);
+    assert_eq!(restored.number(250), 3);
+    assert_eq!(restored.string(250), "seen");
+    restored.reset_game().unwrap();
+    assert_eq!(restored.number(249), 0);
+    assert_eq!(restored.number(250), 3);
+}
+
+#[test]
+fn loading_a_save_from_systemcall_resumes_the_script() {
+    let program = Program::parse("*start\nsystemcall save\nlookbackflush\nclick\nend\n").unwrap();
+    let mut original = Vm::new(&program);
+    assert_eq!(
+        original.run(0, None, 100).unwrap(),
+        Yield::System(SystemRequest::Save)
+    );
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&original.save_state().unwrap(), 500)
+        .unwrap();
+    assert!(restored.take_lookback_flush());
+    assert_eq!(restored.run(500, None, 100).unwrap(), Yield::Advance);
+    assert!(restored.take_lookback_flush());
+    assert!(!restored.take_lookback_flush());
+}

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use std::{collections::HashMap, error::Error, fmt, ops::Range};
+mod codec;
+
+use std::{borrow::Cow, collections::HashMap, error::Error, fmt, ops::Range};
 
 /// A standard NSA index borrowing the archive bytes supplied by the caller.
 #[derive(Debug)]
@@ -13,6 +15,7 @@ pub struct NsaArchive<'a> {
 struct Entry {
     range: Range<usize>,
     codec: u8,
+    unpacked: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +82,7 @@ impl<'a> NsaArchive<'a> {
             let entry = Entry {
                 range: start..end,
                 codec,
+                unpacked,
             };
             if entries.insert(normalize(&name), entry).is_some() {
                 return Err(NsaError::InvalidArchive("duplicate entry name"));
@@ -106,6 +110,22 @@ impl<'a> NsaArchive<'a> {
             return Err(NsaError::UnsupportedCodec(entry.codec));
         }
         Ok(Some(&self.bytes[entry.range.clone()]))
+    }
+
+    /// Borrow an uncompressed resource or decode it into an owned buffer.
+    /// SPB entries produce 24-bit BMP data. Compressed output is limited to 256 MiB per entry.
+    pub fn decode(&self, path: &str) -> Result<Option<Cow<'a, [u8]>>, NsaError> {
+        let Some(entry) = self.entries.get(&normalize(path)) else {
+            return Ok(None);
+        };
+        let bytes = &self.bytes[entry.range.clone()];
+        let data = match entry.codec {
+            0 => Cow::Borrowed(bytes),
+            1 => Cow::Owned(codec::spb(bytes, entry.unpacked)?),
+            2 => Cow::Owned(codec::lzss(bytes, entry.unpacked)?),
+            id => return Err(NsaError::UnsupportedCodec(id)),
+        };
+        Ok(Some(data))
     }
 }
 

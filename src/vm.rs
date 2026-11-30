@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use std::collections::{BTreeMap, HashMap};
+mod save;
+
+pub use save::SaveError;
+
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
 use crate::script::{Op, Program, TextWait, command};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Background {
     Color([u8; 3]),
     Image(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sprite {
     pub image: String,
     pub x: i32,
@@ -21,21 +26,21 @@ pub struct Sprite {
     pub visible: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum StandingPosition {
     Left,
     Center,
     Right,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Effect {
     pub kind: u16,
     pub duration_ms: u32,
     pub mask: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextWindow {
     pub origin: [i32; 2],
     pub grid: [i32; 2],
@@ -48,16 +53,56 @@ pub struct TextWindow {
     pub bounds: [i32; 4],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Button {
+    pub id: i32,
+    /// Screen coordinates in the order x, y, width, height.
+    pub rect: [i32; 4],
+    /// The top-left position in the button atlas. The size comes from `rect`.
+    pub source: [i32; 2],
+}
+
+impl Button {
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        let [left, top, width, height] = self.rect;
+        let x = i64::from(x) - i64::from(left);
+        let y = i64::from(y) - i64::from(top);
+        (0..i64::from(width)).contains(&x) && (0..i64::from(height)).contains(&y)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShakeAxis {
+    Horizontal,
+    Vertical,
+    Both,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shake {
+    pub axis: ShakeAxis,
+    pub amplitude: u32,
+    pub duration_ms: u32,
+}
+
 /// The published frame in script coordinates. Paint sprites from largest slot to smallest.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scene {
     pub background: Background,
     pub sprites: BTreeMap<u16, Sprite>,
     pub standing: BTreeMap<StandingPosition, String>,
     pub text: String,
     pub text_window: Option<TextWindow>,
+    pub text_window_visible: bool,
+    pub window_effect: Option<Effect>,
     pub text_cursor: [i32; 2],
     pub effect: Option<Effect>,
+    pub shake: Option<Shake>,
+    pub button_atlas: Option<String>,
+    /// Buttons currently available for hit testing. Paint the atlas slice on hover.
+    pub buttons: Vec<Button>,
+    /// Atlas slice retained by `btnwait` after a button is selected.
+    pub selected_button: Option<Button>,
 }
 
 impl Default for Scene {
@@ -68,14 +113,22 @@ impl Default for Scene {
             standing: BTreeMap::new(),
             text: String::new(),
             text_window: None,
+            text_window_visible: false,
+            window_effect: None,
             text_cursor: [0, 0],
             effect: None,
+            shake: None,
+            button_atlas: None,
+            buttons: Vec::new(),
+            selected_button: None,
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioEvent {
+    /// Stop every channel before starting a restored or reset session.
+    StopAll,
     Bgm {
         path: String,
         repeat: bool,
@@ -91,11 +144,49 @@ pub enum AudioEvent {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SystemRequest {
+    Save,
+    Load,
+    Skip,
+    Reset,
+    Lookback,
+    WindowErase,
+    Menu,
+    AutoMode,
+    End,
+}
+
+impl SystemRequest {
+    fn from_action(action: &str) -> Exec<Self> {
+        match action.trim_start_matches('*').to_ascii_lowercase().as_str() {
+            "save" => Ok(Self::Save),
+            "load" => Ok(Self::Load),
+            "skip" => Ok(Self::Skip),
+            "reset" => Ok(Self::Reset),
+            "lookback" => Ok(Self::Lookback),
+            "windowerase" => Ok(Self::WindowErase),
+            "rmenu" => Ok(Self::Menu),
+            "automode" => Ok(Self::AutoMode),
+            "end" => Ok(Self::End),
+            _ => Err(format!("unsupported system action {action:?}")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuItem {
+    pub caption: String,
+    pub action: SystemRequest,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
     Advance,
     /// Zero-based index into the current choice list.
     Choose(usize),
+    /// Script button ID, zero for a click outside, or negative one for cancel.
+    Button(i32),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +195,8 @@ pub enum Yield<'a> {
     Budget,
     Advance,
     Choice(&'a [String]),
+    Button,
+    System(SystemRequest),
     /// Resume once the caller's monotonic clock reaches this millisecond deadline.
     Timer {
         until_ms: u64,
@@ -133,10 +226,15 @@ enum Pause {
         options: Vec<String>,
         targets: Vec<usize>,
     },
+    Button {
+        slot: u16,
+        preserve: bool,
+    },
     Timer {
         until_ms: u64,
         skippable: bool,
     },
+    System(SystemRequest),
     End,
 }
 
@@ -144,18 +242,25 @@ pub struct Vm<'a> {
     program: &'a Program,
     pc: usize,
     calls: Vec<usize>,
-    numbers: HashMap<u16, i32>,
-    strings: HashMap<u16, String>,
-    number_aliases: HashMap<String, i32>,
-    string_aliases: HashMap<String, String>,
+    numbers: BTreeMap<u16, i32>,
+    strings: BTreeMap<u16, String>,
+    number_aliases: BTreeMap<String, i32>,
+    string_aliases: BTreeMap<String, String>,
     scene: Scene,
     staged_background: Background,
     staged_sprites: BTreeMap<u16, Sprite>,
     staged_standing: BTreeMap<StandingPosition, String>,
-    effects: HashMap<u16, Effect>,
+    buttons: Vec<Button>,
+    effects: BTreeMap<u16, Effect>,
     title: Option<String>,
     archive_enabled: bool,
+    globals_enabled: bool,
+    right_menu_enabled: bool,
+    right_menu: Vec<MenuItem>,
+    lookback_flush_pending: bool,
     audio: Vec<AudioEvent>,
+    looping_audio: save::LoopingAudio,
+    last_now_ms: u64,
     pause: Option<Pause>,
     fault: Option<VmError>,
 }
@@ -173,18 +278,25 @@ impl<'a> Vm<'a> {
                 .copied()
                 .unwrap_or(0),
             calls: Vec::new(),
-            numbers: HashMap::new(),
-            strings: HashMap::new(),
-            number_aliases: HashMap::new(),
-            string_aliases: HashMap::new(),
+            numbers: BTreeMap::new(),
+            strings: BTreeMap::new(),
+            number_aliases: BTreeMap::new(),
+            string_aliases: BTreeMap::new(),
             scene: Scene::default(),
             staged_background: Background::Color([0; 3]),
             staged_sprites: BTreeMap::new(),
             staged_standing: BTreeMap::new(),
-            effects: HashMap::new(),
+            buttons: Vec::new(),
+            effects: BTreeMap::new(),
             title: None,
             archive_enabled: false,
+            globals_enabled: false,
+            right_menu_enabled: true,
+            right_menu: Vec::new(),
+            lookback_flush_pending: false,
             audio: Vec::new(),
+            looping_audio: save::LoopingAudio::default(),
+            last_now_ms: 0,
             pause: None,
             fault: None,
         }
@@ -202,8 +314,27 @@ impl<'a> Vm<'a> {
         self.archive_enabled
     }
 
+    pub fn globals_enabled(&self) -> bool {
+        self.globals_enabled
+    }
+
+    /// Available right-click actions, if the script allows a right-click menu.
+    pub fn right_menu(&self) -> Option<&[MenuItem]> {
+        self.right_menu_enabled.then_some(&self.right_menu)
+    }
+
+    /// Return and clear a pending request to discard the host's dialogue history.
+    pub fn take_lookback_flush(&mut self) -> bool {
+        std::mem::take(&mut self.lookback_flush_pending)
+    }
+
     pub fn take_audio(&mut self) -> Vec<AudioEvent> {
         std::mem::take(&mut self.audio)
+    }
+
+    fn queue_audio(&mut self, event: AudioEvent) {
+        self.looping_audio.update(&event);
+        self.audio.push(event);
     }
 
     pub fn number(&self, slot: u16) -> i32 {
@@ -228,6 +359,7 @@ impl<'a> Vm<'a> {
         if let Some(error) = &self.fault {
             return Err(error.clone());
         }
+        self.last_now_ms = now_ms;
         self.resume(now_ms, input);
         for _ in 0..budget {
             if self.pause.is_some() {
@@ -241,6 +373,7 @@ impl<'a> Vm<'a> {
             let result = match &located.op {
                 Op::Command { name, args } => self.execute(name, args, located.line, now_ms),
                 Op::Text { text, wait } => {
+                    self.scene.text_window_visible = true;
                     self.scene.text.push_str(text);
                     match wait {
                         TextWait::None => self.scene.text.push('\n'),
@@ -264,6 +397,8 @@ impl<'a> Vm<'a> {
             None => Yield::Budget,
             Some(Pause::Advance { .. }) => Yield::Advance,
             Some(Pause::Choice { options, .. }) => Yield::Choice(options),
+            Some(Pause::Button { .. }) => Yield::Button,
+            Some(Pause::System(request)) => Yield::System(*request),
             Some(Pause::Timer { until_ms, .. }) => Yield::Timer {
                 until_ms: *until_ms,
             },
@@ -273,6 +408,7 @@ impl<'a> Vm<'a> {
 
     fn resume(&mut self, now_ms: u64, input: Option<Input>) {
         match (&self.pause, input) {
+            (Some(Pause::System(_)), Some(Input::Advance)) => {}
             (Some(Pause::Advance { clear_page }), Some(Input::Advance)) => {
                 if *clear_page {
                     self.clear_text();
@@ -285,13 +421,35 @@ impl<'a> Vm<'a> {
                 self.pc = *target;
                 self.clear_text();
             }
+            (Some(Pause::Button { slot, preserve }), Some(Input::Button(id))) => {
+                let selected = match id {
+                    -1 | 0 => None,
+                    1.. => {
+                        let Some(button) = self.buttons.iter().find(|button| button.id == id)
+                        else {
+                            return;
+                        };
+                        Some(*button)
+                    }
+                    _ => return,
+                };
+                if selected.is_some() && !preserve {
+                    self.buttons.clear();
+                    self.scene.selected_button = selected;
+                }
+                self.scene.buttons.clear();
+                self.numbers.insert(*slot, id);
+            }
             (
                 Some(Pause::Timer {
                     until_ms,
                     skippable,
                 }),
                 _,
-            ) if now_ms >= *until_ms || (*skippable && input == Some(Input::Advance)) => {}
+            ) if now_ms >= *until_ms || (*skippable && input == Some(Input::Advance)) => {
+                self.scene.shake = None;
+                self.scene.effect = None;
+            }
             _ => return,
         }
         self.pause = None;
@@ -300,6 +458,39 @@ impl<'a> Vm<'a> {
     fn clear_text(&mut self) {
         self.scene.text.clear();
         self.scene.text_cursor = [0, 0];
+    }
+
+    /// Restart at `*start` and keep the script's definitions and globals.
+    pub fn reset_game(&mut self) -> Result<(), VmError> {
+        self.reset().map_err(|message| VmError { line: 0, message })
+    }
+
+    fn reset(&mut self) -> Exec {
+        let start = self.label("*start")?;
+        if self.globals_enabled {
+            let global_start = self.program.global_start;
+            self.numbers = self.numbers.split_off(&global_start);
+            self.strings = self.strings.split_off(&global_start);
+        } else {
+            self.numbers.clear();
+            self.strings.clear();
+        }
+        self.pc = start;
+        self.calls.clear();
+        self.scene = Scene {
+            window_effect: self.scene.window_effect.take(),
+            ..Scene::default()
+        };
+        self.staged_background = Background::Color([0; 3]);
+        self.staged_sprites.clear();
+        self.staged_standing.clear();
+        self.buttons.clear();
+        self.lookback_flush_pending = true;
+        self.audio.clear();
+        self.queue_audio(AudioEvent::StopAll);
+        self.pause = None;
+        self.fault = None;
+        Ok(())
     }
 
     fn execute(&mut self, name: &str, raw: &str, line: usize, now_ms: u64) -> Exec {
@@ -329,24 +520,53 @@ impl<'a> Vm<'a> {
                 let effect = self.effect_parameters(&args[1..])?;
                 self.effects.insert(tag, effect);
             }
-            // This runtime does not open native menus or track global variables or backlog.
             "rmenu" => {
                 if args.is_empty() || !args.len().is_multiple_of(2) {
                     return Err("rmenu expects caption/action pairs".into());
                 }
+                self.right_menu = args
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|[caption, action]| {
+                        Ok(MenuItem {
+                            caption: self.string_expr(caption)?,
+                            action: SystemRequest::from_action(action)?,
+                        })
+                    })
+                    .collect::<Exec<_>>()?;
             }
-            "killmenu" | "rmode" => {
+            "rmode" => {
                 count(&args, 1, 1)?;
-                self.number_expr(args[0])?;
+                self.right_menu_enabled = self.number_expr(args[0])? == 1;
+            }
+            "killmenu" | "roff" => {
+                count(&args, 0, usize::from(name == "killmenu"))?;
+                self.right_menu_enabled = false;
             }
             "defaultfont" => {
                 count(&args, 1, 1)?;
                 self.string_expr(args[0])?;
             }
-            "globalon" | "lookbackflush" => count(&args, 0, 0)?,
+            "globalon" => {
+                count(&args, 0, 0)?;
+                self.globals_enabled = true;
+            }
+            "lookbackflush" => {
+                count(&args, 0, 0)?;
+                self.lookback_flush_pending = true;
+            }
+            "systemcall" => {
+                count(&args, 1, 1)?;
+                self.pause = Some(Pause::System(SystemRequest::from_action(args[0])?));
+            }
             "end" => {
                 count(&args, 0, 0)?;
                 self.pause = Some(Pause::End);
+            }
+            "reset" => {
+                count(&args, 0, 0)?;
+                self.reset()?;
             }
             "goto" | "gosub" => {
                 count(&args, 1, 1)?;
@@ -424,7 +644,61 @@ impl<'a> Vm<'a> {
                 }
                 self.pause = Some(Pause::Choice { options, targets });
             }
+            "btndef" => {
+                count(&args, 1, 1)?;
+                if !args[0].eq_ignore_ascii_case("clear") {
+                    let path = self.string_expr(args[0])?;
+                    self.scene.button_atlas = (!path.is_empty()).then_some(path);
+                }
+                self.buttons.clear();
+                self.scene.buttons.clear();
+                self.scene.selected_button = None;
+            }
+            "btn" => {
+                count(&args, 7, 7)?;
+                let id = self.number_expr(args[0])?;
+                let rect = [
+                    self.number_expr(args[1])?,
+                    self.number_expr(args[2])?,
+                    self.number_expr(args[3])?,
+                    self.number_expr(args[4])?,
+                ];
+                let source = [self.number_expr(args[5])?, self.number_expr(args[6])?];
+                if id <= 0 || rect[2] <= 0 || rect[3] <= 0 || source.iter().any(|&x| x < 0) {
+                    return Err("invalid button ID or geometry".into());
+                }
+                self.buttons.push(Button { id, rect, source });
+            }
+            "btnwait" | "btnwait2" => {
+                count(&args, 1, 1)?;
+                let slot = self.slot(args[0], '%')?;
+                self.publish(self.effect(&["1"])?, now_ms);
+                self.scene.buttons.clone_from(&self.buttons);
+                self.scene.selected_button = None;
+                self.pause = Some(Pause::Button {
+                    slot,
+                    preserve: name == "btnwait2",
+                });
+            }
             "setwindow" => self.set_window(&args)?,
+            "windoweffect" => {
+                count(&args, 1, 3)?;
+                self.scene.window_effect = self.effect(&args)?;
+            }
+            "texton" | "textoff" => {
+                count(&args, 0, 0)?;
+                let visible = name == "texton";
+                if self.scene.text_window_visible != visible {
+                    self.scene.text_window_visible = visible;
+                    if let Some(effect) = self.scene.window_effect.clone() {
+                        self.begin_effect(effect, now_ms);
+                    }
+                }
+            }
+            "textshow" | "texthide" => {
+                count(&args, 0, 0)?;
+                self.scene.text_window_visible = name == "textshow";
+            }
             "locate" => {
                 count(&args, 2, 2)?;
                 self.scene.text_cursor = [self.number_expr(args[0])?, self.number_expr(args[1])?];
@@ -489,6 +763,30 @@ impl<'a> Vm<'a> {
                 let effect = self.effect(&args)?;
                 self.publish(effect, now_ms);
             }
+            "quakex" | "quakey" | "quake" => {
+                count(&args, 2, 2)?;
+                let amplitude = u32::try_from(self.number_expr(args[0])?)
+                    .map_err(|_| "negative quake amplitude")?;
+                let duration_ms = u32::try_from(self.number_expr(args[1])?)
+                    .map_err(|_| "negative quake duration")?
+                    .max(amplitude.saturating_mul(4));
+                if duration_ms > 0 {
+                    let axis = match name {
+                        "quakex" => ShakeAxis::Horizontal,
+                        "quakey" => ShakeAxis::Vertical,
+                        _ => ShakeAxis::Both,
+                    };
+                    self.scene.shake = Some(Shake {
+                        axis,
+                        amplitude,
+                        duration_ms,
+                    });
+                    self.pause = Some(Pause::Timer {
+                        until_ms: now_ms.saturating_add(u64::from(duration_ms)),
+                        skippable: false,
+                    });
+                }
+            }
             "wait" | "delay" => {
                 count(&args, 1, 1)?;
                 let ms = self.number_expr(args[0])?;
@@ -501,18 +799,18 @@ impl<'a> Vm<'a> {
             }
             "bgm" | "bgmonce" | "play" | "playonce" => {
                 count(&args, 1, 1)?;
-                self.audio.push(AudioEvent::Bgm {
+                self.queue_audio(AudioEvent::Bgm {
                     path: self.string_expr(args[0])?,
                     repeat: matches!(name, "bgm" | "play"),
                 });
             }
-            "bgmstop" | "playstop" => {
+            "bgmstop" | "playstop" | "stop" => {
                 count(&args, 0, 0)?;
-                self.audio.push(AudioEvent::StopBgm);
+                self.queue_audio(AudioEvent::StopBgm);
             }
             "dwave" | "dwaveloop" => {
                 count(&args, 2, 2)?;
-                self.audio.push(AudioEvent::Wave {
+                self.queue_audio(AudioEvent::Wave {
                     channel: self.sprite_slot(args[0])?,
                     path: self.string_expr(args[1])?,
                     repeat: name == "dwaveloop",
@@ -520,7 +818,7 @@ impl<'a> Vm<'a> {
             }
             "dwavestop" => {
                 count(&args, 1, 1)?;
-                self.audio.push(AudioEvent::StopWave {
+                self.queue_audio(AudioEvent::StopWave {
                     channel: self.sprite_slot(args[0])?,
                 });
             }
@@ -765,16 +1063,23 @@ impl<'a> Vm<'a> {
 
     fn publish(&mut self, effect: Option<Effect>, now_ms: u64) {
         let Some(effect) = effect else { return };
+        self.scene.background.clone_from(&self.staged_background);
+        self.scene.sprites.clone_from(&self.staged_sprites);
+        self.scene.standing.clone_from(&self.staged_standing);
+        self.scene.selected_button = None;
+        self.begin_effect(effect, now_ms);
+    }
+
+    fn begin_effect(&mut self, effect: Effect, now_ms: u64) {
         if effect.duration_ms > 0 {
             self.pause = Some(Pause::Timer {
                 until_ms: now_ms.saturating_add(u64::from(effect.duration_ms)),
                 skippable: false,
             });
+            self.scene.effect = Some(effect);
+        } else {
+            self.scene.effect = None;
         }
-        self.scene.background.clone_from(&self.staged_background);
-        self.scene.sprites.clone_from(&self.staged_sprites);
-        self.scene.standing.clone_from(&self.staged_standing);
-        self.scene.effect = Some(effect);
     }
 
     fn sprite_slot(&self, input: &str) -> Exec<u16> {

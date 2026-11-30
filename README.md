@@ -1,23 +1,31 @@
 # RNScripter
 
-RNScripter is an independent NScripter interpreter written in Rust and licensed under LGPL-2.1-only. The library exposes a script VM that receives input and time from the host and returns scene state and audio requests. The terminal program runs scripts for debugging and compatibility checks.
+RNScripter is an independent NScripter interpreter written in Rust and licensed under LGPL-2.1-only. The library exposes a platform independent VM. A host supplies assets, input, and time, and uses the VM's scene and audio events to present the game.
 
-## Try the demo
+## Play on desktop
+
+Install SDL2 development files and `pkg-config`, then run the SDL2 host with a game directory.
 
 ```sh
-cargo run --locked -- demos/crossing/0.txt
+cargo run --locked --features desktop --bin rnscripter-play -- demos/crossing
 ```
 
-Press Enter to advance the text and enter `1` or `2` to choose a route. `--trace` also prints the background, visible images and audio requests. Use `--shift-jis` to load a Windows-31J script. The terminal program recognizes an XOR-encoded script by the `nscript.dat` filename.
+Use the mouse or arrow keys and Enter to select an option. Click or press Enter to advance. Escape and right click open the game menu when the script allows it. F5 and F9 open the save and load menus. Saves and unlocked progress use the platform's application data directory by default. `--save-dir DIRECTORY` selects a different directory.
+
+The host looks for `0.txt`, `00.txt`, or `nscript.dat` and reads loose assets and NSA archives. Use `--font FONT` to supply a font with the game's character set. `--shift-jis` and `--utf8` override the script encoding. Desktop sound supports WAV, plus MIDI on macOS.
+
+## Run a terminal trace
+
+```sh
+cargo run --locked -- --trace demos/crossing/0.txt
+```
+
+Press Enter to advance and enter `1` or `2` to choose a route. `--trace` prints scene changes and audio requests. The terminal host is intended for script debugging.
 
 ## Compatibility
 
-This first release covers basic script flow, dialogue and choices, common image commands, audio requests, and uncompressed NSA archive entries. The terminal program displays dialogue and choice transcripts. A graphical host supplies image decoding, font rendering, visual effects and audio playback. Save and load menus, compressed NSA entries, and broader command coverage remain planned.
-
-Behavior is checked against ONScripter Yuri. The bundled Crossing script exercises both choice routes. The public NScripter demo *Utakata* (泡沫) exercises Windows-31J, a title screen with a multiline choice, and the opening dialogue. [Compatibility checks](docs/compatibility.md)
-
-The Rust implementation uses the public command documentation and compares behavior with the reference executable. The reference engine and external demo are distributed by their authors.
+Both routes of the bundled *Crossing* demo have been compared with ONScripter Yuri. The public NScripter demo *Utakata* (泡沫) exercises Windows-31J, compressed archives, scene effects, branching, and persistent progress through eleven endings. See the [compatibility checks](docs/compatibility.md) for the tested scope and remaining gaps.
 
 ## License
 
-LGPL-2.1-only. See [LICENSE](LICENSE). The encoding dependency `encoding_rs` includes BSD-3-Clause encoding data and uses a choice of MIT or Apache-2.0 for the rest of its code. Its transitive dependency `cfg-if` offers the MIT or Apache-2.0 license. Preserve the applicable dependency notices when redistributing bundled copies.
+LGPL-2.1-only. See [LICENSE](LICENSE). Refer to the dependency licenses in `Cargo.lock`'s corresponding packages when distributing a build and preserve the applicable notices. The external engine and sample used for compatibility checks are distributed by their authors.
