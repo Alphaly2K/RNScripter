@@ -143,6 +143,18 @@ fn run() -> HostResult<()> {
                 Yield::Button => State::Button,
                 Yield::Timer { until_ms } => State::Timer(until_ms),
                 Yield::Budget => State::Budget,
+                Yield::Message { title, text } => {
+                    if let Err(error) = show_simple_message_box(
+                        MessageBoxFlag::INFORMATION,
+                        title,
+                        text,
+                        canvas.window(),
+                    ) {
+                        eprintln!("{error}");
+                    }
+                    input = Some(Input::Advance);
+                    State::System
+                }
                 Yield::System(request) => {
                     action = Some(Action::System(request));
                     State::System

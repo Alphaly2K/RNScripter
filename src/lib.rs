@@ -14,8 +14,8 @@ pub use image::{ImageSpec, ImageTransparency, TextImageSpec};
 pub use nsa::{NsaArchive, NsaError};
 pub use script::{Program, ScriptEncoding, ScriptError, ScriptFormat, TextWait};
 pub use vm::{
-    AudioEvent, Background, Button, DialogueGlyph, Effect, Input, MenuBarAction, MenuBarEntry,
-    MenuItem, MenuWindowStyle, SaveError, Scene, Shake, ShakeAxis, Sprite, SpriteButton,
-    SpriteTransform, StandingPosition, SystemRequest, TextChoiceButton, TextDirection, TextWindow,
-    Vm, VmError, Yield,
+    AudioEvent, Background, Button, DialogueGlyph, DialogueLink, Effect, Input, MenuBarAction,
+    MenuBarEntry, MenuItem, MenuWindowStyle, SaveError, Scene, Shake, ShakeAxis, Sprite,
+    SpriteButton, SpriteTransform, StandingPosition, SystemRequest, TextChoiceButton,
+    TextDirection, TextWindow, Vm, VmError, Yield,
 };

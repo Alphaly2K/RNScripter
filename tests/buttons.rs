@@ -384,3 +384,66 @@ end
     );
     assert_eq!(cursor, button.position);
 }
+
+#[test]
+fn dialogue_buttons_keep_their_caption_and_color_across_hover_and_load() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,4,3,20,18,0,2,0,0,0,#ffffff,0,0,199,199
+linkcolor #ff0000,#00ffff
+textbtnstart 100
+<4文章>の<次項>/
+textbtnwait %0
+gettextbtnstr $0,%0
+mesbox $0,"Link"
+erasetextbtn
+click
+end
+"#,
+    )
+    .unwrap();
+    let link_colors = |vm: &Vm<'_>| {
+        let mut colors = Vec::new();
+        vm.scene()
+            .position_dialogue(|glyph| {
+                if let Some(link) = glyph.link {
+                    colors.push((glyph.character, link.id, link.color));
+                }
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+        colors
+    };
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.scene().text, "文章の次項");
+    assert!(vm.set_button_hover(Some(100)));
+    let mut resumed = Vm::new(&program);
+    resumed
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert!(resumed.scene().text_buttons_enabled());
+    assert_eq!(
+        link_colors(&resumed),
+        [
+            ('文', 4, [255, 0, 0]),
+            ('章', 4, [255, 0, 0]),
+            ('次', 100, [0, 255, 255]),
+            ('項', 100, [0, 255, 255]),
+        ]
+    );
+    assert_eq!(
+        resumed.run(11, Some(Input::Button(100)), 100).unwrap(),
+        Yield::Message {
+            title: "Link",
+            text: "次項"
+        }
+    );
+    assert!(!resumed.scene().text_buttons_enabled());
+    assert_eq!(link_colors(&resumed)[2].2, [0, 255, 255]);
+    assert_eq!(
+        resumed.run(12, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(link_colors(&resumed)[2].2, [255, 0, 0]);
+}

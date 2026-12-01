@@ -5,6 +5,7 @@ mod buttons;
 mod custom_choices;
 mod menu_bar;
 mod save;
+mod text_buttons;
 mod text_layout;
 
 use animation::Animation;
@@ -14,6 +15,8 @@ pub use custom_choices::TextChoiceButton;
 
 pub use menu_bar::{MenuBarAction, MenuBarEntry, MenuWindowStyle};
 pub use save::SaveError;
+pub use text_buttons::DialogueLink;
+use text_buttons::TextButtons;
 pub use text_layout::{DialogueGlyph, TextDirection};
 use text_layout::{RubySpan, RubyStyle};
 
@@ -165,6 +168,8 @@ pub struct Scene {
     ruby_style: Option<RubyStyle>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ruby_spans: Vec<RubySpan>,
+    #[serde(default)]
+    text_buttons: TextButtons,
     pub effect: Option<Effect>,
     pub shake: Option<Shake>,
     pub button_atlas: Option<String>,
@@ -196,6 +201,7 @@ impl Default for Scene {
             text_direction: TextDirection::Horizontal,
             ruby_style: None,
             ruby_spans: Vec::new(),
+            text_buttons: TextButtons::default(),
             effect: None,
             shake: None,
             button_atlas: None,
@@ -289,6 +295,11 @@ pub enum Yield<'a> {
     Choice(&'a [String]),
     Button,
     System(SystemRequest),
+    /// Display a modal message and resume when the host sends `Input::Advance`.
+    Message {
+        title: &'a str,
+        text: &'a str,
+    },
     /// Resume once the caller's monotonic clock reaches this millisecond deadline.
     Timer {
         until_ms: u64,
@@ -345,6 +356,10 @@ enum Pause {
         skippable: bool,
     },
     System(SystemRequest),
+    Message {
+        title: String,
+        text: String,
+    },
     End,
 }
 
@@ -594,6 +609,7 @@ impl<'a> Vm<'a> {
             Some(Pause::Choice { options, .. }) => Yield::Choice(options),
             Some(Pause::Button { .. }) => Yield::Button,
             Some(Pause::System(request)) => Yield::System(*request),
+            Some(Pause::Message { title, text }) => Yield::Message { title, text },
             Some(Pause::Timer { until_ms, .. }) => Yield::Timer {
                 until_ms: *until_ms,
             },
@@ -610,11 +626,7 @@ impl<'a> Vm<'a> {
             expanded = self.expand_text(text)?;
             &expanded
         };
-        if literal && self.scene.ruby_style.is_none() {
-            self.scene.text.push_str(text);
-        } else {
-            self.append_annotated_text(text);
-        }
+        self.append_dialogue(text, literal);
         let wait = if self.linepage && wait == TextWait::None && !text.is_empty() {
             TextWait::Page
         } else {
@@ -747,7 +759,7 @@ impl<'a> Vm<'a> {
 
     fn resume(&mut self, now_ms: u64, input: Option<Input>) {
         match (&self.pause, input) {
-            (Some(Pause::System(_)), Some(Input::Advance)) => {}
+            (Some(Pause::System(_) | Pause::Message { .. }), Some(Input::Advance)) => {}
             (Some(Pause::Advance { clear_page }), Some(Input::Advance)) => {
                 if *clear_page {
                     self.clear_text();
@@ -811,6 +823,7 @@ impl<'a> Vm<'a> {
                     && atlas.is_none()
                     && !sprite_exists
                     && !self.scene.choice_buttons.contains_key(&id)
+                    && !self.scene.text_buttons.accepts(id)
                 {
                     return;
                 }
@@ -828,6 +841,7 @@ impl<'a> Vm<'a> {
                     self.set_button_hover(None);
                 }
                 self.hovered_button = None;
+                self.scene.text_buttons.enable(false);
                 self.scene.buttons.clear();
                 self.scene.sprite_buttons.clear();
                 self.scene.choice_buttons.clear();
@@ -851,6 +865,7 @@ impl<'a> Vm<'a> {
     fn clear_text(&mut self) {
         self.scene.text.clear();
         self.scene.ruby_spans.clear();
+        self.scene.text_buttons.clear_page();
         self.scene.text_cursor = self.text_start_cursor();
     }
 
@@ -984,6 +999,13 @@ impl<'a> Vm<'a> {
             "killmenu" | "roff" => {
                 count(&args, 0, usize::from(name == "killmenu"))?;
                 self.right_menu_enabled = false;
+            }
+            "mesbox" => {
+                count(&args, 2, 2)?;
+                self.pause = Some(Pause::Message {
+                    text: self.string_expr(args[0])?,
+                    title: self.string_expr(args[1])?,
+                });
             }
             "defaultfont" => {
                 count(&args, 1, 1)?;
@@ -1281,6 +1303,26 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.keep_text_during_buttons = true;
             }
+            "linkcolor" => {
+                count(&args, 2, 2)?;
+                self.text_button_colors(&args)?;
+            }
+            "textbtnstart" => {
+                count(&args, 1, 1)?;
+                self.text_button_start(self.number_expr(args[0])?);
+            }
+            "gettextbtnstr" | "gettextbtn" => {
+                count(&args, 2, 2)?;
+                let slot = self.slot(args[0], '$')?;
+                let caption = self
+                    .text_button_caption(self.number_expr(args[1])?)
+                    .to_owned();
+                self.strings.insert(slot, caption);
+            }
+            "erasetextbtn" => {
+                count(&args, 0, 0)?;
+                self.scene.text_buttons.highlight(None);
+            }
             "btnwait" | "btnwait2" | "selectbtnwait" | "textbtnwait" => {
                 count(&args, 1, 1)?;
                 let slot = self.slot(args[0], '%')?;
@@ -1300,6 +1342,7 @@ impl<'a> Vm<'a> {
                 self.scene.choice_buttons.clone_from(&self.choice_buttons);
                 self.scene.selected_button = None;
                 self.hovered_button = None;
+                self.scene.text_buttons.enable(name == "textbtnwait");
                 self.apply_button_default();
                 self.pause = Some(Pause::Button {
                     slot,

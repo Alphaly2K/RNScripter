@@ -24,6 +24,7 @@ pub enum ButtonHit {
     Atlas(Button),
     Sprite(SpriteButton),
     Choice(i32),
+    Dialogue(i32),
 }
 
 impl ButtonHit {
@@ -31,7 +32,7 @@ impl ButtonHit {
         match self {
             Self::Atlas(button) => button.id,
             Self::Sprite(button) => button.id,
-            Self::Choice(id) => id,
+            Self::Choice(id) | Self::Dialogue(id) => id,
         }
     }
 }
@@ -69,6 +70,7 @@ struct TextStyle {
 #[derive(Clone, Copy)]
 struct WindowGlyphStyle {
     font_size: [i32; 2],
+    color: [u8; 3],
     direction: TextDirection,
     shadow: bool,
     bold: bool,
@@ -271,12 +273,6 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                     )?;
                 }
             }
-            let style = WindowGlyphStyle {
-                font_size: window.font_size.map(|size| size.clamp(1, 256)),
-                direction: scene.text_direction,
-                shadow: window.shadow,
-                bold: window.bold,
-            };
             scene.position_dialogue(|glyph| {
                 let font = glyph.font.and_then(|name| self.ruby_font_id(name));
                 self.draw_window_glyph(
@@ -285,7 +281,10 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                     glyph.origin,
                     WindowGlyphStyle {
                         font_size: glyph.size.map(|size| size.clamp(1, 256)),
-                        ..style
+                        color: glyph.link.map_or([255; 3], |link| link.color),
+                        direction: scene.text_direction,
+                        shadow: window.shadow,
+                        bold: window.bold,
                     },
                     font,
                 )
@@ -321,6 +320,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         origin: [i32; 2],
         WindowGlyphStyle {
             font_size,
+            color: [r, g, b],
             direction,
             shadow,
             bold,
@@ -358,10 +358,16 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             texture.set_color_mod(255, 255, 255);
             result?;
         }
-        copy(canvas, texture, 0, 0)?;
-        if bold {
-            copy(canvas, texture, 1, 0)?;
-        }
+        texture.set_color_mod(r, g, b);
+        let result = copy(canvas, texture, 0, 0).and_then(|()| {
+            if bold {
+                copy(canvas, texture, 1, 0)
+            } else {
+                Ok(())
+            }
+        });
+        texture.set_color_mod(255, 255, 255);
+        result?;
         Ok(())
     }
 
@@ -383,6 +389,23 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             let rect = Rect::new(x0, y0, size.width(), size.height());
             if rect.contains_point((x, y)) {
                 return Ok(Some(ButtonHit::Sprite(button)));
+            }
+        }
+        if scene.text_buttons_enabled() {
+            let axis = scene.text_direction.inline_axis();
+            let hit = scene.position_dialogue(|glyph| {
+                if let Some(link) = glyph.link {
+                    let mut size = glyph.size.map(|size| size.clamp(1, 256) as u32);
+                    size[axis] = glyph.advance as u32;
+                    let [left, top] = glyph.origin;
+                    if Rect::new(left, top, size[0], size[1]).contains_point((x, y)) {
+                        return Err(link.id);
+                    }
+                }
+                Ok(())
+            });
+            if let Err(id) = hit {
+                return Ok(Some(ButtonHit::Dialogue(id)));
             }
         }
         Ok(scene

@@ -34,3 +34,5 @@ Desktop audio was verified on macOS with generated Ogg Vorbis, MP3, and WAV tone
 The supported subset includes basic variables and control flow, dialogue, choices, atlas and sprite buttons, backgrounds, and sprites with movement, affine transforms, timed cells, and text images, scene transitions and shake, system menus, save slots, global variables, and uncompressed, SPB, and LZSS entries in NSA. RNScripter uses its own save format. Animated standing portraits, advanced text commands, and MIDI outside macOS remain compatibility gaps. Timing and pixel accuracy across the full NScripter effect set have yet to be compared with the reference.
 
 The official vertical AVG demo also completes all three routes in the terminal host. A separate macOS Metal check compared the ruby and base glyph positions in both writing directions. An automated test covers ruby configuration and visible annotations after restoring a save.
+
+The official basic text button demo shows the expected message for each link and allows the script to continue after dismissal. A macOS Metal check covered the rendered link colors and the hit areas of both links.

@@ -91,7 +91,8 @@ impl Vm<'_> {
             return false;
         }
         let active = |id| {
-            self.scene.choice_buttons.contains_key(&id)
+            self.scene.text_buttons.accepts(id)
+                || self.scene.choice_buttons.contains_key(&id)
                 || self.scene.buttons.iter().any(|button| button.id == id)
                 || self
                     .scene
@@ -107,6 +108,7 @@ impl Vm<'_> {
             self.pose_button_sprite(previous, 0);
         }
         self.hovered_button = button_id;
+        self.scene.text_buttons.highlight(button_id);
         self.apply_button_default();
         if let Some(id) = button_id {
             self.pose_button_sprite(id, 1);

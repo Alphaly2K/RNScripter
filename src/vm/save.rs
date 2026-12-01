@@ -208,6 +208,10 @@ enum SavedPause {
         skippable: bool,
     },
     System(SystemRequest),
+    Message {
+        title: String,
+        text: String,
+    },
     End,
 }
 
@@ -247,6 +251,10 @@ impl SavedPause {
                 skippable: *skippable,
             },
             Pause::System(request) => Self::System(*request),
+            Pause::Message { title, text } => Self::Message {
+                title: title.clone(),
+                text: text.clone(),
+            },
             Pause::End => Self::End,
         }
     }
@@ -284,6 +292,7 @@ impl SavedPause {
                 skippable,
             },
             Self::System(request) => Pause::System(request),
+            Self::Message { title, text } => Pause::Message { title, text },
             Self::End => Pause::End,
         }
     }

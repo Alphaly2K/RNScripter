@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Scene, TextWindow};
+use super::{DialogueLink, Scene, TextWindow};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TextDirection {
@@ -51,6 +51,9 @@ pub struct DialogueGlyph<'a> {
     pub origin: [i32; 2],
     pub size: [i32; 2],
     pub font: Option<&'a str>,
+    pub link: Option<DialogueLink>,
+    /// Advance in pixels along the current writing direction.
+    pub advance: i32,
 }
 
 fn character_cells(ch: char) -> i64 {
@@ -66,7 +69,7 @@ impl Scene {
     /// the logical cursor without emitting glyphs if there is no text window.
     pub fn position_dialogue<E>(
         &self,
-        visit: impl FnMut(DialogueGlyph<'_>) -> Result<(), E>,
+        mut visit: impl FnMut(DialogueGlyph<'_>) -> Result<(), E>,
     ) -> Result<[i32; 2], E> {
         let Some(window) = &self.text_window else {
             return Ok(self.text_cursor);
@@ -76,7 +79,10 @@ impl Scene {
             self.text_cursor,
             self.text_direction,
             &self.ruby_spans,
-            visit,
+            |index, mut glyph| {
+                glyph.link = self.text_buttons.link_at(index);
+                visit(glyph)
+            },
         )
     }
 }
@@ -91,7 +97,7 @@ impl TextWindow {
         direction: TextDirection,
         mut visit: impl FnMut(char, [i32; 2]) -> Result<(), E>,
     ) -> Result<[i32; 2], E> {
-        self.position_annotated_text(text, initial_cursor, direction, &[], |glyph| {
+        self.position_annotated_text(text, initial_cursor, direction, &[], |_, glyph| {
             visit(glyph.character, glyph.origin)
         })
     }
@@ -102,7 +108,7 @@ impl TextWindow {
         initial_cursor: [i32; 2],
         direction: TextDirection,
         annotations: &[RubySpan],
-        mut visit: impl FnMut(DialogueGlyph<'_>) -> Result<(), E>,
+        mut visit: impl FnMut(usize, DialogueGlyph<'_>) -> Result<(), E>,
     ) -> Result<[i32; 2], E> {
         let inline = direction.inline_axis();
         let block = 1 - inline;
@@ -131,6 +137,7 @@ impl TextWindow {
                     .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
             })
         };
+        let pixels = |advance: i64| (advance / 2).clamp(1, i64::from(i32::MAX)) as i32;
         let mut chars = text.char_indices().peekable();
         let mut annotations = annotations.iter().peekable();
         while let Some((index, ch)) = chars.next() {
@@ -150,12 +157,17 @@ impl TextWindow {
                 if cursor[inline].saturating_add(advance) > limit {
                     next_line(&mut cursor);
                 }
-                visit(DialogueGlyph {
-                    character: ch,
-                    origin: position(cursor),
-                    size: self.font_size,
-                    font: None,
-                })?;
+                visit(
+                    index,
+                    DialogueGlyph {
+                        character: ch,
+                        origin: position(cursor),
+                        size: self.font_size,
+                        font: None,
+                        link: None,
+                        advance: pixels(advance),
+                    },
+                )?;
                 cursor[inline] = cursor[inline].saturating_add(advance);
                 continue;
             };
@@ -178,13 +190,19 @@ impl TextWindow {
             let mut body = cursor;
             body[inline] = body[inline].saturating_add((run_width - body_width) / 2);
             for ch in base.chars() {
-                visit(DialogueGlyph {
-                    character: ch,
-                    origin: position(body),
-                    size: self.font_size,
-                    font: None,
-                })?;
-                body[inline] = body[inline].saturating_add(pitch[inline] * character_cells(ch));
+                let advance = pitch[inline] * character_cells(ch);
+                visit(
+                    index,
+                    DialogueGlyph {
+                        character: ch,
+                        origin: position(body),
+                        size: self.font_size,
+                        font: None,
+                        link: None,
+                        advance: pixels(advance),
+                    },
+                )?;
+                body[inline] = body[inline].saturating_add(advance);
             }
             let mut ruby = cursor;
             let offset = if direction == TextDirection::Horizontal {
@@ -197,14 +215,19 @@ impl TextWindow {
             let extra = (run_width - ruby_width) / count;
             ruby[inline] = ruby[inline].saturating_add(extra / 2);
             for ch in span.reading.chars() {
-                visit(DialogueGlyph {
-                    character: ch,
-                    origin: position(ruby),
-                    size: ruby_size,
-                    font: span.style.font.as_deref(),
-                })?;
-                ruby[inline] =
-                    ruby[inline].saturating_add(ruby_pitch * character_cells(ch) + extra);
+                let advance = ruby_pitch * character_cells(ch) + extra;
+                visit(
+                    index,
+                    DialogueGlyph {
+                        character: ch,
+                        origin: position(ruby),
+                        size: ruby_size,
+                        font: span.style.font.as_deref(),
+                        link: None,
+                        advance: pixels(advance),
+                    },
+                )?;
+                ruby[inline] = ruby[inline].saturating_add(advance);
             }
             cursor[inline] = cursor[inline].saturating_add(run_width);
             while chars.next_if(|(index, _)| *index < span.end).is_some() {}

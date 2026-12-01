@@ -154,7 +154,8 @@ impl Program {
                         if !c.is_ascii()
                             || c.is_ascii_digit()
                             || matches!(c, '@' | '\\' | '%' | '$')
-                            || (c == '(' && ruby_prefix(rest).is_some()) =>
+                            || (c == '(' && ruby_prefix(rest).is_some())
+                            || (c == '<' && text_button_prefix(rest).is_some()) =>
                     {
                         program.text(line, rest, false);
                         break;
@@ -277,6 +278,23 @@ pub(crate) fn ruby_prefix(text: &str) -> Option<(&str, &str, &str)> {
     }
     let (base, reading) = text[..end].split_once('/')?;
     (!base.is_empty() && !reading.is_empty()).then_some((base, reading, &text[end + 1..]))
+}
+
+pub(crate) fn text_button_prefix(text: &str) -> Option<(Option<i32>, &str, &str)> {
+    let text = text.strip_prefix('<')?;
+    let end = text.find(['<', '>', '\n', '@', '\\'])?;
+    if text.as_bytes()[end] != b'>' {
+        return None;
+    }
+    let field = &text[..end];
+    let digits = field.bytes().take_while(u8::is_ascii_digit).count();
+    let id = if digits == 0 {
+        None
+    } else {
+        Some(field[..digits].parse().ok()?)
+    };
+    let caption = &field[digits..];
+    (!caption.is_empty()).then_some((id, caption, &text[end + 1..]))
 }
 
 pub(crate) fn command(raw: &str) -> (&str, &str) {

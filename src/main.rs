@@ -74,6 +74,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                 };
                 continue;
             }
+            Yield::Message { title, text } => {
+                println!("{title}\n{text}");
+                let Some(_) = console.prompt("[Enter] ", None)? else {
+                    return Ok(());
+                };
+                input = Some(Input::Advance);
+                continue;
+            }
             Yield::System(SystemRequest::Load) => {
                 let Some(line) = console.prompt("Save file path (Enter to cancel): ", None)? else {
                     return Ok(());
