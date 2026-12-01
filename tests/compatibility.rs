@@ -545,6 +545,30 @@ end
 }
 
 #[test]
+fn getnextline_follows_the_dialogue_grid_without_skipping_a_full_row() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,2,4,16,18,4,2,0,0,0,#ffffff,0,0,319,239
+あい/
+getcursorpos %0,%1
+getnextline %2,%3
+tateyoko 1
+textclear
+あいうえお/
+getnextline %4,%5
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!([vm.number(0), vm.number(1)], [10, 40]);
+    assert_eq!([vm.number(2), vm.number(3)], [10, 40]);
+    assert_eq!([vm.number(4), vm.number(5)], [-10, 20]);
+}
+
+#[test]
 fn english_dialogue_preserves_ascii_text_and_wait_markers() {
     let source = "*define\n*setup\nenglish\ngame\n*start\n>Peter:\t 50%; $2@ Next page\\\nend\n";
     for encoding in [

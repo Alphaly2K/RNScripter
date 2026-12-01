@@ -46,5 +46,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `english` enables `>` dialogue lines in scripts that declare it in `*define`. ASCII text and the click and page marks work in UTF-8 and Shift-JIS scripts.
 - `setwindow2` changes the dialogue window surface while retaining current text, font metrics, and lookback. Returning from an image to a tint uses the previous image dimensions.
 - Button waits register text links while the dialogue window is visible. `textbtnoff` omits those links from the next wait, including after restoring a save made before the wait.
+- `getnextline` returns the start of the next row or column using the same line wrapping as the rendered dialogue.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

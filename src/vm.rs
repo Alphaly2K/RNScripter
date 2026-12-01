@@ -2341,12 +2341,12 @@ impl<'a> Vm<'a> {
                 self.write_number(x_out, x);
                 self.write_number(y_out, y);
             }
-            "getcursorpos" | "getcursorpos2" => {
+            "getcursorpos" | "getcursorpos2" | "getnextline" => {
                 count(&args, 2, 2)?;
-                let [x, y] = if name == "getcursorpos2" {
-                    self.scene.last_dialogue_origin()
-                } else {
-                    self.text_cursor_position()
+                let [x, y] = match name {
+                    "getcursorpos2" => self.scene.last_dialogue_origin(),
+                    "getnextline" => self.scene.next_dialogue_line(),
+                    _ => self.text_cursor_position(),
                 };
                 let column = self.number_target(args[0])?;
                 let row = self.number_target(args[1])?;

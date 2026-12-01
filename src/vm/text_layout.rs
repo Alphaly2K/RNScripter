@@ -104,6 +104,11 @@ struct TextRun<'a> {
     ruby: Option<(&'a RubySpan, [i32; 2])>,
 }
 
+struct TextPositions {
+    cursor: [i32; 2],
+    next_line: [i32; 2],
+}
+
 fn character_cells(ch: char) -> i64 {
     if ch.is_ascii() || ('\u{ff61}'..='\u{ff9f}').contains(&ch) {
         1
@@ -127,6 +132,13 @@ impl Scene {
         mut visit: impl FnMut(DialogueGlyph<'_>) -> Result<(), E>,
     ) -> Result<[i32; 2], E> {
         self.visit_dialogue(|glyph, _| visit(glyph))
+            .map(|positions| positions.cursor)
+    }
+
+    pub(super) fn next_dialogue_line(&self) -> [i32; 2] {
+        self.visit_dialogue(|_, _| Ok::<(), std::convert::Infallible>(()))
+            .unwrap_or_else(|never| match never {})
+            .next_line
     }
 
     pub(super) fn last_dialogue_origin(&self) -> [i32; 2] {
@@ -147,9 +159,12 @@ impl Scene {
     fn visit_dialogue<E>(
         &self,
         mut visit: impl FnMut(DialogueGlyph<'_>, bool) -> Result<(), E>,
-    ) -> Result<[i32; 2], E> {
+    ) -> Result<TextPositions, E> {
         let Some(window) = &self.text_window else {
-            return Ok(self.text_cursor);
+            return Ok(TextPositions {
+                cursor: self.text_cursor,
+                next_line: self.text_cursor,
+            });
         };
         window.position_annotated_text(
             &self.text,
@@ -186,6 +201,7 @@ impl TextWindow {
             &LineBreakRules::default(),
             |_, glyph, _| visit(glyph.character, glyph.origin),
         )
+        .map(|positions| positions.cursor)
     }
 
     fn position_annotated_text<E>(
@@ -196,7 +212,7 @@ impl TextWindow {
         annotations: &[RubySpan],
         rules: &LineBreakRules,
         mut visit: impl FnMut(usize, DialogueGlyph<'_>, bool) -> Result<(), E>,
-    ) -> Result<[i32; 2], E> {
+    ) -> Result<TextPositions, E> {
         let inline = direction.inline_axis();
         let block = 1 - inline;
         let pitch = [0, 1].map(|axis| {
@@ -364,10 +380,16 @@ impl TextWindow {
             }
             cursor[inline] = cursor[inline].saturating_add(run_width);
         }
-        if cursor[inline] >= limit {
-            next_line(&mut cursor);
-        }
-        Ok(position(cursor))
+        let mut line_start = cursor;
+        next_line(&mut line_start);
+        Ok(TextPositions {
+            cursor: position(if cursor[inline] >= limit {
+                line_start
+            } else {
+                cursor
+            }),
+            next_line: position(line_start),
+        })
     }
 }
 
