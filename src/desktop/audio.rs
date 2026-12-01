@@ -21,6 +21,9 @@ const MAX_DECODED_PCM_BYTES: usize = 256 * 1024 * 1024;
 
 pub struct Playback {
     device: AudioDevice<Mixer>,
+    next_bgm_fade_ms: u32,
+    #[cfg(target_os = "macos")]
+    midi_fade: Option<(std::time::Instant, GainFade)>,
     #[cfg(target_os = "macos")]
     midi: Option<midi::Player>,
 }
@@ -35,11 +38,17 @@ impl Playback {
                 channels: Some(2),
                 samples: Some(512),
             },
-            |_| Mixer::default(),
+            |spec| Mixer {
+                channels: usize::from(spec.channels),
+                ..Mixer::default()
+            },
         )?;
         device.resume();
         Ok(Self {
             device,
+            next_bgm_fade_ms: 0,
+            #[cfg(target_os = "macos")]
+            midi_fade: None,
             #[cfg(target_os = "macos")]
             midi: None,
         })
@@ -48,23 +57,21 @@ impl Playback {
     pub fn handle(&mut self, event: AudioEvent, assets: &Assets) -> HostResult<()> {
         match event {
             AudioEvent::StopAll => {
+                self.stop_bgm();
                 let mut mixer = self.device.lock();
-                mixer.bgm = None;
                 mixer.loop_bgm = None;
                 mixer.waves.clear();
                 mixer.preloaded_waves.clear();
                 mixer.interface_sound = None;
                 mixer.legacy_wave = None;
-                #[cfg(target_os = "macos")]
-                {
-                    self.midi = None;
-                }
             }
             AudioEvent::Bgm { path, repeat } => self.play_bgm(assets, &path, repeat, 0)?,
             AudioEvent::BgmLoopPoint { path, offset_ms } => {
                 self.play_bgm(assets, &path, true, offset_ms)?
             }
             AudioEvent::StopBgm => self.stop_bgm(),
+            AudioEvent::BgmFadeOut { duration_ms } => self.fade_out_bgm(duration_ms),
+            AudioEvent::BgmFadeIn { duration_ms } => self.next_bgm_fade_ms = duration_ms,
             AudioEvent::LoopBgm { intro, body } => {
                 let body = self.load(assets.read(&body)?, &body, true)?;
                 let intro = self.load(assets.read(&intro)?, &intro, false)?;
@@ -82,6 +89,7 @@ impl Playback {
                 drop(mixer);
                 #[cfg(target_os = "macos")]
                 if bus == AudioBus::Music
+                    && self.midi_fade.is_none()
                     && let Some(player) = &self.midi
                 {
                     player.set_volume(gain)?;
@@ -130,6 +138,14 @@ impl Playback {
         Ok(())
     }
 
+    pub fn bgm_playing(&mut self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.midi.is_some() {
+            return true;
+        }
+        self.device.lock().bgm.is_some()
+    }
+
     pub fn voice_playing(&mut self) -> bool {
         self.device.lock().waves.contains_key(&0)
     }
@@ -145,6 +161,18 @@ impl Playback {
     pub fn tick(&mut self) -> HostResult<()> {
         #[cfg(target_os = "macos")]
         if let Some(player) = &self.midi {
+            if let Some((start, mut fade)) = self.midi_fade {
+                fade.elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                if fade.finished() && fade.target == 0.0 {
+                    self.stop_bgm();
+                    return Ok(());
+                }
+                let volume = self.device.lock().volumes[AudioBus::Music.index()];
+                player.set_volume(volume * fade.gain())?;
+                if fade.finished() {
+                    self.midi_fade = None;
+                }
+            }
             match player.tick() {
                 Ok(true) => {}
                 Ok(false) => self.midi = None,
@@ -164,13 +192,22 @@ impl Playback {
         repeat: bool,
         offset_ms: u32,
     ) -> HostResult<()> {
+        let fade_ms = self.next_bgm_fade_ms;
         self.stop_bgm();
         let bytes = assets.read(path)?;
         if bytes.starts_with(b"MThd") {
             #[cfg(target_os = "macos")]
             {
                 let volume = self.device.lock().volumes[AudioBus::Music.index()];
-                self.midi = Some(midi::Player::start(&bytes, repeat, volume, offset_ms)?);
+                let initial_volume = if fade_ms > 0 { 0.0 } else { volume };
+                self.midi = Some(midi::Player::start(
+                    &bytes,
+                    repeat,
+                    initial_volume,
+                    offset_ms,
+                )?);
+                self.midi_fade = GainFade::new(0.0, 1.0, u64::from(fade_ms))
+                    .map(|fade| (std::time::Instant::now(), fade));
             }
             #[cfg(not(target_os = "macos"))]
             return Err(format!("cannot play {path:?}: MIDI playback is unavailable").into());
@@ -182,17 +219,45 @@ impl Playback {
             if samples < clip.samples.len() as u64 {
                 clip.loop_start = samples as usize;
             }
-            self.device.lock().bgm = Some(clip);
+            let fade_frames = u64::from(fade_ms) * spec.freq as u64 / 1000;
+            let mut mixer = self.device.lock();
+            mixer.bgm = Some(clip);
+            mixer.bgm_fade = GainFade::new(0.0, 1.0, fade_frames);
         }
         Ok(())
     }
 
     fn stop_bgm(&mut self) {
-        self.device.lock().bgm = None;
+        self.next_bgm_fade_ms = 0;
+        let mut mixer = self.device.lock();
+        mixer.bgm = None;
+        mixer.bgm_fade = None;
         #[cfg(target_os = "macos")]
         {
             self.midi = None;
+            self.midi_fade = None;
         }
+    }
+
+    fn fade_out_bgm(&mut self, duration_ms: u32) {
+        if duration_ms == 0 {
+            self.stop_bgm();
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if self.midi.is_some() {
+            let gain = self.midi_fade.map_or(1.0, |(start, mut fade)| {
+                fade.elapsed = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+                fade.gain()
+            });
+            self.midi_fade = GainFade::new(gain, 0.0, u64::from(duration_ms))
+                .map(|fade| (std::time::Instant::now(), fade));
+            return;
+        }
+        let frames = u64::from(duration_ms) * self.device.spec().freq as u64 / 1000;
+        let mut mixer = self.device.lock();
+        let gain = mixer.bgm_fade.map_or(1.0, |fade| fade.gain());
+        mixer.bgm_fade = GainFade::new(gain, 0.0, frames);
     }
 
     fn load(&self, bytes: Cow<'_, [u8]>, path: &str, repeat: bool) -> HostResult<Clip> {
@@ -304,8 +369,38 @@ fn convert_pcm(converter: AudioCVT, input: Cow<'_, [u8]>, limit: usize) -> HostR
         .collect())
 }
 
+#[derive(Clone, Copy)]
+struct GainFade {
+    start: f32,
+    target: f32,
+    duration: u64,
+    elapsed: u64,
+}
+
+impl GainFade {
+    fn new(start: f32, target: f32, duration: u64) -> Option<Self> {
+        (duration > 0).then_some(Self {
+            start,
+            target,
+            duration,
+            elapsed: 0,
+        })
+    }
+
+    fn gain(self) -> f32 {
+        let progress = self.elapsed.min(self.duration) as f32 / self.duration as f32;
+        self.start + (self.target - self.start) * progress
+    }
+
+    fn finished(self) -> bool {
+        self.elapsed >= self.duration
+    }
+}
+
 struct Mixer {
     bgm: Option<Clip>,
+    bgm_fade: Option<GainFade>,
+    channels: usize,
     loop_bgm: Option<IntroLoop>,
     waves: BTreeMap<u16, Clip>,
     preloaded_waves: BTreeMap<u16, Clip>,
@@ -320,6 +415,8 @@ impl Default for Mixer {
     fn default() -> Self {
         Self {
             bgm: None,
+            bgm_fade: None,
+            channels: 2,
             loop_bgm: None,
             waves: BTreeMap::new(),
             preloaded_waves: BTreeMap::new(),
@@ -374,6 +471,21 @@ impl AudioCallback for Mixer {
             && !clip.mix(output, self.volumes[AudioBus::Music.index()])
         {
             self.bgm = None;
+        }
+        if let Some(fade) = &mut self.bgm_fade {
+            for frame in output.chunks_mut(self.channels) {
+                let gain = fade.gain();
+                for sample in frame {
+                    *sample *= gain;
+                }
+                fade.elapsed = fade.elapsed.saturating_add(1);
+            }
+            if fade.finished() || self.bgm.is_none() {
+                if fade.target == 0.0 {
+                    self.bgm = None;
+                }
+                self.bgm_fade = None;
+            }
         }
         if let Some(track) = &mut self.loop_bgm {
             track.mix(output, self.volumes[AudioBus::Effects.index()]);
@@ -728,6 +840,29 @@ mod midi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bgm_fade_stops_at_silence_without_affecting_wave_playback() {
+        let clip = |sample| Clip {
+            samples: vec![sample; 4],
+            cursor: 0,
+            loop_start: 0,
+            volume: None,
+            repeat: true,
+        };
+        let mut mixer = Mixer {
+            bgm: Some(clip(0.5)),
+            bgm_fade: GainFade::new(1.0, 0.0, 2),
+            legacy_wave: Some(clip(0.25)),
+            ..Mixer::default()
+        };
+        let mut buffer = [0.0; 8];
+        mixer.callback(&mut buffer);
+        assert_eq!(buffer, [0.75, 0.75, 0.5, 0.5, 0.25, 0.25, 0.25, 0.25]);
+        assert!(mixer.bgm.is_none());
+        mixer.callback(&mut buffer);
+        assert_eq!(buffer, [0.25; 8]);
+    }
 
     #[test]
     fn intro_and_loop_share_the_output_buffer_at_the_boundary() {

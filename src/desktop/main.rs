@@ -148,6 +148,7 @@ fn run() -> HostResult<()> {
             input = Some(Input::AdvanceSilently);
         }
         vm.set_voice_playing(playback.as_mut().is_some_and(Playback::voice_playing));
+        vm.set_bgm_playing(playback.as_mut().is_some_and(Playback::bgm_playing));
         let input_deadline = vm.input_wait_deadline();
         if menu.is_none()
             && (input.is_some() || current.ready(now) || input_deadline.is_some_and(|at| now >= at))

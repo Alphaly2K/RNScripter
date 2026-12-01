@@ -383,6 +383,14 @@ pub enum AudioEvent {
         offset_ms: u32,
     },
     StopBgm,
+    /// Ramp the current BGM to silence, then stop it.
+    BgmFadeOut {
+        duration_ms: u32,
+    },
+    /// Start the following BGM event at silence and ramp it to the music volume.
+    BgmFadeIn {
+        duration_ms: u32,
+    },
     /// Play the introduction once, then repeat the second clip without a gap.
     LoopBgm {
         intro: String,
@@ -851,6 +859,9 @@ pub struct Vm<'a> {
     random_state: u64,
     volumes: [u8; 3],
     looping_audio: save::LoopingAudio,
+    bgm_fade_in_ms: u32,
+    bgm_fade_out_ms: u32,
+    bgm_is_ogg: Option<bool>,
     last_now_ms: u64,
     pointer_position: [i32; 2],
     return_value: i32,
@@ -1005,6 +1016,9 @@ impl<'a> Vm<'a> {
             random_state: seed,
             volumes: [100; 3],
             looping_audio: save::LoopingAudio::default(),
+            bgm_fade_in_ms: 0,
+            bgm_fade_out_ms: 0,
+            bgm_is_ogg: None,
             last_now_ms: 0,
             pointer_position: [0, 0],
             return_value: 0,
@@ -1144,8 +1158,49 @@ impl<'a> Vm<'a> {
         {
             return;
         }
+        match &event {
+            AudioEvent::Bgm { path, .. } | AudioEvent::BgmLoopPoint { path, .. } => {
+                self.bgm_is_ogg = Some(is_ogg(path));
+            }
+            AudioEvent::StopBgm | AudioEvent::StopAll | AudioEvent::BgmFadeOut { .. } => {
+                self.bgm_is_ogg = None;
+            }
+            _ => {}
+        }
         self.looping_audio.update(&event);
         self.audio.push(event);
+    }
+
+    /// Report when the host has no active BGM, for example after a one-shot ends.
+    pub fn set_bgm_playing(&mut self, playing: bool) {
+        if !playing
+            && !self.audio.iter().any(|event| {
+                matches!(
+                    event,
+                    AudioEvent::Bgm { .. } | AudioEvent::BgmLoopPoint { .. }
+                )
+            })
+        {
+            self.bgm_is_ogg = None;
+        }
+    }
+
+    fn fade_out_bgm(&mut self, now_ms: u64) -> bool {
+        if self.fast_forwarding || self.bgm_fade_out_ms == 0 {
+            return false;
+        }
+        let Some(ogg) = self.bgm_is_ogg else {
+            return false;
+        };
+        let duration_ms = self.bgm_fade_out_ms;
+        self.queue_audio(AudioEvent::BgmFadeOut { duration_ms });
+        if !ogg {
+            self.pause = Some(Pause::Timer {
+                until_ms: now_ms.saturating_add(u64::from(duration_ms)),
+                skippable: false,
+            });
+        }
+        true
     }
 
     pub fn number(&self, slot: u16) -> i32 {
@@ -3939,11 +3994,43 @@ impl<'a> Vm<'a> {
                 let percent = self.number_expr(args[1])?.clamp(0, 100) as u8;
                 self.queue_audio(AudioEvent::ChannelVolume { channel, percent });
             }
+            "mp3fadein" | "bgmfadein" | "mp3fadeout" | "bgmfadeout" => {
+                count(&args, 1, 1)?;
+                let duration = self.number_expr(args[0])?.max(0) as u32;
+                if name.ends_with("fadein") {
+                    self.bgm_fade_in_ms = duration;
+                } else {
+                    self.bgm_fade_out_ms = duration;
+                }
+            }
             "bgm" | "bgmonce" | "mp3" | "mp3loop" | "play" | "playonce" => {
                 count(&args, 1, 1)?;
                 let raw = self.string_expr(args[0])?;
                 let (path, offset_ms) = bgm_path(&raw);
                 let repeat = matches!(name, "bgm" | "mp3loop" | "play");
+                let uses_fade = !matches!(name, "play" | "playonce");
+                let fading = uses_fade && self.fade_out_bgm(now_ms);
+                if fading && self.pause.is_some() {
+                    if !path.is_empty() {
+                        // Start the replacement only after the previous music fades out.
+                        self.pc -= 1;
+                    }
+                    return Ok(());
+                }
+                if fading && path.is_empty() {
+                    return Ok(());
+                }
+                if uses_fade && !path.is_empty() && self.bgm_fade_in_ms > 0 && !self.fast_forwarding
+                {
+                    let duration_ms = self.bgm_fade_in_ms;
+                    self.queue_audio(AudioEvent::BgmFadeIn { duration_ms });
+                    if !is_ogg(path) {
+                        self.pause = Some(Pause::Timer {
+                            until_ms: now_ms.saturating_add(u64::from(duration_ms)),
+                            skippable: false,
+                        });
+                    }
+                }
                 let event = if path.is_empty() {
                     AudioEvent::StopBgm
                 } else if repeat && offset_ms > 0 {
@@ -3961,7 +4048,10 @@ impl<'a> Vm<'a> {
             }
             "bgmstop" | "mp3stop" | "playstop" | "stop" => {
                 count(&args, 0, 0)?;
-                self.queue_audio(AudioEvent::StopBgm);
+                let fading = name != "playstop" && self.fade_out_bgm(now_ms);
+                if !fading {
+                    self.queue_audio(AudioEvent::StopBgm);
+                }
                 if name == "stop" {
                     self.queue_audio(AudioEvent::StopLegacyWave);
                 }
@@ -4779,6 +4869,11 @@ fn decimal_prefix(text: &str) -> i32 {
                 value.saturating_add(digit)
             }
         })
+}
+
+fn is_ogg(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("ogg"))
 }
 
 fn bgm_path(raw: &str) -> (&str, u32) {

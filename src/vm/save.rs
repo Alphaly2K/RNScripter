@@ -60,7 +60,8 @@ impl LoopingAudio {
             AudioEvent::StopAll => *self = Self::default(),
             AudioEvent::Volume { .. }
             | AudioEvent::ChannelVolume { .. }
-            | AudioEvent::InterfaceSound { .. } => {}
+            | AudioEvent::InterfaceSound { .. }
+            | AudioEvent::BgmFadeIn { .. } => {}
             AudioEvent::Bgm { path, repeat } => {
                 self.bgm = repeat.then(|| path.clone());
                 self.bgm_loop_offset_ms = 0;
@@ -69,7 +70,7 @@ impl LoopingAudio {
                 self.bgm = Some(path.clone());
                 self.bgm_loop_offset_ms = *offset_ms;
             }
-            AudioEvent::StopBgm => {
+            AudioEvent::StopBgm | AudioEvent::BgmFadeOut { .. } => {
                 self.bgm = None;
                 self.bgm_loop_offset_ms = 0;
             }
@@ -334,6 +335,10 @@ pub(super) struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_sprite_font: Option<TextSpriteFont>,
     looping_audio: LoopingAudio,
+    #[serde(default)]
+    bgm_fade_in_ms: u32,
+    #[serde(default)]
+    bgm_fade_out_ms: u32,
     #[serde(default)]
     script_elapsed_ms: u64,
     #[serde(default)]
@@ -957,6 +962,8 @@ impl Vm<'_> {
             click_sounds: self.click_sounds.clone(),
             text_sprite_font: self.text_sprite_font.clone(),
             looping_audio: self.looping_audio.clone(),
+            bgm_fade_in_ms: self.bgm_fade_in_ms,
+            bgm_fade_out_ms: self.bgm_fade_out_ms,
             script_elapsed_ms: self.script_elapsed_ms(now_ms),
             last_button_wait_ms: self.last_button_wait_ms,
             last_button_event: self.last_button_event.clone(),
@@ -1310,7 +1317,10 @@ impl Vm<'_> {
         self.audio
             .retain(|event| matches!(event, AudioEvent::Volume { .. }));
         self.audio.extend(state.looping_audio.restart());
+        self.bgm_is_ogg = state.looping_audio.bgm.as_deref().map(is_ogg);
         self.looping_audio = state.looping_audio;
+        self.bgm_fade_in_ms = state.bgm_fade_in_ms;
+        self.bgm_fade_out_ms = state.bgm_fade_out_ms;
         self.last_now_ms = now_ms;
         self.script_timer_origin_ms =
             Some(i128::from(now_ms) - i128::from(state.script_elapsed_ms));
