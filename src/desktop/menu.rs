@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
+pub use rnscripter::host_menu::MenuConfirmation as Confirmation;
+use rnscripter::host_menu::{MenuAction, MenuModal};
 use rnscripter::{
     MenuBarAction, MenuBarEntry, MenuItem, MenuSelectColors, MenuSound, SaveMenu, SystemRequest,
     TextSpeed,
@@ -28,14 +30,6 @@ pub enum Action {
     Back,
 }
 
-#[derive(Clone, Copy)]
-pub enum Confirmation {
-    Save(usize),
-    Load(usize),
-    Reset,
-    Quit,
-}
-
 pub struct Menu {
     pub labels: Vec<String>,
     actions: Vec<Action>,
@@ -61,29 +55,29 @@ impl Menu {
         }
     }
 
-    pub fn system(items: &[MenuItem], saving_allowed: bool) -> Self {
-        use SystemRequest::*;
-        if items.is_empty() {
-            return Self::new(
-                [
-                    ("Save game", Save),
-                    ("Load game", Load),
-                    ("History", Lookback),
-                    ("Quit", End),
-                ]
-                .into_iter()
-                .filter(|(_, request)| *request != Save || saving_allowed)
-                .map(|(label, request)| (label.into(), Action::System(request))),
-                "Resume",
-            );
+    fn from_modal(modal: MenuModal) -> Self {
+        Self {
+            labels: modal.labels().to_vec(),
+            actions: (0..modal.labels().len())
+                .filter_map(|index| modal.action(index))
+                .map(|action| match action {
+                    MenuAction::System(request) => Action::System(request),
+                    MenuAction::SlotPage { saving, page } => Action::SlotPage { saving, page },
+                    MenuAction::EmptySlot => Action::EmptySlot,
+                    MenuAction::Confirm(action) => Action::Confirm(action),
+                    MenuAction::Confirmed(action) => Action::Confirmed(action),
+                    MenuAction::Back => Action::Back,
+                })
+                .collect(),
+            selected: modal.selected(),
+            body: modal.title().map(str::to_owned),
+            bar_path: None,
+            back_to_bar: None,
         }
-        Self::new(
-            items
-                .iter()
-                .filter(|item| item.action != Save || saving_allowed)
-                .map(|item| (item.caption.clone(), Action::System(item.action))),
-            "Resume",
-        )
+    }
+
+    pub fn system(items: &[MenuItem], saving_allowed: bool) -> Self {
+        Self::from_modal(MenuModal::system(items, saving_allowed))
     }
 
     pub fn bar(mut entries: &[MenuBarEntry], path: Vec<usize>) -> Option<Self> {
@@ -164,61 +158,13 @@ impl Menu {
     }
 
     pub fn slots(saves: &Saves, saving: bool, settings: &SaveMenu, page: usize) -> Self {
-        const PER_PAGE: usize = 9;
-        let names = settings.names.as_ref();
-        let default_label = if saving { "Save" } else { "Load" };
-        let slot_label = names.map_or(default_label, |names| names[2].as_str());
-        let count = usize::from(settings.slots);
-        let first = page * PER_PAGE + 1;
-        let last = (first + PER_PAGE - 1).min(count);
-        let mut items: Vec<_> = (first..=last)
-            .map(|slot| {
-                let exists = saves.has_slot(slot);
-                let status = if exists { "Saved" } else { "Empty" };
-                let action = if saving {
-                    Action::Confirm(Confirmation::Save(slot))
-                } else if exists {
-                    Action::Confirm(Confirmation::Load(slot))
-                } else {
-                    Action::EmptySlot
-                };
-                (format!("{slot_label} {slot}  ·  {status}"), action)
-            })
-            .collect();
-        if page > 0 {
-            items.push((
-                "Previous page".into(),
-                Action::SlotPage {
-                    saving,
-                    page: page - 1,
-                },
-            ));
-        }
-        if last < count {
-            items.push((
-                "Next page".into(),
-                Action::SlotPage {
-                    saving,
-                    page: page + 1,
-                },
-            ));
-        }
-        let mut menu = Self::new(items, "Back");
-        menu.body = names.map(|names| names[usize::from(!saving)].clone());
-        menu
+        Self::from_modal(MenuModal::slots(saving, settings, page, |slot| {
+            saves.has_slot(slot)
+        }))
     }
 
     pub fn confirm(action: Confirmation) -> Self {
-        let prompt = match action {
-            Confirmation::Save(slot) => format!("Save to slot {slot}?"),
-            Confirmation::Load(slot) => format!("Load slot {slot}?"),
-            Confirmation::Reset => "Return to the title?".into(),
-            Confirmation::Quit => "Quit the game?".into(),
-        };
-        let mut menu = Self::new([("Yes".into(), Action::Confirmed(action))], "No");
-        menu.body = Some(prompt);
-        menu.selected = 1;
-        menu
+        Self::from_modal(MenuModal::confirm(action))
     }
 
     pub fn is_system(&self) -> bool {

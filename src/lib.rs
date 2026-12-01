@@ -12,6 +12,7 @@ extern crate self as rnscripter;
 #[cfg(feature = "desktop-io")]
 #[path = "host_assets.rs"]
 pub mod host_io;
+pub mod host_menu;
 mod image;
 mod nsa;
 mod script;

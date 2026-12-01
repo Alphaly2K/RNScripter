@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: LGPL-2.1-only
+
+//! Host menu labels and actions for the script's system menu and save slots.
+
+use crate::{MenuItem, MenuSound, SaveMenu, SystemRequest};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuConfirmation {
+    Save(usize),
+    Load(usize),
+    Reset,
+    Quit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuAction {
+    System(SystemRequest),
+    SlotPage { saving: bool, page: usize },
+    EmptySlot,
+    Confirm(MenuConfirmation),
+    Confirmed(MenuConfirmation),
+    Back,
+}
+
+/// An open menu page. The Host presents it and handles the chosen action.
+#[derive(Debug)]
+pub struct MenuModal {
+    labels: Vec<String>,
+    actions: Vec<MenuAction>,
+    title: Option<String>,
+    selected: usize,
+}
+
+impl MenuModal {
+    fn new(items: impl IntoIterator<Item = (String, MenuAction)>, back: &str) -> Self {
+        let (labels, actions) = items
+            .into_iter()
+            .chain([(back.into(), MenuAction::Back)])
+            .unzip();
+        Self {
+            labels,
+            actions,
+            title: None,
+            selected: 0,
+        }
+    }
+
+    /// Show script-defined actions, or the desktop default actions when no menu is defined.
+    pub fn system(items: &[MenuItem], saving_allowed: bool) -> Self {
+        use SystemRequest::*;
+        let fallback = [
+            ("Save game", Save),
+            ("Load game", Load),
+            ("History", Lookback),
+            ("Quit", End),
+        ];
+        let rows = if items.is_empty() {
+            fallback.as_slice()
+        } else {
+            &[]
+        };
+        let actions = rows.iter().copied().chain(
+            items
+                .iter()
+                .map(|item| (item.caption.as_str(), item.action)),
+        );
+        Self::new(
+            actions
+                .filter(|(_, request)| *request != Save || saving_allowed)
+                .map(|(label, request)| (label.into(), MenuAction::System(request))),
+            "Resume",
+        )
+    }
+
+    /// Show a zero-based page of one-based slots, using the Host's slot inventory.
+    pub fn slots(
+        saving: bool,
+        settings: &SaveMenu,
+        page: usize,
+        mut has_slot: impl FnMut(usize) -> bool,
+    ) -> Self {
+        const PER_PAGE: usize = 9;
+        let names = settings.names.as_ref();
+        let default_label = if saving { "Save" } else { "Load" };
+        let slot_label = names.map_or(default_label, |names| names[2].as_str());
+        let count = usize::from(settings.slots);
+        let last_page = count.saturating_sub(1) / PER_PAGE;
+        let page = page.min(last_page);
+        let first = page * PER_PAGE + 1;
+        let last = (first + PER_PAGE - 1).min(count);
+        let mut items: Vec<_> = (first..=last)
+            .map(|slot| {
+                let exists = has_slot(slot);
+                let status = if exists { "Saved" } else { "Empty" };
+                let action = if saving {
+                    MenuAction::Confirm(MenuConfirmation::Save(slot))
+                } else if exists {
+                    MenuAction::Confirm(MenuConfirmation::Load(slot))
+                } else {
+                    MenuAction::EmptySlot
+                };
+                (format!("{slot_label} {slot}  ·  {status}"), action)
+            })
+            .collect();
+        if page > 0 {
+            items.push((
+                "Previous page".into(),
+                MenuAction::SlotPage {
+                    saving,
+                    page: page - 1,
+                },
+            ));
+        }
+        if page < last_page {
+            items.push((
+                "Next page".into(),
+                MenuAction::SlotPage {
+                    saving,
+                    page: page + 1,
+                },
+            ));
+        }
+        let mut menu = Self::new(items, "Back");
+        menu.title = names.map(|names| names[usize::from(!saving)].clone());
+        menu
+    }
+
+    /// Ask for confirmation, with the negative response initially selected.
+    pub fn confirm(action: MenuConfirmation) -> Self {
+        let prompt = match action {
+            MenuConfirmation::Save(slot) => format!("Save to slot {slot}?"),
+            MenuConfirmation::Load(slot) => format!("Load slot {slot}?"),
+            MenuConfirmation::Reset => "Return to the title?".into(),
+            MenuConfirmation::Quit => "Quit the game?".into(),
+        };
+        let mut menu = Self::new([("Yes".into(), MenuAction::Confirmed(action))], "No");
+        menu.title = Some(prompt);
+        menu.selected = 1;
+        menu
+    }
+
+    pub fn labels(&self) -> &[String] {
+        &self.labels
+    }
+
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    /// Update focus if the row exists. Returns whether focus changed.
+    pub fn select(&mut self, index: usize) -> bool {
+        if index >= self.labels.len() || index == self.selected {
+            return false;
+        }
+        self.selected = index;
+        true
+    }
+
+    /// Move focus by one row, wrapping at each end. Returns whether focus changed.
+    pub fn move_selection(&mut self, backwards: bool) -> bool {
+        let len = self.labels.len();
+        let next = if backwards {
+            (self.selected + len - 1) % len
+        } else {
+            (self.selected + 1) % len
+        };
+        self.select(next)
+    }
+
+    pub fn action(&self, index: usize) -> Option<MenuAction> {
+        self.actions.get(index).copied()
+    }
+
+    /// The script sound to use for a selected action or for closing the modal with Back.
+    pub fn activation_sound(&self, action: MenuAction) -> MenuSound {
+        match action {
+            MenuAction::Back if matches!(self.actions.first(), Some(MenuAction::Confirmed(_))) => {
+                MenuSound::No
+            }
+            MenuAction::Back => MenuSound::Cancel,
+            MenuAction::Confirmed(_) => MenuSound::Yes,
+            MenuAction::EmptySlot => MenuSound::Unavailable,
+            _ => MenuSound::Choose,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saveoff_does_not_replace_a_script_menu_with_default_actions() {
+        let save_only = [MenuItem {
+            caption: "Write progress".into(),
+            action: SystemRequest::Save,
+        }];
+        let mut menu = MenuModal::system(&save_only, false);
+        assert_eq!(menu.labels(), ["Resume"]);
+        assert_eq!(menu.action(menu.selected()), Some(MenuAction::Back));
+        assert!(!menu.move_selection(true));
+    }
+
+    #[test]
+    fn later_load_page_resolves_slot_indices_and_defaults_confirmation_to_no() {
+        let settings = SaveMenu {
+            slots: 11,
+            names: Some(["Record".into(), "Restore".into(), "Slot".into()]),
+        };
+        let menu = MenuModal::slots(false, &settings, 1, |slot| slot == 11);
+        assert_eq!(menu.title(), Some("Restore"));
+        assert_eq!(
+            menu.labels(),
+            [
+                "Slot 10  ·  Empty",
+                "Slot 11  ·  Saved",
+                "Previous page",
+                "Back"
+            ]
+        );
+        assert_eq!(menu.action(0), Some(MenuAction::EmptySlot));
+        assert_eq!(
+            menu.action(2),
+            Some(MenuAction::SlotPage {
+                saving: false,
+                page: 0
+            })
+        );
+        let Some(MenuAction::Confirm(confirmation)) = menu.action(1) else {
+            panic!("the occupied slot should request confirmation");
+        };
+        assert_eq!(confirmation, MenuConfirmation::Load(11));
+        let mut menu = MenuModal::confirm(confirmation);
+        assert_eq!(menu.action(menu.selected()), Some(MenuAction::Back));
+        assert!(menu.move_selection(true));
+        assert_eq!(
+            menu.action(menu.selected()),
+            Some(MenuAction::Confirmed(confirmation))
+        );
+    }
+}
