@@ -961,7 +961,8 @@ impl<'a> Vm<'a> {
                         && self.pretext_depth.is_none()
                         && (!self.dialogue_log.pagetag || self.dialogue_log.tag.is_none())
                     {
-                        let tag = dialogue_tag_prefix(text).map_or("", |(tag, _)| tag);
+                        let tag = dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
+                            .map_or("", |(tag, _)| tag);
                         self.dialogue_log.tag = Some(tag.to_owned());
                         self.calls.push(self.pc);
                         self.pretext_depth = Some(self.calls.len());
@@ -970,7 +971,8 @@ impl<'a> Vm<'a> {
                         Ok(())
                     } else {
                         let text = if *starts_line && self.pretext_hook.is_some() {
-                            dialogue_tag_prefix(text).map_or(text.as_str(), |(_, tail)| tail)
+                            dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
+                                .map_or(text.as_str(), |(_, tail)| tail)
                         } else {
                             text
                         };
@@ -1953,12 +1955,17 @@ impl<'a> Vm<'a> {
                 let Some(Op::Text { text, .. }) = self.pretext_line(self.calls[depth - 1]) else {
                     return Err("invalid dialogue continuation".into());
                 };
-                let tag = dialogue_tag_prefix(text).map_or("", |(tag, _)| tag);
+                let tag = dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
+                    .map_or("", |(tag, _)| tag);
                 self.assign_fields(&args, tag.split('/'))?;
             }
-            "pagetag" => {
+            "pagetag" | "zenkakko" => {
                 count(&args, 0, 0)?;
-                self.dialogue_log.pagetag = true;
+                if name == "pagetag" {
+                    self.dialogue_log.pagetag = true;
+                } else {
+                    self.dialogue_log.wide_tags = true;
+                }
             }
             "ispage" => {
                 count(&args, 1, 1)?;
@@ -2134,7 +2141,8 @@ impl<'a> Vm<'a> {
                     else {
                         return Err("invalid dialogue continuation".into());
                     };
-                    let text = dialogue_tag_prefix(text).map_or(text.as_str(), |(_, tail)| tail);
+                    let text = dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
+                        .map_or(text.as_str(), |(_, tail)| tail);
                     self.show_text(text, *wait, *literal, now_ms)?;
                 }
             }
@@ -2356,6 +2364,12 @@ impl<'a> Vm<'a> {
                 let destination = self.slot(args[0], '$')?;
                 let text = self.scene.visible_text().replace('\n', "");
                 self.strings.insert(destination, text);
+            }
+            "checkpage" => {
+                count(&args, 2, 2)?;
+                let destination = self.number_target(args[0])?;
+                let previous = self.number_expr(args[1])?.max(0) as usize;
+                self.write_number(destination, i32::from(self.dialogue_log.has_page(previous)));
             }
             "getlog" | "getlogtext" | "gettaglog" => {
                 count(&args, 2, 2)?;

@@ -15,6 +15,8 @@ pub(super) struct DialogueLog {
     pages: VecDeque<DialoguePage>,
     limit: usize,
     pub pagetag: bool,
+    #[serde(default)]
+    pub wide_tags: bool,
     pub tag: Option<String>,
 }
 
@@ -24,6 +26,7 @@ impl Default for DialogueLog {
             pages: VecDeque::new(),
             limit: 16,
             pagetag: false,
+            wide_tags: false,
             tag: None,
         }
     }
@@ -51,6 +54,10 @@ impl DialogueLog {
     pub fn clear(&mut self) {
         self.tag = None;
         self.pages.clear();
+    }
+
+    pub fn has_page(&self, previous: usize) -> bool {
+        previous <= self.pages.len()
     }
 
     pub fn pages(&self) -> impl Iterator<Item = &str> {

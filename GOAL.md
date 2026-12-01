@@ -48,6 +48,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - Button waits register text links while the dialogue window is visible. `textbtnoff` omits those links from the next wait, including after restoring a save made before the wait.
 - `getnextline` returns the start of the next row or column using the same line wrapping as the rendered dialogue.
 - `pretextgosub` runs before a dialogue line is shown. `gettag` reads the line’s bracketed metadata into string and number variables. Saving inside the call preserves the unread line.
-- `pagetag` calls the dialogue hook once per page. `getlog`, `getlogtext`, and `gettaglog` read current or previous pages. Saves retain the history up to the `maxkaisoupage` limit. The desktop lookback menu reads the same pages after a save is restored.
+- `pagetag` calls the dialogue hook once per page. `getlog`, `getlogtext`, and `gettaglog` read current or previous pages, and `checkpage` tests whether an entry exists. `zenkakko` enables full-width tag brackets. Saves retain the history up to the `maxkaisoupage` limit. The desktop lookback menu reads the same pages after a save is restored.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

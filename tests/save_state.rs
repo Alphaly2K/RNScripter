@@ -252,21 +252,25 @@ fn page_tag_history_restores_the_current_tag_and_eviction_order() {
         r#"*define
 pretextgosub *before
 pagetag
+zenkakko
 maxkaisoupage 1
 game
 *start
-[花子/01]一行目
-[次郎/02]二行目\
-[太郎/03]その次
+【花子/01】一行目
+【次郎/02】二行目\
+【太郎/03】その次
 同じ頁\
-[桜/04]現在@
+【桜/04】現在@
 gettaglog $1,0
 gettaglog $2,1
 gettaglog $3,2
 getlog $4,1
 getlogtext $5,1
+checkpage %1,1
+checkpage %2,2
 click
 lookbackflush
+checkpage %3,1
 gettaglog $6,1
 getlog $7,0
 end
@@ -307,6 +311,8 @@ end
     assert_eq!(restored.string(3), "");
     assert_eq!(restored.string(4), "その次\n同じ頁");
     assert_eq!(restored.string(5), "その次同じ頁");
+    assert_eq!(restored.number(1), 1);
+    assert_eq!(restored.number(2), 0);
     assert_eq!(
         restored
             .lookback_pages()
@@ -321,6 +327,7 @@ end
     assert_eq!(restored.string(6), "");
     assert_eq!(restored.string(7), "");
     assert!(restored.lookback_pages().next().is_none());
+    assert_eq!(restored.number(3), 0);
 }
 
 #[test]

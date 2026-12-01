@@ -139,6 +139,7 @@ impl Program {
         };
         let mut in_define = false;
         let mut english = false;
+        let mut wide_tags = false;
         let mut lines = source.lines().enumerate();
         while let Some((index, raw)) = lines.next() {
             let mut line = index + 1;
@@ -158,23 +159,23 @@ impl Program {
                     }
                     Some('`') => {
                         let text = &rest[1..];
-                        program.text(line, text, true);
+                        program.text(line, text, true, wide_tags);
                         break;
                     }
                     Some('>') if english => {
-                        program.text(line, &rest[1..].replace('\t', ""), true);
+                        program.text(line, &rest[1..].replace('\t', ""), true, wide_tags);
                         break;
                     }
                     Some(c)
                         if !c.is_ascii()
                             || c.is_ascii_digit()
                             || matches!(c, '@' | '\\' | '%' | '$')
-                            || (c == '[' && dialogue_tag_prefix(rest).is_some())
+                            || (c == '[' && dialogue_tag_prefix(rest, wide_tags).is_some())
                             || (c == '(' && ruby_prefix(rest).is_some())
                             || (c == '<' && text_button_prefix(rest).is_some())
                             || (c == '{' && dialogue_assignment_prefix(rest).is_some()) =>
                     {
-                        program.text(line, rest, false);
+                        program.text(line, rest, false, wide_tags);
                         break;
                     }
                     Some(_) => {
@@ -191,6 +192,14 @@ impl Program {
                                 ));
                             }
                             english = true;
+                        } else if name.eq_ignore_ascii_case("zenkakko") {
+                            if !in_define || !args.is_empty() {
+                                return Err(at(
+                                    line,
+                                    "zenkakko takes no arguments and requires *define",
+                                ));
+                            }
+                            wide_tags = true;
                         } else if name.eq_ignore_ascii_case("game") {
                             in_define = false;
                         }
@@ -251,12 +260,12 @@ impl Program {
         Ok((name, remaining))
     }
 
-    fn text(&mut self, line: usize, mut text: &str, literal: bool) {
+    fn text(&mut self, line: usize, mut text: &str, literal: bool, wide_tags: bool) {
         let mut starts_line = true;
         let mut offset = if literal {
             0
         } else {
-            dialogue_tag_prefix(text).map_or(0, |(_, tail)| text.len() - tail.len())
+            dialogue_tag_prefix(text, wide_tags).map_or(0, |(_, tail)| text.len() - tail.len())
         };
         while let Some(index) = dialogue_wait_index(&text[offset..], literal) {
             let index = offset + index;
@@ -316,9 +325,14 @@ impl Program {
     }
 }
 
-pub(crate) fn dialogue_tag_prefix(text: &str) -> Option<(&str, &str)> {
-    let body = text.strip_prefix('[')?;
-    body.split_once(']')
+pub(crate) fn dialogue_tag_prefix(text: &str, wide_tags: bool) -> Option<(&str, &str)> {
+    if let Some(body) = text.strip_prefix('[') {
+        body.split_once(']')
+    } else if wide_tags {
+        text.strip_prefix('【')?.split_once('】')
+    } else {
+        None
+    }
 }
 
 fn dialogue_wait_index(text: &str, literal: bool) -> Option<usize> {
