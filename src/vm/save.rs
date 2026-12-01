@@ -85,6 +85,14 @@ struct Snapshot {
     script: [u8; 32],
     pc: usize,
     calls: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_hook: Option<usize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    text_waits: BTreeMap<usize, bool>,
+    #[serde(default)]
+    linepage: bool,
+    #[serde(default = "default_saving_allowed")]
+    saving_allowed: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     subroutines: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -132,6 +140,10 @@ struct Snapshot {
     pause: Option<SavedPause>,
 }
 
+fn default_saving_allowed() -> bool {
+    true
+}
+
 impl Snapshot {
     fn sprites_mut(&mut self) -> impl Iterator<Item = &mut Sprite> {
         self.scene
@@ -166,6 +178,8 @@ enum SavedPause {
         preserve: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining_ms: Option<u64>,
+        #[serde(default)]
+        text_wait: bool,
     },
     Timer {
         remaining_ms: u64,
@@ -194,9 +208,11 @@ impl SavedPause {
                 slot,
                 preserve,
                 deadline_ms,
+                text_wait,
             } => Self::Button {
                 slot: *slot,
                 preserve: *preserve,
+                text_wait: *text_wait,
                 remaining_ms: deadline_ms.map(|deadline| deadline.saturating_sub(now_ms)),
             },
             Pause::Timer {
@@ -227,9 +243,11 @@ impl SavedPause {
                 slot,
                 preserve,
                 remaining_ms,
+                text_wait,
             } => Pause::Button {
                 slot,
                 preserve,
+                text_wait,
                 deadline_ms: remaining_ms.map(|remaining| now_ms.saturating_add(remaining)),
             },
             Self::Timer {
@@ -267,6 +285,10 @@ impl Vm<'_> {
             script: self.program.digest,
             pc: self.pc,
             calls: self.calls.clone(),
+            text_hook: self.text_hook,
+            text_waits: self.text_waits.clone(),
+            linepage: self.linepage,
+            saving_allowed: self.saving_allowed,
             subroutines: self.subroutines.clone(),
             call_arguments: self.call_arguments.clone(),
             loops: self.loops.clone(),
@@ -320,6 +342,14 @@ impl Vm<'_> {
         let eof = self.program.ops.len();
         if state.pc > eof || state.calls.iter().any(|&target| target > eof) {
             return Err(SaveError::InvalidState("instruction address out of range"));
+        }
+        if state.text_hook.is_some_and(|target| target > eof)
+            || state
+                .text_waits
+                .keys()
+                .any(|&depth| depth == 0 || depth > state.calls.len())
+        {
+            return Err(SaveError::InvalidState("invalid dialogue continuation"));
         }
         if state
             .call_arguments
@@ -377,6 +407,10 @@ impl Vm<'_> {
         }
         self.pc = state.pc;
         self.calls = state.calls;
+        self.text_hook = state.text_hook;
+        self.text_waits = state.text_waits;
+        self.linepage = state.linepage;
+        self.saving_allowed = state.saving_allowed;
         self.subroutines = state.subroutines;
         self.call_arguments = state.call_arguments;
         self.loops = state.loops;

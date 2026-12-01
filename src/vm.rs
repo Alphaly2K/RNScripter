@@ -307,6 +307,7 @@ enum Pause {
         slot: u16,
         preserve: bool,
         deadline_ms: Option<u64>,
+        text_wait: bool,
     },
     Timer {
         until_ms: u64,
@@ -335,6 +336,10 @@ pub struct Vm<'a> {
     program: &'a Program,
     pc: usize,
     calls: Vec<usize>,
+    text_hook: Option<usize>,
+    text_waits: BTreeMap<usize, bool>,
+    linepage: bool,
+    saving_allowed: bool,
     subroutines: BTreeSet<String>,
     call_arguments: BTreeMap<usize, Vec<String>>,
     loops: Vec<ForLoop>,
@@ -385,6 +390,10 @@ impl<'a> Vm<'a> {
                 .copied()
                 .unwrap_or(0),
             calls: Vec::new(),
+            text_hook: None,
+            text_waits: BTreeMap::new(),
+            linepage: false,
+            saving_allowed: true,
             subroutines: BTreeSet::new(),
             call_arguments: BTreeMap::new(),
             loops: Vec::new(),
@@ -442,6 +451,22 @@ impl<'a> Vm<'a> {
     /// Available right-click actions, if the script allows a right-click menu.
     pub fn right_menu(&self) -> Option<&[MenuItem]> {
         self.right_menu_enabled.then_some(&self.right_menu)
+    }
+
+    /// Whether the script currently permits in-game save slots.
+    pub fn saving_allowed(&self) -> bool {
+        self.saving_allowed
+    }
+
+    /// Whether the current button wait also accepts ordinary dialogue advance.
+    pub fn is_text_button_wait(&self) -> bool {
+        matches!(
+            self.pause,
+            Some(Pause::Button {
+                text_wait: true,
+                ..
+            })
+        )
     }
 
     /// Return and clear a pending request to discard the host's dialogue history.
@@ -529,11 +554,25 @@ impl<'a> Vm<'a> {
             let expanded = self.expand_text(text)?;
             self.scene.text.push_str(&expanded);
         }
+        let wait = if self.linepage && wait == TextWait::None && !text.is_empty() {
+            TextWait::Page
+        } else {
+            wait
+        };
         match wait {
             TextWait::None => self.scene.text.push('\n'),
             TextWait::Continue => {}
-            TextWait::Click => self.pause = Some(Pause::Advance { clear_page: false }),
-            TextWait::Page => self.pause = Some(Pause::Advance { clear_page: true }),
+            TextWait::Click | TextWait::Page => {
+                let clear_page = wait == TextWait::Page;
+                if let Some(target) = self.text_hook {
+                    self.calls.push(self.pc);
+                    self.text_waits.insert(self.calls.len(), clear_page);
+                    self.saving_allowed = false;
+                    self.pc = target;
+                } else {
+                    self.pause = Some(Pause::Advance { clear_page });
+                }
+            }
         }
         Ok(())
     }
@@ -650,6 +689,7 @@ impl<'a> Vm<'a> {
                     slot,
                     preserve,
                     deadline_ms,
+                    text_wait,
                 }),
                 _,
             ) => {
@@ -659,6 +699,7 @@ impl<'a> Vm<'a> {
                 } else {
                     match input {
                         Some(Input::Button(id @ -1..)) => id,
+                        Some(Input::Advance) if *text_wait => 0,
                         Some(Input::Wheel { up }) if self.button_wheel_enabled => {
                             if up {
                                 -2
@@ -742,6 +783,8 @@ impl<'a> Vm<'a> {
         }
         self.pc = start;
         self.calls.clear();
+        self.text_waits.clear();
+        self.saving_allowed = true;
         self.call_arguments.clear();
         self.keep_text_during_effects = false;
         self.loops.clear();
@@ -847,6 +890,29 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.globals_enabled = true;
             }
+            "textgosub" => {
+                count(&args, 1, 1)?;
+                self.text_hook = Some(self.label(args[0])?);
+            }
+            "texec" => {
+                count(&args, 0, 0)?;
+                if self
+                    .text_waits
+                    .last_key_value()
+                    .is_some_and(|(_, clear_page)| *clear_page)
+                {
+                    self.clear_text();
+                }
+                self.saving_allowed = true;
+            }
+            "linepage" => {
+                count(&args, 0, 0)?;
+                self.linepage = true;
+            }
+            "saveon" | "saveoff" => {
+                count(&args, 0, 0)?;
+                self.saving_allowed = name == "saveon";
+            }
             "lookbackflush" => {
                 count(&args, 0, 0)?;
                 self.lookback_flush_pending = true;
@@ -886,6 +952,7 @@ impl<'a> Vm<'a> {
                     return Err("return inside an unfinished for loop".into());
                 }
                 self.call_arguments.remove(&self.calls.len());
+                self.text_waits.remove(&self.calls.len());
                 let saved = self.calls.pop().ok_or("return without gosub")?;
                 self.pc = match args.first() {
                     Some(label) => self.label(label)?,
@@ -1111,10 +1178,10 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.keep_text_during_buttons = true;
             }
-            "btnwait" | "btnwait2" | "selectbtnwait" => {
+            "btnwait" | "btnwait2" | "selectbtnwait" | "textbtnwait" => {
                 count(&args, 1, 1)?;
                 let slot = self.slot(args[0], '%')?;
-                if name != "selectbtnwait" && !self.keep_text_during_buttons {
+                if matches!(name, "btnwait" | "btnwait2") && !self.keep_text_during_buttons {
                     self.scene.text_window_visible = false;
                 }
                 self.scene.sprite_buttons.clear();
@@ -1133,7 +1200,8 @@ impl<'a> Vm<'a> {
                 self.apply_button_default();
                 self.pause = Some(Pause::Button {
                     slot,
-                    preserve: name != "btnwait",
+                    preserve: !matches!(name, "btnwait" | "textbtnwait"),
+                    text_wait: name == "textbtnwait",
                     deadline_ms: self
                         .button_timeout_ms
                         .map(|delay| now_ms.saturating_add(u64::from(delay))),

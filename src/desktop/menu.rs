@@ -40,7 +40,7 @@ impl Menu {
         }
     }
 
-    pub fn system(items: &[MenuItem]) -> Self {
+    pub fn system(items: &[MenuItem], saving_allowed: bool) -> Self {
         use SystemRequest::*;
         if items.is_empty() {
             return Self::new(
@@ -50,6 +50,8 @@ impl Menu {
                     ("History", Lookback),
                     ("Quit", End),
                 ]
+                .into_iter()
+                .filter(|(_, request)| *request != Save || saving_allowed)
                 .map(|(label, request)| (label.into(), Action::System(request))),
                 "Resume",
             );
@@ -57,6 +59,7 @@ impl Menu {
         Self::new(
             items
                 .iter()
+                .filter(|item| item.action != Save || saving_allowed)
                 .map(|item| (item.caption.clone(), Action::System(item.action))),
             "Resume",
         )

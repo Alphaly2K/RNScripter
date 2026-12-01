@@ -66,6 +66,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(error) => return Err(error.into()),
                 };
                 input = match line.trim() {
+                    "" if vm.is_text_button_wait() => Some(Input::Advance),
                     "up" => Some(Input::Wheel { up: true }),
                     "down" => Some(Input::Wheel { up: false }),
                     id => id.parse().ok().map(Input::Button),

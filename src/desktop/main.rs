@@ -118,7 +118,7 @@ fn run() -> HostResult<()> {
         let mut action = None;
         if auto_interval.is_some()
             && menu.is_none()
-            && matches!(current, State::Advance)
+            && (matches!(current, State::Advance) || vm.is_text_button_wait())
             && now >= advance_at
             && !hide_text
         {
@@ -156,7 +156,7 @@ fn run() -> HostResult<()> {
             if vm.take_lookback_flush() {
                 history.clear();
             }
-            if matches!(current, State::Advance) {
+            if matches!(current, State::Advance) || vm.is_text_button_wait() {
                 let text = vm.scene().text.trim_end();
                 if !text.is_empty() && history.back().is_none_or(|page| page != text) {
                     if history.len() == 64 {
@@ -383,7 +383,7 @@ fn run() -> HostResult<()> {
                 } if input.is_none() && matches!(current, State::Advance | State::Choice(_)) => {
                     if let Some(items) = vm.right_menu() {
                         auto_interval = None;
-                        menu = Some(Menu::system(items));
+                        menu = Some(Menu::system(items, vm.saving_allowed()));
                         dirty = true;
                         break;
                     }
@@ -393,15 +393,13 @@ fn run() -> HostResult<()> {
                     repeat: false,
                     ..
                 } if input.is_none() => match (&current, key) {
-                    (State::Advance | State::Choice(_) | State::Button, Keycode::Escape) => {
+                    (State::Button, Keycode::Escape) => input = Some(Input::Button(-1)),
+                    (State::Advance | State::Choice(_), Keycode::Escape) => {
                         if let Some(items) = vm.right_menu() {
                             auto_interval = None;
-                            menu = Some(Menu::system(items));
+                            menu = Some(Menu::system(items, vm.saving_allowed()));
                             dirty = true;
                             break;
-                        }
-                        if matches!(current, State::Button) {
-                            input = Some(Input::Button(-1));
                         }
                     }
                     (State::Advance | State::Choice(_) | State::Button, Keycode::F10) => {
@@ -416,6 +414,9 @@ fn run() -> HostResult<()> {
                         State::Advance | State::Choice(_) | State::Button,
                         Keycode::F5 | Keycode::F9,
                     ) => {
+                        if key == Keycode::F5 && !vm.saving_allowed() {
+                            continue;
+                        }
                         auto_interval = None;
                         menu = Some(Menu::slots(&saves, key == Keycode::F5));
                         dirty = true;
@@ -438,6 +439,8 @@ fn run() -> HostResult<()> {
                             && let Some(button) = draw.hit_button(scene, x, y)?
                         {
                             input = Some(Input::Button(button.id()));
+                        } else if vm.is_text_button_wait() {
+                            input = Some(Input::Advance);
                         }
                     }
                     (State::Advance | State::Timer(_), Keycode::Return | Keycode::Space) => {
@@ -454,11 +457,15 @@ fn run() -> HostResult<()> {
                 Action::System(request) => {
                     menu = None;
                     match request {
+                        SystemRequest::Save if !vm.saving_allowed() => {}
                         SystemRequest::Save | SystemRequest::Load => {
                             menu = Some(Menu::slots(&saves, request == SystemRequest::Save));
                         }
                         SystemRequest::Menu => {
-                            menu = Some(Menu::system(vm.right_menu().unwrap_or_default()));
+                            menu = Some(Menu::system(
+                                vm.right_menu().unwrap_or_default(),
+                                vm.saving_allowed(),
+                            ));
                         }
                         SystemRequest::Reset => {
                             auto_interval = None;
