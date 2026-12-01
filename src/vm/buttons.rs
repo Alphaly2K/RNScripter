@@ -16,6 +16,7 @@ pub enum ButtonKey {
     Left,
     PageUp,
     PageDown,
+    Insert,
     /// ASCII letter, in either case.
     Letter(u8),
     /// Decimal digit, from 0 through 9.
@@ -37,6 +38,7 @@ impl ButtonKey {
             Self::Left => "LEFT",
             Self::PageUp => "PAGEUP",
             Self::PageDown => "PAGEDOWN",
+            Self::Insert => "INSERT",
             Self::Letter(letter) => return char::from(letter.to_ascii_uppercase()).to_string(),
             Self::Digit(digit) => return digit.to_string(),
             Self::Shift => "SHIFT",
@@ -59,6 +61,10 @@ pub(super) struct ButtonKeys {
     pub(super) page_down: bool,
     #[serde(default)]
     pub(super) middle_click: bool,
+    #[serde(default)]
+    pub(super) insert: bool,
+    #[serde(default)]
+    pub(super) zxc: bool,
 }
 
 impl ButtonKeys {
@@ -88,6 +94,13 @@ impl ButtonKeys {
             ButtonKey::Right if self.cursor => Some(-41),
             ButtonKey::Down if self.cursor => Some(-42),
             ButtonKey::Left if self.cursor => Some(-43),
+            ButtonKey::Insert if self.insert => Some(-50),
+            ButtonKey::Letter(letter) if self.zxc => match letter.to_ascii_uppercase() {
+                b'Z' => Some(-51),
+                b'X' => Some(-52),
+                b'C' => Some(-53),
+                _ => None,
+            },
             _ => None,
         }
     }

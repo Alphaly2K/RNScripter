@@ -696,10 +696,15 @@ end
 }
 
 #[test]
-fn page_keys_and_middle_click_only_end_the_requested_button_wait() {
+fn extended_keys_and_middle_click_only_end_the_requested_button_wait() {
     let page_up = Input::ButtonKey(ButtonKey::PageUp);
     let page_down = Input::ButtonKey(ButtonKey::PageDown);
     let middle = Input::MiddleClick;
+    let insert = Input::ButtonKey(ButtonKey::Insert);
+    let z = Input::ButtonKey(ButtonKey::Letter(b'z'));
+    let x = Input::ButtonKey(ButtonKey::Letter(b'X'));
+    let c = Input::ButtonKey(ButtonKey::Letter(b'c'));
+    let a = Input::ButtonKey(ButtonKey::Letter(b'A'));
     for (request, input, rejected, code, event) in [
         (
             "getpageup",
@@ -724,6 +729,10 @@ fn page_keys_and_middle_click_only_end_the_requested_button_wait() {
             -70,
             "MCLICK",
         ),
+        ("getinsert", insert, &[z, a][..], -50, "INSERT"),
+        ("getzxc", z, &[insert, a][..], -51, "Z"),
+        ("getzxc", x, &[insert, a][..], -52, "X"),
+        ("getzxc", c, &[insert, a][..], -53, "C"),
     ] {
         let program = Program::parse(&format!(
             "*start\n{request}\nbtnwait2 %0\ncheckkey %1,\"{event}\"\nbtnwait %2\n\

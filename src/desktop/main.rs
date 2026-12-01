@@ -1011,6 +1011,7 @@ fn button_key(key: Keycode) -> Option<ButtonKey> {
         Keycode::F12 => ButtonKey::Function(12),
         Keycode::PageUp => ButtonKey::PageUp,
         Keycode::PageDown => ButtonKey::PageDown,
+        Keycode::Insert => ButtonKey::Insert,
         Keycode::LShift | Keycode::RShift => ButtonKey::Shift,
         Keycode::LCtrl | Keycode::RCtrl => ButtonKey::Ctrl,
         Keycode::Space => ButtonKey::Space,

@@ -3086,7 +3086,7 @@ impl<'a> Vm<'a> {
                 self.button_on_press = true;
             }
             "getenter" | "gettab" | "getfunction" | "getcursor" | "bcursor" | "getpageup"
-            | "getpagedown" | "getpage" | "getmclick" => {
+            | "getpagedown" | "getpage" | "getmclick" | "getinsert" | "getzxc" => {
                 count(&args, 0, 0)?;
                 match name {
                     "getenter" => self.button_keys.enter = true,
@@ -3099,6 +3099,8 @@ impl<'a> Vm<'a> {
                         self.button_keys.page_down = true;
                     }
                     "getmclick" => self.button_keys.middle_click = true,
+                    "getinsert" => self.button_keys.insert = true,
+                    "getzxc" => self.button_keys.zxc = true,
                     _ => self.button_keys.cursor = true,
                 }
             }
