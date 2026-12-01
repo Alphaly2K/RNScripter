@@ -814,3 +814,43 @@ end
     );
     assert_eq!(restored.number(10), 1);
 }
+
+#[test]
+fn automatic_dialogue_uses_its_character_count_and_waits_for_voice() {
+    let program = Program::parse(
+        r#"*start
+automode_time -30
+menu_automode
+`One@/
+textgosub *hook
+`Two\
+end
+*hook
+textbtnwait %0
+texec
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.input_wait_deadline(), Some(90));
+    vm.set_voice_playing(true);
+    assert_eq!(vm.input_wait_deadline(), None);
+    assert_eq!(vm.run(100, None, 100).unwrap(), Yield::Advance);
+    vm.set_voice_playing(false);
+    assert_eq!(vm.run(100, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.input_wait_deadline(), Some(190));
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state_at(120).unwrap(), 200)
+        .unwrap();
+    assert!(restored.auto_mode());
+    assert_eq!(restored.input_wait_deadline(), Some(270));
+    restored.set_voice_playing(true);
+    assert_eq!(restored.run(300, None, 100).unwrap(), Yield::Button);
+    restored.set_voice_playing(false);
+    assert_eq!(restored.run(301, None, 100).unwrap(), Yield::End);
+    assert_eq!(restored.number(0), 0);
+}

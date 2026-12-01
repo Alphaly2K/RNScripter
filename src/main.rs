@@ -123,6 +123,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 vm.reset_game()?;
                 continue;
             }
+            Yield::System(SystemRequest::AutoMode) => {
+                vm.set_auto_mode(true, now);
+                input = Some(Input::Advance);
+                continue;
+            }
             Yield::System(SystemRequest::End) => break,
             Yield::System(_) => {
                 input = Some(Input::Advance);

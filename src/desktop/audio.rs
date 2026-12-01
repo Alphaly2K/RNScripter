@@ -124,6 +124,10 @@ impl Playback {
         Ok(())
     }
 
+    pub fn voice_playing(&mut self) -> bool {
+        self.device.lock().waves.contains_key(&0)
+    }
+
     pub fn set_wave_enabled(&mut self, enabled: bool) {
         self.device.lock().wave_muted = !enabled;
     }

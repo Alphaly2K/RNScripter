@@ -92,7 +92,7 @@ fn run() -> HostResult<()> {
     let mut menu: Option<Menu> = None;
     let mut history = VecDeque::new();
     let mut hide_text = false;
-    let mut auto_interval = None;
+    let mut skipping = false;
     let mut advance_at = 0;
     let clock = Instant::now();
     let mut input = None;
@@ -117,7 +117,7 @@ fn run() -> HostResult<()> {
         let now = clock.elapsed().as_millis() as u64;
         let mut action = None;
         let mut file_check = None;
-        if auto_interval.is_some()
+        if skipping
             && menu.is_none()
             && (matches!(current, State::Advance) || vm.is_text_button_wait())
             && now >= advance_at
@@ -125,9 +125,10 @@ fn run() -> HostResult<()> {
         {
             input = Some(Input::Advance);
         }
-        if auto_interval == Some(SKIP_INTERVAL_MS) && menu.is_none() && vm.is_revealing_text() {
+        if skipping && menu.is_none() && vm.is_revealing_text() {
             input = Some(Input::Advance);
         }
+        vm.set_voice_playing(playback.as_mut().is_some_and(Playback::voice_playing));
         let input_deadline = vm.input_wait_deadline();
         if menu.is_none()
             && (input.is_some() || current.ready(now) || input_deadline.is_some_and(|at| now >= at))
@@ -174,11 +175,11 @@ fn run() -> HostResult<()> {
             if let Some(path) = file_check {
                 input = Some(Input::FileExists(assets.exists(&path)?));
             }
-            if vm.take_stop_skip_request() && auto_interval == Some(SKIP_INTERVAL_MS) {
-                auto_interval = None;
+            if vm.take_stop_skip_request() {
+                skipping = false;
             }
-            if let Some(interval) = auto_interval {
-                advance_at = now.saturating_add(interval);
+            if skipping {
+                advance_at = now.saturating_add(SKIP_INTERVAL_MS);
             }
             if vm.take_lookback_flush() {
                 history.clear();
@@ -414,8 +415,9 @@ fn run() -> HostResult<()> {
                     ..
                 } if input.is_none() && matches!(current, State::Advance | State::Choice(_)) => {
                     if let Some(items) = vm.right_menu() {
-                        auto_interval = None;
+                        skipping = false;
                         menu = Some(Menu::system(items, vm.saving_allowed()));
+                        vm.set_auto_mode(false, now);
                         dirty = true;
                         break;
                     }
@@ -428,16 +430,18 @@ fn run() -> HostResult<()> {
                     (State::Button, Keycode::Escape) => input = Some(Input::Button(-1)),
                     (State::Advance | State::Choice(_), Keycode::Escape) => {
                         if let Some(items) = vm.right_menu() {
-                            auto_interval = None;
+                            skipping = false;
                             menu = Some(Menu::system(items, vm.saving_allowed()));
+                            vm.set_auto_mode(false, now);
                             dirty = true;
                             break;
                         }
                     }
                     (State::Advance | State::Choice(_) | State::Button, Keycode::F10) => {
                         if let Some(entries) = vm.menu_bar() {
-                            auto_interval = None;
+                            skipping = false;
                             menu = Menu::bar(entries, Vec::new());
+                            vm.set_auto_mode(false, now);
                             dirty = true;
                             break;
                         }
@@ -449,9 +453,17 @@ fn run() -> HostResult<()> {
                         if key == Keycode::F5 && !vm.saving_allowed() {
                             continue;
                         }
-                        auto_interval = None;
+                        skipping = false;
+                        vm.set_auto_mode(false, now);
                         menu = Some(Menu::slots(&saves, key == Keycode::F5));
                         dirty = true;
+                        break;
+                    }
+                    (_, Keycode::A)
+                        if matches!(current, State::Advance) || vm.is_text_button_wait() =>
+                    {
+                        skipping = false;
+                        vm.set_auto_mode(!vm.auto_mode(), now);
                         break;
                     }
                     (_, Keycode::Num0 | Keycode::Num1 | Keycode::Num2 | Keycode::Num3)
@@ -512,7 +524,8 @@ fn run() -> HostResult<()> {
                             ));
                         }
                         SystemRequest::Reset => {
-                            auto_interval = None;
+                            skipping = false;
+                            vm.set_auto_mode(false, now);
                             history.clear();
                             if report(vm.reset_game().map_err(Into::into), canvas.window()) {
                                 current = State::Budget;
@@ -522,8 +535,14 @@ fn run() -> HostResult<()> {
                         SystemRequest::Lookback => {
                             menu = Some(Menu::history(&history, history.len().saturating_sub(1)));
                         }
-                        SystemRequest::Skip => auto_interval = Some(SKIP_INTERVAL_MS),
-                        SystemRequest::AutoMode => auto_interval = Some(1800),
+                        SystemRequest::Skip => {
+                            skipping = true;
+                            vm.set_auto_mode(false, now);
+                        }
+                        SystemRequest::AutoMode => {
+                            skipping = false;
+                            vm.set_auto_mode(true, now);
+                        }
                         SystemRequest::End => return Ok(()),
                     }
                     if menu.is_none() && matches!(current, State::System) {

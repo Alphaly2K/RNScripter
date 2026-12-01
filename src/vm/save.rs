@@ -108,6 +108,12 @@ struct Snapshot {
     linepage: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     autoclick_ms: Option<u32>,
+    #[serde(default)]
+    auto_mode: bool,
+    #[serde(default = "default_auto_mode_time")]
+    auto_mode_time: i32,
+    #[serde(default)]
+    dialogue_characters: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_delay_ms: Option<i32>,
     #[serde(default = "default_text_speeds")]
@@ -199,6 +205,8 @@ struct Globals {
 enum SavedPause {
     Advance {
         clear_page: bool,
+        #[serde(default)]
+        dialogue: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining_ms: Option<u64>,
     },
@@ -246,9 +254,11 @@ impl SavedPause {
         match pause {
             Pause::Advance {
                 clear_page,
+                dialogue,
                 deadline_ms,
             } => Self::Advance {
                 clear_page: *clear_page,
+                dialogue: *dialogue,
                 remaining_ms: deadline_ms.map(|at| at.saturating_sub(now_ms)),
             },
             Pause::Choice {
@@ -308,9 +318,11 @@ impl SavedPause {
         match self {
             Self::Advance {
                 clear_page,
+                dialogue,
                 remaining_ms,
             } => Pause::Advance {
                 clear_page,
+                dialogue,
                 deadline_ms: remaining_ms.map(|remaining| now_ms.saturating_add(remaining)),
             },
             Self::Choice {
@@ -387,6 +399,9 @@ impl Vm<'_> {
             text_waits: self.text_waits.clone(),
             linepage: self.linepage,
             autoclick_ms: self.autoclick_ms,
+            auto_mode: self.auto_mode,
+            auto_mode_time: self.auto_mode_time,
+            dialogue_characters: self.dialogue_characters,
             text_delay_ms: self.text_delay_ms,
             default_text_speeds: self.default_text_speeds,
             saving_allowed: self.saving_allowed,
@@ -563,6 +578,9 @@ impl Vm<'_> {
         self.text_waits = state.text_waits;
         self.linepage = state.linepage;
         self.autoclick_ms = state.autoclick_ms;
+        self.auto_mode = state.auto_mode;
+        self.auto_mode_time = state.auto_mode_time;
+        self.dialogue_characters = state.dialogue_characters;
         self.text_delay_ms = state.text_delay_ms;
         self.default_text_speeds = state.default_text_speeds;
         self.saving_allowed = state.saving_allowed;
