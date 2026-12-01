@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{AudioEvent, Exec, ImageSpec, ImageTransparency, Pause, Sprite, Vm};
+use super::{AudioEvent, Exec, Pause, Sprite, Vm};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) enum SpriteControl {
@@ -182,7 +182,7 @@ impl Vm<'_> {
 
 fn set_cell(sprite: &mut Sprite, cell: i32) {
     sprite.visible = true;
-    if let Ok(spec) = ImageSpec::parse(&sprite.image, ImageTransparency::KeyTopLeft) {
-        sprite.cell = cell.clamp(0, i32::from(spec.cells) - 1) as u16;
+    if let Ok(cells) = sprite.cell_count() {
+        sprite.cell = cell.clamp(0, i32::from(cells) - 1) as u16;
     }
 }

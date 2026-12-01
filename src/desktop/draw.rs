@@ -8,8 +8,8 @@ use std::path::Path;
 use fontdue::{Font, FontSettings, Metrics};
 use image::{ImageFormat, ImageReader, Limits, RgbaImage};
 use rnscripter::{
-    Background, Button, ImageSpec, ImageTransparency as Transparency, Scene, SpriteButton,
-    StandingPosition,
+    Background, Button, ImageSpec, ImageTransparency as Transparency, Scene, Sprite, SpriteButton,
+    StandingPosition, TextImageSpec,
 };
 use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::rect::Rect;
@@ -38,8 +38,18 @@ pub struct Draw<'a, 'assets> {
     assets: &'a Assets<'assets>,
     images: HashMap<(String, Transparency, u16), Texture<'a>>,
     glyphs: HashMap<(char, u16), Glyph<'a>>,
+    text_images: HashMap<TextImageKey, Texture<'a>>,
+    text_image_pixels: u32,
     font: Font,
     size: (u32, u32),
+}
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct TextImageKey {
+    text: String,
+    size: [u16; 2],
+    spacing: i16,
+    antialias: bool,
 }
 
 struct TextStyle {
@@ -66,6 +76,8 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             assets,
             images: HashMap::new(),
             glyphs: HashMap::new(),
+            text_images: HashMap::new(),
+            text_image_pixels: 0,
             font: Font::from_bytes(load_font(assets, font)?, FontSettings::default())?,
             size,
         })
@@ -119,13 +131,14 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             .chain(scene.extended_sprites.values().rev())
             .filter(|sprite| sprite.visible)
         {
-            let (texture, source) =
-                self.image(&sprite.image, Transparency::KeyTopLeft, sprite.cell)?;
+            let (texture, source, [r, g, b]) = self.sprite_image(sprite)?;
             texture.set_alpha_mod(sprite.opacity);
+            texture.set_color_mod(r, g, b);
             let result = if let Some(transform) = sprite.transform {
                 let [scale_x, scale_y] = transform.scale_percent;
                 if scale_x == 0 || scale_y == 0 {
                     texture.set_alpha_mod(255);
+                    texture.set_color_mod(255, 255, 255);
                     continue;
                 }
                 let dimension = |size: u32, percent: i32| {
@@ -156,6 +169,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 )
             };
             texture.set_alpha_mod(255);
+            texture.set_color_mod(255, 255, 255);
             result?;
         }
         if scene.text_window_visible && !hide_text {
@@ -233,7 +247,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             let Some(sprite) = scene.sprites.get(&button.sprite_slot) else {
                 continue;
             };
-            let (_, size) = self.image(&sprite.image, Transparency::KeyTopLeft, 0)?;
+            let (_, size, _) = self.sprite_image(sprite)?;
             let [x0, y0] = button.hit_origin.unwrap_or([sprite.x, sprite.y]);
             let rect = Rect::new(x0, y0, size.width(), size.height());
             if rect.contains_point((x, y)) {
@@ -399,6 +413,41 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         }
     }
 
+    fn sprite_image(&mut self, sprite: &Sprite) -> HostResult<(&mut Texture<'a>, Rect, [u8; 3])> {
+        if !TextImageSpec::is_tagged(&sprite.image) {
+            let (texture, rect) =
+                self.image(&sprite.image, Transparency::KeyTopLeft, sprite.cell)?;
+            return Ok((texture, rect, [255; 3]));
+        }
+        let spec = TextImageSpec::parse(&sprite.image)?;
+        let size = sprite
+            .text_font_size
+            .or(spec.font_size)
+            .unwrap_or([24; 2])
+            .map(|dimension| dimension.clamp(1, 256));
+        let color = spec.colors[usize::from(sprite.cell).min(spec.colors.len() - 1)];
+        let key = TextImageKey {
+            text: spec.text.to_owned(),
+            size,
+            spacing: spec.spacing,
+            antialias: spec.antialias,
+        };
+        if !self.text_images.contains_key(&key) {
+            let rgba = rasterize_text_image(&self.font, &key)?;
+            let pixels = rgba.width() * rgba.height();
+            if self.text_images.len() >= 256 || self.text_image_pixels + pixels > 16 * 1024 * 1024 {
+                self.text_images.clear();
+                self.text_image_pixels = 0;
+            }
+            let texture = make_texture(self.creator, rgba.width(), rgba.height(), &rgba)?;
+            self.text_image_pixels += pixels;
+            self.text_images.insert(key.clone(), texture);
+        }
+        let texture = self.text_images.get_mut(&key).expect("texture is cached");
+        let query = texture.query();
+        Ok((texture, Rect::new(0, 0, query.width, query.height), color))
+    }
+
     fn image(
         &mut self,
         raw: &str,
@@ -435,6 +484,64 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         let x = u32::from(cell.min(spec.cells - 1)) * cell_width;
         Ok((texture, Rect::new(x as i32, 0, cell_width, query.height)))
     }
+}
+
+fn rasterize_text_image(font: &Font, key: &TextImageKey) -> HostResult<RgbaImage> {
+    const LIMIT: i32 = 4096;
+    let [font_width, font_height] = key.size.map(f32::from);
+    let scale = font_width / font_height;
+    let mut glyphs = Vec::new();
+    let (mut x, mut baseline) = (0, i32::from(key.size[1]));
+    let (mut left, mut top, mut right, mut bottom) = (0, 0, 1, baseline);
+    for ch in key.text.chars() {
+        if ch == '\n' {
+            x = 0;
+            baseline += i32::from(key.size[1]);
+            bottom = bottom.max(baseline);
+        } else {
+            let metrics = font.metrics(ch, font_height);
+            let glyph_x = x + (metrics.xmin as f32 * scale).floor() as i32;
+            let glyph_y = baseline - metrics.ymin - metrics.height as i32;
+            let width = (metrics.width as f32 * scale).ceil() as i32;
+            if width > 0 && metrics.height > 0 {
+                left = left.min(glyph_x);
+                top = top.min(glyph_y);
+                right = right.max(glyph_x + width);
+                bottom = bottom.max(glyph_y + metrics.height as i32);
+                glyphs.push((ch, glyph_x, glyph_y, width));
+            }
+            x += ((metrics.advance_width * scale).ceil() as i32 + i32::from(key.spacing)).max(1);
+            right = right.max(x);
+        }
+        if right - left > LIMIT || bottom - top > LIMIT || glyphs.len() > LIMIT as usize {
+            return Err("text image exceeds the raster size limit".into());
+        }
+    }
+    let mut rgba = RgbaImage::new((right - left) as u32, (bottom - top) as u32);
+    for (ch, x, y, width) in glyphs {
+        let (metrics, mask) = font.rasterize(ch, font_height);
+        for row in 0..metrics.height {
+            for col in 0..width as usize {
+                let coverage = mask[row * metrics.width + col * metrics.width / width as usize];
+                let coverage = if key.antialias {
+                    coverage
+                } else {
+                    u8::from(coverage >= 128) * 255
+                };
+                if coverage == 0 {
+                    continue;
+                }
+                let target = rgba.get_pixel_mut(
+                    (x - left) as u32 + col as u32,
+                    (y - top) as u32 + row as u32,
+                );
+                let alpha = u16::from(coverage)
+                    + u16::from(target.0[3]) * (255 - u16::from(coverage)) / 255;
+                *target = image::Rgba([255, 255, 255, alpha as u8]);
+            }
+        }
+    }
+    Ok(rgba)
 }
 
 fn make_texture<'a>(

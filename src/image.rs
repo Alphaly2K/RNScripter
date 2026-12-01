@@ -60,3 +60,79 @@ impl<'a> ImageSpec<'a> {
         })
     }
 }
+
+/// A text image has one cell per color, using the same glyph layout in each cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextImageSpec<'a> {
+    pub text: &'a str,
+    pub colors: Vec<[u8; 3]>,
+    pub font_size: Option<[u16; 2]>,
+    pub spacing: i16,
+    pub antialias: bool,
+}
+
+impl<'a> TextImageSpec<'a> {
+    pub fn is_tagged(raw: &str) -> bool {
+        raw.strip_prefix(':')
+            .is_some_and(|raw| raw.trim_ascii_start().starts_with('s'))
+    }
+
+    pub fn parse(raw: &'a str) -> Result<Self, String> {
+        let tagged = raw
+            .strip_prefix(':')
+            .and_then(|raw| raw.trim_ascii_start().strip_prefix('s'))
+            .ok_or("expected a text image")?;
+        let first = tagged
+            .find('#')
+            .ok_or("text image needs at least one color")?;
+        let options = tagged[..first].trim();
+        let (font_size, spacing, antialias) = if options.is_empty() {
+            (None, 0, true)
+        } else {
+            let options = options
+                .strip_prefix('/')
+                .ok_or("invalid text image font options")?;
+            let options: Vec<i32> = options
+                .split(',')
+                .map(|value| value.trim().parse())
+                .collect::<Result<_, _>>()
+                .map_err(|_| "invalid text image font options")?;
+            match options.as_slice() {
+                [width, height, tail @ ..]
+                    if tail.len() <= 2
+                        && (1..=256).contains(width)
+                        && (1..=256).contains(height) =>
+                {
+                    let spacing = i16::try_from(tail.first().copied().unwrap_or_default())
+                        .map_err(|_| "text image spacing is out of range")?;
+                    (
+                        Some([*width as u16, *height as u16]),
+                        spacing,
+                        tail.get(1) != Some(&1),
+                    )
+                }
+                _ => return Err("invalid text image font dimensions".into()),
+            }
+        };
+        let mut text = &tagged[first..];
+        let mut colors = Vec::new();
+        while let Some(hex) = text.strip_prefix('#').and_then(|text| text.get(..6))
+            && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            let rgb = u32::from_str_radix(hex, 16).map_err(|_| "invalid text image color")?;
+            let [_, r, g, b] = rgb.to_be_bytes();
+            colors.push([r, g, b]);
+            text = &text[7..];
+        }
+        if colors.is_empty() || colors.len() > usize::from(u16::MAX) {
+            return Err("invalid text image color count".into());
+        }
+        Ok(Self {
+            text,
+            colors,
+            font_size,
+            spacing,
+            antialias,
+        })
+    }
+}

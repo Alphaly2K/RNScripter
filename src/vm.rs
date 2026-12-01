@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
-use crate::image::{ImageSpec, ImageTransparency};
+use crate::image::{ImageSpec, ImageTransparency, TextImageSpec};
 use crate::script::{Op, Program, TextWait, command};
 use serde::{Deserialize, Serialize};
 
@@ -33,11 +33,24 @@ pub struct Sprite {
     /// Zero-based cell in the image sheet.
     #[serde(default)]
     pub cell: u16,
+    /// Font dimensions captured when a text sprite is loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_font_size: Option<[u16; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     animation: Option<Animation>,
     /// Extended sprites use a center origin and provide an affine transform.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transform: Option<SpriteTransform>,
+}
+
+impl Sprite {
+    fn cell_count(&self) -> Exec<u16> {
+        if TextImageSpec::is_tagged(&self.image) {
+            Ok(TextImageSpec::parse(&self.image)?.colors.len() as u16)
+        } else {
+            Ok(ImageSpec::parse(&self.image, ImageTransparency::KeyTopLeft)?.cells)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -902,19 +915,17 @@ impl<'a> Vm<'a> {
                 };
                 if id > 0
                     && let Some(sprite) = self.staged_sprites.get(&sprite_slot)
+                    && (sprite.cell_count()? > 1 || !name.starts_with("cellcheck"))
                 {
-                    let spec = ImageSpec::parse(&sprite.image, ImageTransparency::KeyTopLeft)?;
-                    if spec.cells > 1 || !name.starts_with("cellcheck") {
-                        if let Some(control) = args.get(2) {
-                            self.button_controls
-                                .insert(id, SpriteControl::parse(&self.string_expr(control)?)?);
-                        }
-                        self.sprite_buttons.push(SpriteButton {
-                            id,
-                            sprite_slot,
-                            hit_origin: Some([sprite.x, sprite.y]),
-                        });
+                    if let Some(control) = args.get(2) {
+                        self.button_controls
+                            .insert(id, SpriteControl::parse(&self.string_expr(control)?)?);
                     }
+                    self.sprite_buttons.push(SpriteButton {
+                        id,
+                        sprite_slot,
+                        hit_origin: Some([sprite.x, sprite.y]),
+                    });
                 }
             }
             "exbtn_d" => {
@@ -1022,6 +1033,16 @@ impl<'a> Vm<'a> {
                     None
                 };
                 let image = self.string_expr(args[1])?;
+                let text_font_size = if TextImageSpec::is_tagged(&image) {
+                    let spec = TextImageSpec::parse(&image)?;
+                    Some(spec.font_size.unwrap_or_else(|| {
+                        self.scene.text_window.as_ref().map_or([24; 2], |window| {
+                            window.font_size.map(|size| size.clamp(1, 256) as u16)
+                        })
+                    }))
+                } else {
+                    None
+                };
                 let sprite = Sprite {
                     animation: Animation::start(&image, now_ms)?,
                     image,
@@ -1030,6 +1051,7 @@ impl<'a> Vm<'a> {
                     opacity: self.opacity(args.get(required).copied())?,
                     visible: matches!(name, "lsp" | "lsp2"),
                     cell: 0,
+                    text_font_size,
                     transform,
                 };
                 self.staged_sprite_layer(extended).insert(slot, sprite);
@@ -1039,8 +1061,7 @@ impl<'a> Vm<'a> {
                 let slot = self.sprite_slot(args[0])?;
                 let cell = self.number_expr(args[1])?;
                 if let Some(sprite) = self.staged_sprites.get_mut(&slot) {
-                    let spec = ImageSpec::parse(&sprite.image, ImageTransparency::KeyTopLeft)?;
-                    sprite.cell = cell.clamp(0, i32::from(spec.cells) - 1) as u16;
+                    sprite.cell = cell.clamp(0, i32::from(sprite.cell_count()?) - 1) as u16;
                 }
             }
             "msp" | "amsp" | "msp2" | "amsp2" => {

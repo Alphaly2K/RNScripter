@@ -160,7 +160,7 @@ fn extended_button_hover_changes_other_sprites_without_replaying_audio() {
 
     let program = Program::parse(
         r#"*start
-lsph 1,":c/2;button.bmp",10,20
+lsph 1,":s/21,22#888888#FFFFFFPREVIEW",10,20
 lsph 2,":c/3;preview.bmp",100,120
 lsph 3,":c;badge.bmp",0,0
 exbtn_d "P2,0C3"
@@ -181,6 +181,8 @@ click
     assert_eq!(vm.scene().sprites[&3].x, 80);
     assert_eq!(vm.scene().sprite_buttons[0].hit_origin, Some([10, 20]));
     assert_eq!(vm.scene().sprites[&1].x, 25);
+    assert_eq!(vm.scene().sprites[&1].text_font_size, Some([21, 22]));
+    assert_eq!(vm.scene().sprites[&1].cell, 1);
     assert_eq!(
         vm.take_audio(),
         [AudioEvent::Wave {

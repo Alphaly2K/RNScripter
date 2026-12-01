@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
 use super::{Exec, Sprite};
-use crate::image::{ImageSpec, ImageTransparency};
+use crate::image::{ImageSpec, ImageTransparency, TextImageSpec};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +21,9 @@ pub(super) struct Animation {
 
 impl Animation {
     pub fn start(raw: &str, now_ms: u64) -> Exec<Option<Self>> {
+        if TextImageSpec::is_tagged(raw) {
+            return Ok(None);
+        }
         let Some((tag, _)) = raw.strip_prefix(':').and_then(|raw| raw.split_once(';')) else {
             return Ok(None);
         };
