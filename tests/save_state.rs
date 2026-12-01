@@ -614,3 +614,38 @@ end
     assert_eq!(vm.run(2, Some(Input::Advance), 100).unwrap(), Yield::End);
     assert_eq!([vm.number(0), vm.number(1)], [30, 100]);
 }
+
+#[test]
+fn array_operands_and_pending_input_destinations_survive_a_save() {
+    let program = Program::parse(
+        r#"*define
+dim ?0[1][2]
+dim ?1[0]
+game
+*start
+mov3 ?0[1][0],10,20,30
+mov ?1[0],1
+add ?0[?1[0]][0],?0[1][2]
+selnum ?0[?1[0]][1],"First","Second"
+btn 7,0,0,10,10,0,0
+btnwait2 ?0[1][2]
+mov3 %10,?0[1][0],?0[1][1],?0[1][2]
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert!(matches!(vm.run(0, None, 100).unwrap(), Yield::Choice(_)));
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(
+        restored.run(11, Some(Input::Choose(1)), 100).unwrap(),
+        Yield::Button
+    );
+    vm.restore_state(&restored.save_state().unwrap(), 20)
+        .unwrap();
+    assert_eq!(vm.run(21, Some(Input::Button(7)), 100).unwrap(), Yield::End);
+    assert_eq!([vm.number(10), vm.number(11), vm.number(12)], [40, 1, 7]);
+}

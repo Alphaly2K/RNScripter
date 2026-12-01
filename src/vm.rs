@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
 mod animation;
+mod arrays;
 mod buttons;
 mod custom_choices;
 mod menu_bar;
@@ -9,6 +10,7 @@ mod text_buttons;
 mod text_layout;
 
 use animation::Animation;
+use arrays::{NumberTarget, NumericArray};
 use buttons::SpriteControl;
 use custom_choices::CustomChoice;
 pub use custom_choices::TextChoiceButton;
@@ -365,7 +367,7 @@ enum ChoiceMode {
     #[default]
     Jump,
     Call,
-    Number(u16),
+    Number(NumberTarget),
 }
 
 impl ChoiceMode {
@@ -384,7 +386,7 @@ enum Pause {
         mode: ChoiceMode,
     },
     Button {
-        slot: u16,
+        slot: NumberTarget,
         preserve: bool,
         deadline_ms: Option<u64>,
         started_ms: i128,
@@ -429,6 +431,7 @@ pub struct Vm<'a> {
     call_arguments: BTreeMap<usize, Vec<String>>,
     loops: Vec<ForLoop>,
     numbers: BTreeMap<u16, i32>,
+    arrays: BTreeMap<u16, NumericArray>,
     strings: BTreeMap<u16, String>,
     number_aliases: BTreeMap<String, i32>,
     string_aliases: BTreeMap<String, String>,
@@ -493,6 +496,7 @@ impl<'a> Vm<'a> {
             call_arguments: BTreeMap::new(),
             loops: Vec::new(),
             numbers: BTreeMap::new(),
+            arrays: BTreeMap::new(),
             strings: BTreeMap::new(),
             number_aliases: BTreeMap::new(),
             string_aliases: BTreeMap::new(),
@@ -875,7 +879,7 @@ impl<'a> Vm<'a> {
                         self.pc = target;
                     }
                     ChoiceMode::Number(slot) => {
-                        self.numbers.insert(slot, target as i32);
+                        self.write_number(slot, target as i32);
                     }
                 }
                 self.clear_text();
@@ -944,7 +948,7 @@ impl<'a> Vm<'a> {
                 self.scene.buttons.clear();
                 self.scene.sprite_buttons.clear();
                 self.scene.choice_buttons.clear();
-                self.numbers.insert(slot, id);
+                self.write_number(slot, id);
             }
             (
                 Some(Pause::Timer {
@@ -1236,16 +1240,31 @@ impl<'a> Vm<'a> {
                     self.string_aliases.insert(alias, value);
                 }
             }
-            "mov" => {
-                count(&args, 2, 2)?;
+            "dim" => {
+                count(&args, 1, 1)?;
+                self.declare_array(args[0])?;
+            }
+            "mov" | "movl" | "mov3" | "mov4" | "mov5" | "mov6" | "mov7" | "mov8" | "mov9"
+            | "mov10" => {
+                let limit = match name {
+                    "mov" => 1,
+                    "movl" => usize::MAX - 1,
+                    others => others[3..].parse().expect("valid mov count"),
+                };
+                count(&args, 2, limit + 1)?;
                 if args[0].starts_with('$') {
+                    count(&args, 2, 2)?;
                     let slot = self.slot(args[0], '$')?;
                     let value = self.string_expr(args[1])?;
                     self.strings.insert(slot, value);
                 } else {
-                    let slot = self.slot(args[0], '%')?;
-                    let value = self.number_expr(args[1])?;
-                    self.numbers.insert(slot, value);
+                    let first = self.number_target(args[0])?;
+                    self.target_offset(first, args.len() - 2)?;
+                    for (offset, argument) in args[1..].iter().enumerate() {
+                        let target = self.target_offset(first, offset)?;
+                        let value = self.number_expr(argument)?;
+                        self.write_number(target, value);
+                    }
                 }
             }
             "itoa" => {
@@ -1276,7 +1295,7 @@ impl<'a> Vm<'a> {
                     let (destination, captions) = args
                         .split_first()
                         .ok_or("selnum expects a destination variable")?;
-                    let slot = self.slot(destination, '%')?;
+                    let slot = self.number_target(destination)?;
                     for (index, caption) in captions.iter().enumerate() {
                         let caption = self.string_expr(caption)?;
                         if !caption.is_empty() {
@@ -1314,8 +1333,8 @@ impl<'a> Vm<'a> {
             "csel" => self.begin_custom_choice(&args)?,
             "getcselnum" => {
                 count(&args, 1, 1)?;
-                let slot = self.slot(args[0], '%')?;
-                self.numbers.insert(slot, self.custom_choices.len() as i32);
+                let slot = self.number_target(args[0])?;
+                self.write_number(slot, self.custom_choices.len() as i32);
             }
             "getcselstr" => {
                 count(&args, 2, 2)?;
@@ -1344,10 +1363,10 @@ impl<'a> Vm<'a> {
             "getcursorpos" => {
                 count(&args, 2, 2)?;
                 let [x, y] = self.text_cursor_position();
-                let column = self.slot(args[0], '%')?;
-                let row = self.slot(args[1], '%')?;
-                self.numbers.insert(column, x);
-                self.numbers.insert(row, y);
+                let column = self.number_target(args[0])?;
+                let row = self.number_target(args[1])?;
+                self.write_number(column, x);
+                self.write_number(row, y);
             }
             "btndef" => {
                 count(&args, 1, 1)?;
@@ -1456,7 +1475,7 @@ impl<'a> Vm<'a> {
             }
             "btnwait" | "btnwait2" | "selectbtnwait" | "textbtnwait" => {
                 count(&args, 1, 1)?;
-                let slot = self.slot(args[0], '%')?;
+                let slot = self.number_target(args[0])?;
                 if matches!(name, "btnwait" | "btnwait2") && !self.keep_text_during_buttons {
                     self.scene.text_window_visible = false;
                 }
@@ -1705,9 +1724,8 @@ impl<'a> Vm<'a> {
                 } else {
                     self.last_button_wait_ms
                 };
-                let slot = self.slot(args[0], '%')?;
-                self.numbers
-                    .insert(slot, i32::try_from(millis).unwrap_or(i32::MAX));
+                let slot = self.number_target(args[0])?;
+                self.write_number(slot, i32::try_from(millis).unwrap_or(i32::MAX));
             }
             "waittimer" => {
                 count(&args, 1, 1)?;
@@ -1741,9 +1759,8 @@ impl<'a> Vm<'a> {
                     AudioBus::Music
                 };
                 if name.starts_with("get") {
-                    let slot = self.slot(args[0], '%')?;
-                    self.numbers
-                        .insert(slot, i32::from(self.volumes[bus.index()]));
+                    let slot = self.number_target(args[0])?;
+                    self.write_number(slot, i32::from(self.volumes[bus.index()]));
                 } else {
                     let percent = self.number_expr(args[0])?.clamp(0, 100) as u8;
                     self.volumes[bus.index()] = percent;
@@ -1838,12 +1855,12 @@ impl<'a> Vm<'a> {
                 };
                 self.strings.insert(slot, value);
             } else {
-                let slot = self.slot(destination, '%')?;
+                let slot = self.number_target(destination)?;
                 let value = argument
                     .map(|argument| self.number_expr(argument))
                     .transpose()?
                     .unwrap_or(0);
-                self.numbers.insert(slot, value);
+                self.write_number(slot, value);
             }
         }
         Ok(())
@@ -1921,8 +1938,8 @@ impl<'a> Vm<'a> {
         let unary = matches!(name, "inc" | "dec");
         let len = if unary { 1 } else { 2 };
         count(args, len, len)?;
-        let slot = self.slot(args[0], '%')?;
-        let a = self.number(slot);
+        let slot = self.number_target(args[0])?;
+        let a = self.read_number(slot);
         let b = if unary { 1 } else { self.number_expr(args[1])? };
         let value = match name {
             "add" | "inc" => a.wrapping_add(b),
@@ -1932,7 +1949,7 @@ impl<'a> Vm<'a> {
             "mod" if b != 0 => a.wrapping_rem(b),
             _ => return Err("division by zero".into()),
         };
-        self.numbers.insert(slot, value);
+        self.write_number(slot, value);
         Ok(())
     }
 
@@ -2418,6 +2435,10 @@ impl<'a, 'b, 'c> NumberParser<'a, 'b, 'c> {
                 self.offset += 1;
                 number
             }
+            Some(b'?') => {
+                let (slot, indices) = self.array_indices(depth)?;
+                self.vm.read_number(self.vm.array_target(slot, &indices)?)
+            }
             _ => self.atom()?,
         };
         while let Some(op) = self.peek() {
@@ -2449,6 +2470,46 @@ impl<'a, 'b, 'c> NumberParser<'a, 'b, 'c> {
             .take_while(u8::is_ascii_whitespace)
             .count();
         self.input.as_bytes().get(self.offset).copied()
+    }
+
+    fn parse_array(vm: &'a Vm<'b>, input: &'c str) -> Exec<(u16, Vec<i32>, usize)> {
+        let mut parser = Self {
+            vm,
+            input,
+            offset: 0,
+        };
+        let (slot, indices) = parser.array_indices(0)?;
+        Ok((slot, indices, parser.offset))
+    }
+
+    fn array_indices(&mut self, depth: u8) -> Exec<(u16, Vec<i32>)> {
+        if self.peek() != Some(b'?') {
+            return Err("expected an array variable".into());
+        }
+        self.offset += 1;
+        let start = self.offset;
+        self.offset += self.input[self.offset..]
+            .bytes()
+            .take_while(|&byte| ident_byte(byte))
+            .count();
+        let slot = u16::try_from(self.vm.constant(&self.input[start..self.offset])?)
+            .map_err(|_| "array slot out of range")?;
+        let mut indices = Vec::new();
+        while self.peek() == Some(b'[') {
+            if indices.len() == NumericArray::MAX_DIMENSIONS {
+                return Err("too many array dimensions".into());
+            }
+            self.offset += 1;
+            indices.push(self.expression(0, depth + 1)?);
+            if self.peek() != Some(b']') {
+                return Err("expected ']' after array index".into());
+            }
+            self.offset += 1;
+        }
+        if indices.is_empty() {
+            return Err("array variable needs an index".into());
+        }
+        Ok((slot, indices))
     }
 
     fn atom(&mut self) -> Exec<i32> {

@@ -115,6 +115,8 @@ struct Snapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     loops: Vec<ForLoop>,
     numbers: BTreeMap<u16, i32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    arrays: BTreeMap<u16, NumericArray>,
     strings: BTreeMap<u16, String>,
     number_aliases: BTreeMap<String, i32>,
     string_aliases: BTreeMap<String, String>,
@@ -197,7 +199,7 @@ enum SavedPause {
         mode: ChoiceMode,
     },
     Button {
-        slot: u16,
+        slot: NumberTarget,
         preserve: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining_ms: Option<u64>,
@@ -331,6 +333,7 @@ impl Vm<'_> {
             call_arguments: self.call_arguments.clone(),
             loops: self.loops.clone(),
             numbers,
+            arrays: self.arrays.clone(),
             strings,
             number_aliases: self.number_aliases.clone(),
             string_aliases: self.string_aliases.clone(),
@@ -424,6 +427,25 @@ impl Vm<'_> {
         {
             return Err(SaveError::InvalidState("invalid for loop continuation"));
         }
+        if state.arrays.values().any(|array| !array.valid()) {
+            return Err(SaveError::InvalidState("invalid numeric array"));
+        }
+        let pending_target = match &state.pause {
+            Some(SavedPause::Choice {
+                mode: ChoiceMode::Number(target),
+                ..
+            }) => Some(*target),
+            Some(SavedPause::Button { slot, .. }) => Some(*slot),
+            _ => None,
+        };
+        if let Some(NumberTarget::Array { slot, index }) = pending_target
+            && !state
+                .arrays
+                .get(&slot)
+                .is_some_and(|array| array.contains_offset(index))
+        {
+            return Err(SaveError::InvalidState("invalid array destination"));
+        }
         if let Some(SavedPause::Choice {
             options,
             targets,
@@ -472,6 +494,7 @@ impl Vm<'_> {
         self.call_arguments = state.call_arguments;
         self.loops = state.loops;
         self.numbers = state.numbers;
+        self.arrays = state.arrays;
         self.strings = state.strings;
         self.number_aliases = state.number_aliases;
         self.string_aliases = state.string_aliases;
