@@ -288,7 +288,7 @@ return
 
 #[test]
 fn script_menu_bar_preserves_nested_order_and_host_actions_on_restore() {
-    use rnscripter::MenuBarAction;
+    use rnscripter::{MenuBarAction, TextSpeed};
 
     let program = Program::parse(
         r#"*define
@@ -301,10 +301,13 @@ insertmenu "Windowed",WINDOW,2
 insertmenu "Audio",SUB,1
 insertmenu "Mute effects",WAVEOFF,2
 insertmenu "Legacy action",SOMEACTION,2
+insertmenu "Text",SUB,1
+insertmenu "Fast",TEXTFAST,2
 rmenu "Save",save
 game
 *start
 click
+`Reveal@
 end
 "#,
     )
@@ -327,14 +330,18 @@ end
             .iter()
             .map(|item| item.caption.as_str())
             .collect::<Vec<_>>(),
-        ["Audio", "Display"]
+        ["Text", "Audio", "Display"]
     );
-    let MenuBarAction::Submenu(audio) = &groups[0].action else {
+    let MenuBarAction::Submenu(text) = &groups[0].action else {
+        panic!("Text should be a submenu");
+    };
+    assert_eq!(text[0].action.text_speed(), Some(TextSpeed::Fast));
+    let MenuBarAction::Submenu(audio) = &groups[1].action else {
         panic!("Audio should be a submenu");
     };
     assert_eq!(audio[0].action, MenuBarAction::Other("SOMEACTION".into()));
     assert_eq!(audio[1].action, MenuBarAction::WaveEnabled(false));
-    let MenuBarAction::Submenu(display) = &groups[1].action else {
+    let MenuBarAction::Submenu(display) = &groups[2].action else {
         panic!("Display should be a submenu");
     };
     assert_eq!(display[0].action, MenuBarAction::Fullscreen(false));
@@ -342,6 +349,11 @@ end
     assert_eq!(
         restored.right_menu().unwrap()[0].action,
         SystemRequest::Save
+    );
+    restored.set_text_speed(TextSpeed::Fast);
+    assert_eq!(
+        restored.run(100, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 110 }
     );
 }
 

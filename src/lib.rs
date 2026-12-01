@@ -17,5 +17,5 @@ pub use vm::{
     AudioBus, AudioEvent, Background, Button, DialogueGlyph, DialogueLink, Effect, Input,
     MenuBarAction, MenuBarEntry, MenuItem, MenuWindowStyle, MultilineTextStyle, SaveError, Scene,
     Shake, ShakeAxis, Sprite, SpriteButton, SpriteTransform, StandingPosition, SystemRequest,
-    TextChoiceButton, TextDirection, TextWindow, Vm, VmError, Yield,
+    TextChoiceButton, TextDirection, TextSpeed, TextWindow, Vm, VmError, Yield,
 };

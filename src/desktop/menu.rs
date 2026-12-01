@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use rnscripter::{MenuBarAction, MenuBarEntry, MenuItem, SystemRequest};
+use rnscripter::{MenuBarAction, MenuBarEntry, MenuItem, SystemRequest, TextSpeed};
 
 use crate::saves::{SLOT_COUNT, Saves};
 
@@ -13,6 +13,7 @@ pub enum Action {
     MenuBranch(usize),
     Fullscreen(bool),
     WaveEnabled(bool),
+    TextSpeed(TextSpeed),
     Version,
     Back,
 }
@@ -81,7 +82,10 @@ impl Menu {
                 MenuBarAction::Fullscreen(enabled) => Action::Fullscreen(*enabled),
                 MenuBarAction::WaveEnabled(enabled) => Action::WaveEnabled(*enabled),
                 MenuBarAction::Version => Action::Version,
-                MenuBarAction::Submenu(_) | MenuBarAction::Other(_) => return None,
+                MenuBarAction::TextSpeed(_) | MenuBarAction::Other(_) => {
+                    Action::TextSpeed(entry.action.text_speed()?)
+                }
+                MenuBarAction::Submenu(_) => return None,
             };
             Some((entry.caption.clone(), action))
         });
@@ -145,7 +149,7 @@ impl Menu {
 fn has_supported_action(entries: &[MenuBarEntry]) -> bool {
     entries.iter().any(|entry| match &entry.action {
         MenuBarAction::Submenu(children) => has_supported_action(children),
-        MenuBarAction::Other(_) => false,
+        MenuBarAction::Other(_) => entry.action.text_speed().is_some(),
         _ => true,
     })
 }

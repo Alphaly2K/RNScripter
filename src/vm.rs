@@ -15,7 +15,7 @@ use buttons::SpriteControl;
 use custom_choices::CustomChoice;
 pub use custom_choices::TextChoiceButton;
 
-pub use menu_bar::{MenuBarAction, MenuBarEntry, MenuWindowStyle};
+pub use menu_bar::{MenuBarAction, MenuBarEntry, MenuWindowStyle, TextSpeed};
 pub use save::SaveError;
 pub use text_buttons::DialogueLink;
 use text_buttons::TextButtons;
@@ -446,6 +446,7 @@ pub struct Vm<'a> {
     autoclick_ms: Option<u32>,
     text_delay_ms: Option<i32>,
     default_text_speeds: [u32; 3],
+    text_speed: TextSpeed,
     saving_allowed: bool,
     subroutines: BTreeSet<String>,
     call_arguments: BTreeMap<usize, Vec<String>>,
@@ -525,6 +526,7 @@ impl<'a> Vm<'a> {
             autoclick_ms: None,
             text_delay_ms: None,
             default_text_speeds: default_text_speeds(),
+            text_speed: TextSpeed::default(),
             saving_allowed: true,
             subroutines: BTreeSet::new(),
             call_arguments: BTreeMap::new(),
@@ -734,7 +736,7 @@ impl<'a> Vm<'a> {
                 .as_ref()
                 .map(|window| window.char_delay_ms)
         }) {
-            Some(-1) => self.default_text_speeds[1],
+            Some(-1) => self.default_text_speeds[self.text_speed as usize],
             Some(delay) => delay.max(0) as u32,
             None => 0,
         };
@@ -1076,6 +1078,16 @@ impl<'a> Vm<'a> {
             _ => return,
         }
         self.pause = None;
+    }
+
+    pub fn text_speed(&self) -> TextSpeed {
+        self.text_speed
+    }
+
+    /// Select one of the game's default speeds for subsequent dialogue.
+    pub fn set_text_speed(&mut self, speed: TextSpeed) {
+        self.text_speed = speed;
+        self.text_delay_ms = Some(-1);
     }
 
     /// Whether the current timer is revealing dialogue glyphs.

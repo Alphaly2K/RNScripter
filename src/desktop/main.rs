@@ -16,7 +16,9 @@ use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use rnscripter::{Input, Program, ScriptEncoding, ScriptFormat, SystemRequest, Vm, Yield};
+use rnscripter::{
+    Input, Program, ScriptEncoding, ScriptFormat, SystemRequest, TextSpeed, Vm, Yield,
+};
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
 use sdl2::messagebox::{MessageBoxFlag, show_simple_message_box};
@@ -452,6 +454,18 @@ fn run() -> HostResult<()> {
                         dirty = true;
                         break;
                     }
+                    (_, Keycode::Num0 | Keycode::Num1 | Keycode::Num2 | Keycode::Num3)
+                        if matches!(current, State::Advance) || vm.is_text_button_wait() =>
+                    {
+                        let speed = match key {
+                            Keycode::Num1 => TextSpeed::Slow,
+                            Keycode::Num2 => TextSpeed::Middle,
+                            Keycode::Num3 => TextSpeed::Fast,
+                            _ => vm.text_speed().next(),
+                        };
+                        action = Some(Action::TextSpeed(speed));
+                        break;
+                    }
                     (State::Choice(options), Keycode::Up | Keycode::Down) => {
                         let count = options.len();
                         selected = if key == Keycode::Up {
@@ -536,6 +550,7 @@ fn run() -> HostResult<()> {
                         playback.set_wave_enabled(enabled);
                     }
                 }
+                Action::TextSpeed(speed) => vm.set_text_speed(speed),
                 Action::Version => {
                     let result = show_simple_message_box(
                         MessageBoxFlag::INFORMATION,

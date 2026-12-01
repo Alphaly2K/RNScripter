@@ -14,6 +14,34 @@ pub struct MenuWindowStyle {
     pub color: [u8; 3],
 }
 
+/// The player's choice of script-defined character speed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextSpeed {
+    Slow,
+    #[default]
+    Middle,
+    Fast,
+}
+
+impl TextSpeed {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Slow => Self::Middle,
+            Self::Middle => Self::Fast,
+            Self::Fast => Self::Slow,
+        }
+    }
+
+    fn from_menu_command(command: &str) -> Option<Self> {
+        match command {
+            "TEXTSLOW" => Some(Self::Slow),
+            "TEXTMIDDLE" => Some(Self::Middle),
+            "TEXTFAST" => Some(Self::Fast),
+            _ => None,
+        }
+    }
+}
+
 /// A script-defined entry in the desktop menu bar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MenuBarEntry {
@@ -27,14 +55,26 @@ pub enum MenuBarAction {
     System(SystemRequest),
     Fullscreen(bool),
     WaveEnabled(bool),
+    TextSpeed(TextSpeed),
     Version,
     /// The script's action code, for a host that recognizes other menu actions.
     Other(String),
 }
 
 impl MenuBarAction {
+    pub fn text_speed(&self) -> Option<TextSpeed> {
+        match self {
+            Self::TextSpeed(speed) => Some(*speed),
+            Self::Other(command) => TextSpeed::from_menu_command(command),
+            _ => None,
+        }
+    }
+
     fn parse(value: &str) -> Self {
         let value = value.to_ascii_uppercase();
+        if let Some(speed) = TextSpeed::from_menu_command(&value) {
+            return Self::TextSpeed(speed);
+        }
         match value.as_str() {
             "SUB" => Self::Submenu(Vec::new()),
             "FULL" => Self::Fullscreen(true),
