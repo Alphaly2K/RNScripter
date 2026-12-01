@@ -108,6 +108,17 @@ struct Snapshot {
     pause: Option<SavedPause>,
 }
 
+impl Snapshot {
+    fn sprites_mut(&mut self) -> impl Iterator<Item = &mut Sprite> {
+        self.scene
+            .sprites
+            .values_mut()
+            .chain(self.scene.extended_sprites.values_mut())
+            .chain(self.staged_sprites.values_mut())
+            .chain(self.staged_extended_sprites.values_mut())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Globals {
     script: [u8; 32],
@@ -181,7 +192,7 @@ impl SavedPause {
 }
 
 impl Vm<'_> {
-    /// Serialize the state using the clock from the most recent `run` or restore.
+    /// Serialize the state using the most recently supplied clock.
     pub fn save_state(&self) -> Result<Vec<u8>, SaveError> {
         self.save_state_at(self.last_now_ms)
     }
@@ -198,7 +209,7 @@ impl Vm<'_> {
             numbers.split_off(&start);
             strings.split_off(&start);
         }
-        let state = Snapshot {
+        let mut state = Snapshot {
             script: self.program.digest,
             pc: self.pc,
             calls: self.calls.clone(),
@@ -226,6 +237,9 @@ impl Vm<'_> {
                 .filter(|pause| !matches!(pause, Pause::System(SystemRequest::Save)))
                 .map(|pause| SavedPause::capture(pause, now_ms)),
         };
+        for sprite in state.sprites_mut() {
+            sprite.capture_animation(now_ms);
+        }
         encode(MAGIC, &state)
     }
 
@@ -256,6 +270,13 @@ impl Vm<'_> {
                 || targets.iter().any(|&target| target > eof))
         {
             return Err(SaveError::InvalidState("invalid choice targets"));
+        }
+        for sprite in state.sprites_mut() {
+            if let Some(animation) = &mut sprite.animation {
+                animation
+                    .rebase(sprite.cell, now_ms)
+                    .map_err(|_| SaveError::InvalidState("invalid image animation state"))?;
+            }
         }
         if state.globals_enabled {
             let start = self.program.global_start;

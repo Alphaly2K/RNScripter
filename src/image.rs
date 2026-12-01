@@ -14,6 +14,7 @@ pub struct ImageSpec<'a> {
     pub path: &'a str,
     pub transparency: ImageTransparency,
     pub cells: u16,
+    pub(crate) timing: Option<&'a str>,
 }
 
 impl<'a> ImageSpec<'a> {
@@ -23,6 +24,7 @@ impl<'a> ImageSpec<'a> {
                 path: raw,
                 transparency: default,
                 cells: 1,
+                timing: None,
             });
         };
         let (tag, path) = tagged.split_once(';').ok_or("invalid tagged image name")?;
@@ -35,8 +37,10 @@ impl<'a> ImageSpec<'a> {
             "c" => ImageTransparency::Copy,
             _ => return Err(format!("unsupported image transparency {mode:?}")),
         };
-        let cells = if tag.contains('/') {
-            let (count, timing) = layout.split_once(',').unwrap_or((layout, ""));
+        let (cells, timing) = if tag.contains('/') {
+            let (count, timing) = layout
+                .split_once(',')
+                .map_or((layout, None), |(count, timing)| (count, Some(timing)));
             let cells: u16 = count
                 .trim()
                 .parse()
@@ -44,17 +48,15 @@ impl<'a> ImageSpec<'a> {
             if cells == 0 {
                 return Err("image needs at least one cell".into());
             }
-            if !timing.is_empty() && !timing.trim_end().ends_with(",3") {
-                return Err("automatic image animation is unsupported".into());
-            }
-            cells
+            (cells, timing)
         } else {
-            1
+            (1, None)
         };
         Ok(Self {
             path,
             transparency,
             cells,
+            timing,
         })
     }
 }

@@ -206,3 +206,45 @@ fn sprite_cell_changes_are_published_and_restored_with_the_scene() {
     );
     assert_eq!(restored.scene().sprites[&1].cell, 0);
 }
+
+#[test]
+fn timed_sprite_cells_continue_during_dialogue_and_resume_after_load() {
+    let program = Program::parse(
+        r#"*start
+lsp 1,":c/3,<10,20,30>,0;sheet.png",0,0
+lsp 2,":c/3,<10,20,30>,1;sheet.png",12,0
+lsp 3,":c/3,<10,20,30>,2;sheet.png",24,0
+print 1
+click
+end
+"#,
+    )
+    .unwrap();
+    let cells = |vm: &Vm<'_>| [1, 2, 3].map(|slot| vm.scene().sprites[&slot].cell);
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(100, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(cells(&vm), [0, 0, 0]);
+    assert_eq!(vm.next_animation_update(), Some(110));
+    assert!(!vm.update_animations(109));
+    assert!(vm.update_animations(110));
+    assert_eq!(cells(&vm), [1, 1, 1]);
+    assert!(vm.update_animations(160));
+    assert_eq!(cells(&vm), [0, 2, 1]);
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state_at(175).unwrap(), 1000)
+        .unwrap();
+    assert_eq!(cells(&restored), [1, 2, 1]);
+    assert_eq!(restored.next_animation_update(), Some(1005));
+    assert!(!restored.update_animations(1004));
+    assert!(restored.update_animations(1005));
+    assert_eq!(cells(&restored), [1, 2, 0]);
+    assert!(restored.update_animations(1015));
+    assert_eq!(cells(&restored), [2, 2, 1]);
+
+    let late = 240_001_015;
+    assert_eq!(restored.run(late, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(cells(&restored), [2, 2, 1]);
+    assert_eq!(restored.next_animation_update(), Some(late + 20));
+}

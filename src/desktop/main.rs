@@ -194,6 +194,7 @@ fn run() -> HostResult<()> {
         {
             eprintln!("{error}");
         }
+        dirty |= vm.update_animations(now);
         let scene = vm.scene();
         let choices = match &current {
             State::Choice(options) => Some(ChoiceLayout::new(scene, size, options.len())),
@@ -238,6 +239,10 @@ fn run() -> HostResult<()> {
             State::Timer(until) => until.saturating_sub(now).min(16) as u32,
             _ => 32,
         };
+        let until_animation = vm
+            .next_animation_update()
+            .map_or(u64::MAX, |next| next.saturating_sub(now).max(1));
+        let delay = u64::from(delay).min(until_animation) as u32;
         let initial = if delay == 0 || action.is_some() {
             events.poll_event()
         } else {

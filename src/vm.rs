@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
+mod animation;
 mod save;
+
+use animation::Animation;
 
 pub use save::SaveError;
 
@@ -28,6 +31,8 @@ pub struct Sprite {
     /// Zero-based cell in the image sheet.
     #[serde(default)]
     pub cell: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    animation: Option<Animation>,
     /// Extended sprites use a center origin and provide an affine transform.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transform: Option<SpriteTransform>,
@@ -395,7 +400,7 @@ impl<'a> Vm<'a> {
         if let Some(error) = &self.fault {
             return Err(error.clone());
         }
-        self.last_now_ms = now_ms;
+        self.update_animations(now_ms);
         self.resume(now_ms, input);
         for _ in 0..budget {
             if self.pause.is_some() {
@@ -440,6 +445,40 @@ impl<'a> Vm<'a> {
             },
             Some(Pause::End) => Yield::End,
         })
+    }
+
+    /// Advance image cells without consuming input or resuming script execution.
+    /// Returns whether a visible cell changed in the published scene.
+    pub fn update_animations(&mut self, now_ms: u64) -> bool {
+        self.last_now_ms = now_ms;
+        for sprite in self
+            .staged_sprites
+            .values_mut()
+            .chain(self.staged_extended_sprites.values_mut())
+        {
+            sprite.advance_animation(now_ms);
+        }
+        let mut changed = false;
+        for sprite in self
+            .scene
+            .sprites
+            .values_mut()
+            .chain(self.scene.extended_sprites.values_mut())
+        {
+            changed |= sprite.advance_animation(now_ms);
+        }
+        changed
+    }
+
+    /// Earliest clock deadline for a visible animation in the published scene.
+    pub fn next_animation_update(&self) -> Option<u64> {
+        self.scene
+            .sprites
+            .values()
+            .chain(self.scene.extended_sprites.values())
+            .filter(|sprite| sprite.visible)
+            .filter_map(|sprite| sprite.animation.as_ref()?.next_update())
+            .min()
     }
 
     fn resume(&mut self, now_ms: u64, input: Option<Input>) {
@@ -802,8 +841,10 @@ impl<'a> Vm<'a> {
                 } else {
                     None
                 };
+                let image = self.string_expr(args[1])?;
                 let sprite = Sprite {
-                    image: self.string_expr(args[1])?,
+                    animation: Animation::start(&image, now_ms)?,
+                    image,
                     x: self.number_expr(args[2])?,
                     y: self.number_expr(args[3])?,
                     opacity: self.opacity(args.get(required).copied())?,
