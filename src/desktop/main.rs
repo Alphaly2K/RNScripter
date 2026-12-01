@@ -477,6 +477,41 @@ fn run() -> HostResult<()> {
                 dirty = true;
                 break;
             }
+            let trap_button = match event {
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Left,
+                    ..
+                }
+                | Event::KeyDown {
+                    keycode: Some(Keycode::Return | Keycode::KpEnter | Keycode::Space),
+                    repeat: false,
+                    ..
+                } => Some(false),
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Right,
+                    ..
+                }
+                | Event::KeyDown {
+                    keycode: Some(Keycode::Escape),
+                    repeat: false,
+                    ..
+                } => Some(true),
+                _ => None,
+            };
+            if vm.auto_mode()
+                && (trap_button.is_some() || matches!(event, Event::MouseWheel { y, .. } if y != 0))
+            {
+                vm.set_auto_mode(false, now);
+                continue;
+            }
+            if input.is_none()
+                && let Some(right) = trap_button
+                && vm.trigger_click_trap(right)
+            {
+                current = State::Budget;
+                skipping = false;
+                break;
+            }
             if input.is_none()
                 && matches!(current, State::Button)
                 && let Some((control, pressed)) = WaitControl::from_event(&event, &vm)
@@ -494,7 +529,7 @@ fn run() -> HostResult<()> {
                         WaitControl::Mouse(MouseButton::Left) => {
                             let [x, y] = last_pointer_position;
                             Some(Input::Button(
-                                draw.hit_button(scene, x, y)?.map_or(0, ButtonHit::id),
+                                draw.hit_button(vm.scene(), x, y)?.map_or(0, ButtonHit::id),
                             ))
                         }
                         WaitControl::Mouse(MouseButton::Right)
@@ -502,7 +537,7 @@ fn run() -> HostResult<()> {
                         WaitControl::Key(_, Some(key)) => Some(Input::ButtonKey(key)),
                         WaitControl::Key(_, None) => {
                             let button = if let Some((x, y)) = pointer {
-                                draw.hit_button(scene, x, y)?
+                                draw.hit_button(vm.scene(), x, y)?
                             } else {
                                 None
                             };
@@ -531,7 +566,7 @@ fn run() -> HostResult<()> {
                     if input.is_none()
                         && let Some(range) = vm.hover_activation_range()
                     {
-                        let id = draw.hit_button(scene, x, y)?.map_or(0, ButtonHit::id);
+                        let id = draw.hit_button(vm.scene(), x, y)?.map_or(0, ButtonHit::id);
                         if range.contains(&id) {
                             input = Some(Input::Button(id));
                         }
@@ -651,12 +686,13 @@ fn run() -> HostResult<()> {
                         };
                         dirty = true;
                     }
-                    (State::Choice(_), Keycode::Return | Keycode::Space) => {
+                    (State::Choice(_), Keycode::Return | Keycode::KpEnter | Keycode::Space) => {
                         input = Some(Input::Choose(selected))
                     }
-                    (State::Advance | State::Timer(_), Keycode::Return | Keycode::Space) => {
-                        input = Some(Input::Advance)
-                    }
+                    (
+                        State::Advance | State::Timer(_),
+                        Keycode::Return | Keycode::KpEnter | Keycode::Space,
+                    ) => input = Some(Input::Advance),
                     _ => {}
                 },
                 _ => {}
