@@ -206,6 +206,14 @@ pub(super) struct Snapshot {
     autoclick_ms: Option<u32>,
     #[serde(default)]
     auto_mode: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    auto_mode_menu: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    read_tracking: bool,
+    #[serde(default = "default_true")]
+    skip_read_only: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    wave_during_skip: bool,
     #[serde(default = "default_auto_mode_time")]
     auto_mode_time: i32,
     #[serde(default)]
@@ -214,11 +222,11 @@ pub(super) struct Snapshot {
     text_delay_ms: Option<i32>,
     #[serde(default = "default_text_speeds")]
     default_text_speeds: [u32; 3],
-    #[serde(default = "default_saving_allowed")]
+    #[serde(default = "default_true")]
     saving_allowed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     manual_save_points: bool,
-    #[serde(default = "default_saving_allowed")]
+    #[serde(default = "default_true")]
     page_save_point_pending: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     restore_save_point: bool,
@@ -339,7 +347,7 @@ pub(super) struct Snapshot {
     pause: Option<SavedPause>,
 }
 
-fn default_saving_allowed() -> bool {
+fn default_true() -> bool {
     true
 }
 
@@ -371,6 +379,8 @@ struct FileLog {
 struct LabelLog {
     script: [u8; 32],
     labels: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    read_positions: BTreeSet<(usize, usize)>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -871,6 +881,10 @@ impl Vm<'_> {
             deferred_click_text: self.deferred_click_text.clone(),
             autoclick_ms: self.autoclick_ms,
             auto_mode: self.auto_mode,
+            auto_mode_menu: self.auto_mode_menu,
+            read_tracking: self.read_tracking,
+            skip_read_only: self.skip_read_only,
+            wave_during_skip: self.wave_during_skip,
             auto_mode_time: self.auto_mode_time,
             dialogue_characters: self.dialogue_characters,
             text_delay_ms: self.text_delay_ms,
@@ -1220,6 +1234,10 @@ impl Vm<'_> {
         self.deferred_click_text = state.deferred_click_text;
         self.autoclick_ms = state.autoclick_ms;
         self.auto_mode = state.auto_mode;
+        self.auto_mode_menu = state.auto_mode_menu;
+        self.read_tracking = state.read_tracking;
+        self.skip_read_only = state.skip_read_only;
+        self.wave_during_skip = state.wave_during_skip;
         self.auto_mode_time = state.auto_mode_time;
         self.dialogue_characters = state.dialogue_characters;
         self.text_delay_ms = state.text_delay_ms;
@@ -1468,18 +1486,19 @@ impl Vm<'_> {
         Ok(())
     }
 
-    /// Serialize label visits separately from individual save slots.
+    /// Serialize script progress separately from individual save slots.
     pub fn save_label_log(&self) -> Result<Vec<u8>, SaveError> {
         encode(
             LABEL_LOG_MAGIC,
             &LabelLog {
                 script: self.program.digest,
                 labels: self.visited_labels.clone(),
+                read_positions: self.read_positions.clone(),
             },
         )
     }
 
-    /// Import label visits for the same script without clearing live progress.
+    /// Import script progress for the same script without clearing live progress.
     pub fn restore_label_log(&mut self, data: &[u8]) -> Result<(), SaveError> {
         let log: LabelLog = decode(LABEL_LOG_MAGIC, data)?;
         if log.script != self.program.digest {
@@ -1492,7 +1511,20 @@ impl Vm<'_> {
         {
             return Err(SaveError::InvalidState("unknown label in label log"));
         }
+        if log.read_positions.iter().any(|&(line, offset)| {
+            let ops = &self.program.root().ops;
+            let first = ops.partition_point(|op| op.line < line);
+            first
+                .checked_add(offset)
+                .and_then(|address| ops.get(address))
+                .is_none_or(|op| op.line != line)
+        }) {
+            return Err(SaveError::InvalidState(
+                "unknown read position in label log",
+            ));
+        }
         self.visited_labels.extend(log.labels);
+        self.read_positions.extend(log.read_positions);
         Ok(())
     }
 }

@@ -21,7 +21,6 @@ pub enum Action {
     System(SystemRequest),
     History(usize),
     MenuBranch(usize),
-    Fullscreen(bool),
     WaveEnabled(bool),
     WaveVolume(i8),
     FontPage(usize),
@@ -221,7 +220,7 @@ fn bar_action(action: &MenuBarAction, index: usize) -> Option<Action> {
             Action::MenuBranch(index)
         }
         MenuBarAction::System(request) => Action::System(*request),
-        MenuBarAction::Fullscreen(enabled) => Action::Fullscreen(*enabled),
+        MenuBarAction::Fullscreen(enabled) => Action::System(SystemRequest::Fullscreen(*enabled)),
         MenuBarAction::WaveEnabled(enabled) => Action::WaveEnabled(*enabled),
         MenuBarAction::Version => Action::Version,
         MenuBarAction::WaveVolume => Action::WaveVolume(0),

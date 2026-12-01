@@ -435,6 +435,7 @@ pub enum SystemRequest {
     WindowErase,
     Menu,
     AutoMode,
+    Fullscreen(bool),
     End,
 }
 
@@ -767,6 +768,11 @@ pub struct Vm<'a> {
     deferred_click_text: BTreeMap<usize, DeferredClickText>,
     autoclick_ms: Option<u32>,
     auto_mode: bool,
+    auto_mode_menu: bool,
+    read_tracking: bool,
+    skip_read_only: bool,
+    read_positions: BTreeSet<(usize, usize)>,
+    wave_during_skip: bool,
     voice_playing: bool,
     auto_mode_time: i32,
     dialogue_characters: u64,
@@ -916,6 +922,11 @@ impl<'a> Vm<'a> {
             deferred_click_text: BTreeMap::new(),
             autoclick_ms: None,
             auto_mode: false,
+            auto_mode_menu: false,
+            read_tracking: false,
+            skip_read_only: true,
+            read_positions: BTreeSet::new(),
+            wave_during_skip: false,
             voice_playing: false,
             auto_mode_time: default_auto_mode_time(),
             dialogue_characters: 0,
@@ -1060,6 +1071,11 @@ impl<'a> Vm<'a> {
         self.visited_labels.len()
     }
 
+    #[cfg(feature = "desktop-io")]
+    pub(crate) fn script_log_entry_count(&self) -> usize {
+        self.visited_label_count() + self.read_positions.len()
+    }
+
     /// Number of distinct image resources read while file logging was enabled.
     pub fn accessed_image_count(&self) -> usize {
         self.accessed_images.len()
@@ -1117,6 +1133,17 @@ impl<'a> Vm<'a> {
     }
 
     fn queue_audio(&mut self, event: AudioEvent) {
+        if self.fast_forwarding
+            && !self.wave_during_skip
+            && matches!(
+                event,
+                AudioEvent::LegacyWave { .. }
+                    | AudioEvent::Wave { .. }
+                    | AudioEvent::LoadWave { .. }
+            )
+        {
+            return;
+        }
         self.looping_audio.update(&event);
         self.audio.push(event);
     }
@@ -1170,6 +1197,14 @@ impl<'a> Vm<'a> {
                 self.pause = Some(Pause::End);
                 break;
             };
+            if self.read_tracking {
+                let first = program.ops[..self.pc].partition_point(|op| op.line < located.line);
+                let unread = self.read_positions.insert((located.line, self.pc - first));
+                if unread && self.skip_read_only && self.fast_forwarding {
+                    self.fast_forwarding = false;
+                    self.stop_skip_pending = true;
+                }
+            }
             self.pc += 1;
             let result = match &located.op {
                 Op::Label(name) => {
@@ -1800,6 +1835,11 @@ impl<'a> Vm<'a> {
             Some(Pause::Button { deadline_ms, .. }) => *deadline_ms,
             _ => None,
         }
+    }
+
+    /// Whether the script enables the built-in auto mode menu item.
+    pub fn auto_mode_menu(&self) -> bool {
+        self.auto_mode_menu
     }
 
     pub fn auto_mode(&self) -> bool {
@@ -2997,6 +3037,24 @@ impl<'a> Vm<'a> {
                 };
                 self.write_number(destination, mode);
             }
+            "kidokuskip" => {
+                count(&args, 0, 0)?;
+                self.read_tracking = true;
+            }
+            "kidokumode" => {
+                count(&args, 1, 1)?;
+                self.skip_read_only = self.number_expr(args[0])? == 1;
+            }
+            "automode" | "mode_ext" => {
+                count(&args, 0, 0)?;
+                self.auto_mode_menu = true;
+            }
+            "menu_full" | "menu_window" => {
+                count(&args, 0, 0)?;
+                self.pause = Some(Pause::System(SystemRequest::Fullscreen(
+                    name == "menu_full",
+                )));
+            }
             "automode_time" => {
                 count(&args, 1, 1)?;
                 self.auto_mode_time = self.number_expr(args[0])?;
@@ -3906,6 +3964,15 @@ impl<'a> Vm<'a> {
                 if name == "stop" {
                     self.queue_audio(AudioEvent::StopLegacyWave);
                 }
+            }
+            "cdfadeout" => {
+                count(&args, 1, 1)?;
+                // This setting applies to CD audio, which has no playback channel.
+                self.number_expr(args[0])?;
+            }
+            "mode_wave_demo" => {
+                count(&args, 0, 0)?;
+                self.wave_during_skip = true;
             }
             "wave" | "waveloop" => {
                 count(&args, 1, 1)?;

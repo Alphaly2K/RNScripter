@@ -17,7 +17,7 @@ const FILE_LOG: &str = "files.rns";
 pub struct Saves {
     directory: PathBuf,
     last_globals: Vec<u8>,
-    last_label_count: usize,
+    last_script_log_count: usize,
     last_image_count: usize,
 }
 
@@ -27,7 +27,7 @@ impl Saves {
         Self {
             directory,
             last_globals: Vec::new(),
-            last_label_count: 0,
+            last_script_log_count: 0,
             last_image_count: 0,
         }
     }
@@ -100,15 +100,15 @@ impl Saves {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        self.last_label_count = vm.visited_label_count();
+        self.last_script_log_count = vm.script_log_entry_count();
         Ok(())
     }
 
     pub fn persist_label_log(&mut self, vm: &Vm<'_>) -> HostResult<()> {
-        let count = vm.visited_label_count();
-        if count != self.last_label_count {
+        let count = vm.script_log_entry_count();
+        if count != self.last_script_log_count {
             self.write(LABEL_LOG, &vm.save_label_log()?)?;
-            self.last_label_count = count;
+            self.last_script_log_count = count;
         }
         Ok(())
     }

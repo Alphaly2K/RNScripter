@@ -202,6 +202,82 @@ end
 }
 
 #[test]
+fn game_window_requests_wait_for_host_acknowledgement() {
+    let program =
+        Program::parse("*define\nmode_ext\ngame\n*start\nmenu_full\nmenu_window\nend").unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(
+        vm.run(0, None, 100).unwrap(),
+        Yield::System(SystemRequest::Fullscreen(true))
+    );
+    assert!(vm.auto_mode_menu());
+    assert!(!vm.auto_mode());
+    assert_eq!(
+        vm.run(10, None, 100).unwrap(),
+        Yield::System(SystemRequest::Fullscreen(true))
+    );
+    assert_eq!(
+        vm.run(11, Some(Input::Advance), 100).unwrap(),
+        Yield::System(SystemRequest::Fullscreen(false))
+    );
+    assert_eq!(vm.run(12, Some(Input::Advance), 100).unwrap(), Yield::End);
+}
+
+#[test]
+fn kidoku_skips_read_text_and_stops_at_unread_text_after_reopening() {
+    let program =
+        Program::parse("*define\nkidokuskip\ngame\n*start\nclick\n`Read\\\n`Unread\\\nend")
+            .unwrap();
+    let mut live = Vm::new(&program);
+    assert_eq!(live.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(
+        live.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(live.scene().visible_text(), "Read");
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_label_log(&live.save_label_log().unwrap())
+        .unwrap();
+    assert_eq!(restored.run(0, None, 100).unwrap(), Yield::Advance);
+    restored.set_fast_forwarding(true);
+    assert_eq!(
+        restored.run(1, Some(Input::AdvanceSilently), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(!restored.take_stop_skip_request());
+    assert_eq!(
+        restored.run(2, Some(Input::AdvanceSilently), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(restored.take_stop_skip_request());
+    assert_eq!(restored.scene().visible_text(), "Unread");
+}
+
+#[test]
+fn wave_demo_keeps_script_wave_playback_during_fast_forward() {
+    use rnscripter::AudioEvent;
+
+    for (define, expects_wave) in [("", false), ("mode_wave_demo\n", true)] {
+        let source = format!("*define\n{define}game\n*start\nclick\ndwave 0,\"line.wav\"\nend");
+        let program = Program::parse(&source).unwrap();
+        let mut vm = Vm::new(&program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+        vm.set_fast_forwarding(true);
+        assert_eq!(
+            vm.run(1, Some(Input::AdvanceSilently), 100).unwrap(),
+            Yield::End
+        );
+        assert_eq!(
+            vm.take_audio()
+                .iter()
+                .any(|event| matches!(event, AudioEvent::Wave { .. })),
+            expects_wave
+        );
+    }
+}
+
+#[test]
 fn window_effect_and_quake_expose_distinct_host_state() {
     let program = Program::parse(
         r#"*define

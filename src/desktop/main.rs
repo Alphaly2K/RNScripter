@@ -713,7 +713,14 @@ fn run() -> HostResult<()> {
                         }
                     }
                     (State::Advance | State::Choice(_) | State::Button, Keycode::F10) => {
-                        if let Some(entries) = vm.menu_bar() {
+                        let auto = [rnscripter::MenuBarEntry {
+                            caption: String::from("Auto mode"),
+                            action: rnscripter::MenuBarAction::System(SystemRequest::AutoMode),
+                        }];
+                        if let Some(entries) = vm
+                            .menu_bar()
+                            .or_else(|| vm.auto_mode_menu().then_some(auto.as_slice()))
+                        {
                             skipping = false;
                             menu = Menu::bar(entries, Vec::new());
                             vm.set_auto_mode(false, now);
@@ -822,6 +829,16 @@ fn run() -> HostResult<()> {
                             skipping = false;
                             vm.set_auto_mode(true, now);
                         }
+                        SystemRequest::Fullscreen(enabled) => {
+                            let mode = if enabled {
+                                FullscreenType::Desktop
+                            } else {
+                                FullscreenType::Off
+                            };
+                            let result =
+                                canvas.window_mut().set_fullscreen(mode).map_err(Into::into);
+                            report(result, canvas.window());
+                        }
                         SystemRequest::End => menu = Some(Menu::confirm(Confirmation::Quit)),
                     }
                     if menu.is_none() && matches!(current, State::System) {
@@ -833,15 +850,6 @@ fn run() -> HostResult<()> {
                         path.push(index);
                         menu = vm.menu_bar().and_then(|entries| Menu::bar(entries, path));
                     }
-                }
-                Action::Fullscreen(enabled) => {
-                    let mode = if enabled {
-                        FullscreenType::Desktop
-                    } else {
-                        FullscreenType::Off
-                    };
-                    let result = canvas.window_mut().set_fullscreen(mode).map_err(Into::into);
-                    report(result, canvas.window());
                 }
                 Action::WaveEnabled(enabled) => {
                     if let Some(playback) = &mut playback {
