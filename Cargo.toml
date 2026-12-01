@@ -13,11 +13,17 @@ serde_json = "1"
 sha2 = "0.10"
 
 [features]
-desktop = ["dep:sdl2", "dep:fontdue", "dep:image", "dep:symphonia"]
+desktop = ["dep:sdl2", "dep:fontdb", "dep:fontdue", "dep:image", "dep:symphonia"]
 
 [dependencies.sdl2]
 version = "0.38"
 features = ["use-pkgconfig"]
+optional = true
+
+[dependencies.fontdb]
+version = "0.23.0"
+default-features = false
+features = ["fs"]
 optional = true
 
 [dependencies.fontdue]

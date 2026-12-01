@@ -6,6 +6,7 @@ use std::io::Cursor;
 use std::ops::Bound::{Excluded, Unbounded};
 use std::path::Path;
 
+use fontdb::{Database, Family, Query};
 use fontdue::{Font, FontSettings, Metrics};
 use image::{ImageFormat, ImageReader, Limits, RgbaImage};
 use rnscripter::{
@@ -45,11 +46,12 @@ pub struct Draw<'a, 'assets> {
     text_images: HashMap<TextImageKey, Texture<'a>>,
     text_image_pixels: u32,
     font: Font,
-    asset_fonts: Vec<Font>,
+    script_fonts: Vec<Font>,
+    system_fonts: Option<Database>,
     font_override: bool,
     dialogue_font: Option<usize>,
     shadow_offset: [i32; 2],
-    asset_font_ids: HashMap<String, Option<usize>>,
+    script_font_ids: HashMap<String, Option<usize>>,
     size: (u32, u32),
 }
 
@@ -103,11 +105,12 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             text_images: HashMap::new(),
             text_image_pixels: 0,
             font: Font::from_bytes(load_font(assets, font)?, FontSettings::default())?,
-            asset_fonts: Vec::new(),
+            script_fonts: Vec::new(),
+            system_fonts: None,
             font_override: font.is_some(),
             dialogue_font: None,
             shadow_offset: [1, 2],
-            asset_font_ids: HashMap::new(),
+            script_font_ids: HashMap::new(),
             size,
         })
     }
@@ -115,8 +118,8 @@ impl<'a, 'assets> Draw<'a, 'assets> {
     pub fn clear_asset_cache(&mut self) {
         self.images.clear();
         self.glyphs.clear();
-        self.asset_fonts.clear();
-        self.asset_font_ids.clear();
+        self.script_fonts.clear();
+        self.script_font_ids.clear();
         self.dialogue_font = None;
         self.text_images.clear();
         self.text_image_pixels = 0;
@@ -129,7 +132,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             scene
                 .dialogue_font
                 .as_deref()
-                .and_then(|name| self.asset_font_id(name))
+                .and_then(|name| self.script_font_id(name))
         };
         self.shadow_offset = scene.text_shadow_offset;
     }
@@ -309,7 +312,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             scene.position_dialogue(|glyph| {
                 let font = glyph
                     .font
-                    .and_then(|name| self.asset_font_id(name))
+                    .and_then(|name| self.script_font_id(name))
                     .or(self.dialogue_font);
                 self.draw_window_glyph(
                     canvas,
@@ -599,17 +602,24 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         Ok(())
     }
 
-    fn asset_font_id(&mut self, name: &str) -> Option<usize> {
-        if let Some(&id) = self.asset_font_ids.get(name) {
+    fn script_font_id(&mut self, name: &str) -> Option<usize> {
+        if let Some(&id) = self.script_font_ids.get(name) {
             return id;
         }
-        let id = load_named_font(self.assets, name).and_then(|bytes| {
-            let font = Font::from_bytes(bytes, FontSettings::default()).ok()?;
-            let id = self.asset_fonts.len();
-            self.asset_fonts.push(font);
-            Some(id)
+        let font = load_asset_font(self.assets, name).or_else(|| {
+            let database = self.system_fonts.get_or_insert_with(|| {
+                let mut database = Database::new();
+                database.load_system_fonts();
+                database
+            });
+            load_system_font(database, name)
         });
-        self.asset_font_ids.insert(name.to_owned(), id);
+        let id = font.map(|font| {
+            let id = self.script_fonts.len();
+            self.script_fonts.push(font);
+            id
+        });
+        self.script_font_ids.insert(name.to_owned(), id);
         id
     }
 
@@ -621,7 +631,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         match self.glyphs.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => Ok(entry.into_mut()),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let font = font.map_or(&self.font, |id| &self.asset_fonts[id]);
+                let font = font.map_or(&self.font, |id| &self.script_fonts[id]);
                 let (metrics, coverage) = font.rasterize(ch, f32::from(size));
                 let texture = if metrics.width > 0 && metrics.height > 0 {
                     let pixels: Vec<_> = coverage
@@ -646,7 +656,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         let font = sprite
             .text_font
             .as_ref()
-            .and_then(|style| self.asset_font_id(&style.name))
+            .and_then(|style| self.script_font_id(&style.name))
             .or(self.dialogue_font);
         if let Some(style) = &sprite.multiline_text {
             let color = style
@@ -718,7 +728,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
 
     fn cached_text_image(&mut self, key: TextImageKey) -> HostResult<(&mut Texture<'a>, Rect)> {
         if !self.text_images.contains_key(&key) {
-            let font = key.font.map_or(&self.font, |id| &self.asset_fonts[id]);
+            let font = key.font.map_or(&self.font, |id| &self.script_fonts[id]);
             let rgba = rasterize_text_image(font, &key)?;
             let pixels = rgba.width() * rgba.height();
             if self.text_images.len() >= 256 || self.text_image_pixels + pixels > 16 * 1024 * 1024 {
@@ -992,18 +1002,39 @@ fn prepare_image(
     Ok(image)
 }
 
-fn load_named_font<'a>(assets: &'a Assets<'_>, name: &str) -> Option<std::borrow::Cow<'a, [u8]>> {
-    if let Ok(bytes) = assets.read(name) {
-        return Some(bytes);
-    }
-    if Path::new(name).extension().is_none() {
-        for extension in ["ttf", "otf", "ttc"] {
-            if let Ok(bytes) = assets.read(&format!("{name}.{extension}")) {
-                return Some(bytes);
-            }
+fn load_asset_font(assets: &Assets<'_>, name: &str) -> Option<Font> {
+    let load = |path: &str| Font::from_bytes(assets.read(path).ok()?, FontSettings::default()).ok();
+    load(name).or_else(|| {
+        if Path::new(name).extension().is_some() {
+            return None;
         }
-    }
-    None
+        ["ttf", "otf", "ttc"]
+            .into_iter()
+            .find_map(|extension| load(&format!("{name}.{extension}")))
+    })
+}
+
+fn load_system_font(database: &Database, name: &str) -> Option<Font> {
+    let query = |name| {
+        database.query(&Query {
+            families: &[Family::Name(name)],
+            ..Query::default()
+        })
+    };
+    let id = query(name).or_else(|| {
+        let canonical_name = database
+            .faces()
+            .flat_map(|face| &face.families)
+            .find(|(family, _)| family.eq_ignore_ascii_case(name))?;
+        query(&canonical_name.0)
+    })?;
+    database.with_face_data(id, |bytes, collection_index| {
+        let settings = FontSettings {
+            collection_index,
+            ..FontSettings::default()
+        };
+        Font::from_bytes(bytes, settings).ok()
+    })?
 }
 
 fn load_font(assets: &Assets<'_>, requested: Option<&Path>) -> HostResult<Vec<u8>> {

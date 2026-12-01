@@ -9,5 +9,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - The desktop and terminal hosts load numbered plain scripts in order and open `nscript.dat` when a plain entry is absent. The desktop host opens standard SAR archives and honors the order of archives declared with `arc`. Numbered plain NS2 archives load in order on the desktop. `fileexist` checks loose and packed resources through the host. The official CSV demo completed both reading and writing in Shift-JIS. Saves retain the position of an open CSV reader. Encrypted CSV modes remain unsupported.
 - `loopbgm` preloads its loop and joins it to the introduction without dropping samples. Save slots restore the track from the start of the introduction.
 - Script commands control music, voice, effects, and individual playing channels. Loading a game slot retains the session volume. macOS checks covered MIDI volume at startup and during playback.
+- The desktop host resolves `defaultfont` and `spfont` as game resources or system font families. macOS Metal checks covered collection face selection, the game font taking precedence over a matching system font, `--font` overriding the dialogue face, and fallback when the requested family is missing.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.
