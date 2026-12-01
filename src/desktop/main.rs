@@ -10,7 +10,7 @@ mod menu;
 mod saves;
 mod transition;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::env;
 use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
@@ -104,6 +104,7 @@ fn run() -> HostResult<()> {
     let mut selected = 0;
     let mut pointer = None;
     let mut last_pointer_position = [0, 0];
+    let mut wait_presses = HashSet::new();
     let mut dirty = true;
     let mut set_title = false;
     let mut playback = if options.mute {
@@ -144,6 +145,7 @@ fn run() -> HostResult<()> {
             } else {
                 None
             };
+            wait_presses.clear();
             vm.set_pointer_position(last_pointer_position);
             current = match vm.run(now, input.take(), 8192)? {
                 Yield::End => State::End,
@@ -354,8 +356,22 @@ fn run() -> HostResult<()> {
             if matches!(event, Event::Quit { .. }) {
                 return Ok(());
             }
-            if let Event::MouseMotion { x, y, .. } | Event::MouseButtonDown { x, y, .. } = event {
+            if let Event::MouseMotion { x, y, .. }
+            | Event::MouseButtonDown { x, y, .. }
+            | Event::MouseButtonUp { x, y, .. } = event
+            {
                 last_pointer_position = [x, y];
+            }
+            if menu.is_some()
+                || matches!(
+                    event,
+                    Event::Window {
+                        win_event: sdl2::event::WindowEvent::FocusLost,
+                        ..
+                    }
+                )
+            {
+                wait_presses.clear();
             }
             if let Some(open) = &mut menu {
                 match event {
@@ -429,6 +445,43 @@ fn run() -> HostResult<()> {
                 dirty = true;
                 break;
             }
+            if input.is_none()
+                && matches!(current, State::Button)
+                && let Some((control, pressed)) = WaitControl::from_event(&event)
+            {
+                let activate = if vm.button_activates_on_press() {
+                    pressed
+                } else if pressed {
+                    wait_presses.insert(control);
+                    false
+                } else {
+                    wait_presses.remove(&control)
+                };
+                if activate {
+                    input = match control {
+                        WaitControl::Mouse(MouseButton::Left) => {
+                            let [x, y] = last_pointer_position;
+                            Some(Input::Button(
+                                draw.hit_button(scene, x, y)?.map_or(0, ButtonHit::id),
+                            ))
+                        }
+                        WaitControl::Mouse(MouseButton::Right)
+                        | WaitControl::Key(Keycode::Escape) => Some(Input::Button(-1)),
+                        WaitControl::Key(_) => {
+                            let button = if let Some((x, y)) = pointer {
+                                draw.hit_button(scene, x, y)?
+                            } else {
+                                None
+                            };
+                            button
+                                .map(|hit| Input::Button(hit.id()))
+                                .or_else(|| vm.is_text_button_wait().then_some(Input::Advance))
+                        }
+                        _ => None,
+                    };
+                }
+                continue;
+            }
             match event {
                 Event::Window {
                     win_event: sdl2::event::WindowEvent::Leave,
@@ -466,9 +519,7 @@ fn run() -> HostResult<()> {
                             .as_ref()
                             .and_then(|layout| layout.hit(x, y))
                             .map(Input::Choose),
-                        State::Button => Some(Input::Button(
-                            draw.hit_button(scene, x, y)?.map_or(0, ButtonHit::id),
-                        )),
+                        State::Button => None,
                         State::Advance | State::Timer(_) => Some(Input::Advance),
                         State::Budget | State::System | State::End => None,
                     }
@@ -479,12 +530,6 @@ fn run() -> HostResult<()> {
                     input = Some(Input::Wheel {
                         up: (y > 0) != (direction == MouseWheelDirection::Flipped),
                     });
-                }
-                Event::MouseButtonDown {
-                    mouse_btn: MouseButton::Right,
-                    ..
-                } if input.is_none() && matches!(current, State::Button) => {
-                    input = Some(Input::Button(-1));
                 }
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Right,
@@ -510,7 +555,6 @@ fn run() -> HostResult<()> {
                     repeat: false,
                     ..
                 } if input.is_none() => match (&current, key) {
-                    (State::Button, Keycode::Escape) => input = Some(Input::Button(-1)),
                     (State::Advance, Keycode::Escape) if vm.waiting_for_right_click() => {
                         input = Some(Input::RightClick);
                     }
@@ -576,15 +620,6 @@ fn run() -> HostResult<()> {
                     }
                     (State::Choice(_), Keycode::Return | Keycode::Space) => {
                         input = Some(Input::Choose(selected))
-                    }
-                    (State::Button, Keycode::Return | Keycode::Space) => {
-                        if let Some((x, y)) = pointer
-                            && let Some(button) = draw.hit_button(scene, x, y)?
-                        {
-                            input = Some(Input::Button(button.id()));
-                        } else if vm.is_text_button_wait() {
-                            input = Some(Input::Advance);
-                        }
                     }
                     (State::Advance | State::Timer(_), Keycode::Return | Keycode::Space) => {
                         input = Some(Input::Advance)
@@ -788,6 +823,40 @@ fn report(result: HostResult<()>, window: &sdl2::video::Window) -> bool {
         return false;
     }
     true
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum WaitControl {
+    Mouse(MouseButton),
+    Key(Keycode),
+}
+
+impl WaitControl {
+    fn from_event(event: &Event) -> Option<(Self, bool)> {
+        match *event {
+            Event::MouseButtonDown {
+                mouse_btn: button @ (MouseButton::Left | MouseButton::Right),
+                ..
+            }
+            | Event::MouseButtonUp {
+                mouse_btn: button @ (MouseButton::Left | MouseButton::Right),
+                ..
+            } => Some((
+                Self::Mouse(button),
+                matches!(event, Event::MouseButtonDown { .. }),
+            )),
+            Event::KeyDown {
+                keycode: Some(key @ (Keycode::Escape | Keycode::Return | Keycode::Space)),
+                repeat: false,
+                ..
+            }
+            | Event::KeyUp {
+                keycode: Some(key @ (Keycode::Escape | Keycode::Return | Keycode::Space)),
+                ..
+            } => Some((Self::Key(key), matches!(event, Event::KeyDown { .. }))),
+            _ => None,
+        }
+    }
 }
 
 enum State {

@@ -612,6 +612,7 @@ pub struct Vm<'a> {
     hovered_button: Option<i32>,
     button_timeout_ms: Option<u32>,
     button_hover_range: Option<[i32; 2]>,
+    button_on_press: bool,
     button_wheel_enabled: bool,
     effects: BTreeMap<u16, Effect>,
     title: Option<String>,
@@ -714,6 +715,7 @@ impl<'a> Vm<'a> {
             hovered_button: None,
             button_timeout_ms: None,
             button_hover_range: None,
+            button_on_press: false,
             button_wheel_enabled: false,
             effects: BTreeMap::new(),
             title: None,
@@ -1080,6 +1082,11 @@ impl<'a> Vm<'a> {
         Ok(expanded)
     }
 
+    /// Whether the current script button wait activates on a press instead of a release.
+    pub fn button_activates_on_press(&self) -> bool {
+        matches!(self.pause, Some(Pause::Button { .. })) && self.button_on_press
+    }
+
     /// Button IDs that should complete the current wait when the pointer moves over them.
     pub fn hover_activation_range(&self) -> Option<std::ops::RangeInclusive<i32>> {
         if !matches!(self.pause, Some(Pause::Button { .. })) {
@@ -1387,6 +1394,7 @@ impl<'a> Vm<'a> {
                 }
                 self.last_button_wait_ms = elapsed_ms(now_ms, *started_ms);
                 self.button_hover_range = None;
+                self.button_on_press = false;
                 if *text_wait {
                     self.dialogue_characters = 0;
                     if !deadline_reached && !silent_advance && id == 0 {
@@ -1542,6 +1550,7 @@ impl<'a> Vm<'a> {
         self.hovered_button = None;
         self.button_timeout_ms = None;
         self.button_hover_range = None;
+        self.button_on_press = false;
         self.last_button_wait_ms = 0;
         self.return_value = 0;
         self.lookback_flush_pending = true;
@@ -2076,6 +2085,7 @@ impl<'a> Vm<'a> {
                 self.hovered_button = None;
                 self.button_timeout_ms = None;
                 self.button_hover_range = None;
+                self.button_on_press = false;
                 self.scene.buttons.clear();
                 self.scene.sprite_buttons.clear();
                 self.scene.choice_buttons.clear();
@@ -2128,6 +2138,14 @@ impl<'a> Vm<'a> {
                 count(&args, 1, 1)?;
                 let controls = SpriteControl::parse(&self.string_expr(args[0])?)?;
                 self.apply_sprite_controls(controls, false);
+            }
+            "btndown" => {
+                count(&args, 1, 1)?;
+                self.button_on_press = self.number_expr(args[0])? == 1;
+            }
+            "bdown" => {
+                count(&args, 0, 0)?;
+                self.button_on_press = true;
             }
             "getmouseover" => {
                 count(&args, 2, 2)?;
