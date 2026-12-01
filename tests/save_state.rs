@@ -512,3 +512,52 @@ end
     vm.restore_state(&resumed.save_state().unwrap(), 3).unwrap();
     assert_eq!(vm.take_audio(), [AudioEvent::StopAll]);
 }
+
+#[test]
+fn absolute_wait_and_button_elapsed_time_survive_a_new_host_clock() {
+    let program = Program::parse(
+        r#"*start
+resettimer
+wait 70
+gettimer %0
+waittimer 200
+gettimer %1
+btntime 90
+btnwait2 %2
+getbtntimer %3
+gettimer %4
+waittimer 100
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(
+        vm.run(1000, None, 100).unwrap(),
+        Yield::Timer { until_ms: 1070 }
+    );
+    assert_eq!(
+        vm.run(1070, None, 100).unwrap(),
+        Yield::Timer { until_ms: 1200 }
+    );
+    assert_eq!(vm.number(0), 70);
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state_at(1100).unwrap(), 10)
+        .unwrap();
+    assert_eq!(
+        restored.run(109, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 110 }
+    );
+    assert_eq!(restored.run(110, None, 100).unwrap(), Yield::Button);
+    assert_eq!(restored.number(1), 200);
+
+    vm.restore_state(&restored.save_state_at(150).unwrap(), 5)
+        .unwrap();
+    assert_eq!(
+        vm.run(15, Some(Input::Button(999)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(vm.run(55, None, 100).unwrap(), Yield::End);
+    assert_eq!([vm.number(2), vm.number(3), vm.number(4)], [-2, 90, 290]);
+}

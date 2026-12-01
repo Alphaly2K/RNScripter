@@ -153,6 +153,10 @@ struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     menu_window_style: Option<MenuWindowStyle>,
     looping_audio: LoopingAudio,
+    #[serde(default)]
+    script_elapsed_ms: u64,
+    #[serde(default)]
+    last_button_wait_ms: u64,
     pause: Option<SavedPause>,
 }
 
@@ -195,6 +199,8 @@ enum SavedPause {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining_ms: Option<u64>,
         #[serde(default)]
+        elapsed_ms: u64,
+        #[serde(default)]
         text_wait: bool,
     },
     Timer {
@@ -224,12 +230,14 @@ impl SavedPause {
                 slot,
                 preserve,
                 deadline_ms,
+                started_ms,
                 text_wait,
             } => Self::Button {
                 slot: *slot,
                 preserve: *preserve,
                 text_wait: *text_wait,
                 remaining_ms: deadline_ms.map(|deadline| deadline.saturating_sub(now_ms)),
+                elapsed_ms: super::elapsed_ms(now_ms, *started_ms),
             },
             Pause::Timer {
                 until_ms,
@@ -259,12 +267,14 @@ impl SavedPause {
                 slot,
                 preserve,
                 remaining_ms,
+                elapsed_ms,
                 text_wait,
             } => Pause::Button {
                 slot,
                 preserve,
                 text_wait,
                 deadline_ms: remaining_ms.map(|remaining| now_ms.saturating_add(remaining)),
+                started_ms: i128::from(now_ms) - i128::from(elapsed_ms),
             },
             Self::Timer {
                 remaining_ms,
@@ -336,6 +346,8 @@ impl Vm<'_> {
             menu_bar: self.menu_bar.clone(),
             menu_window_style: self.menu_window_style,
             looping_audio: self.looping_audio.clone(),
+            script_elapsed_ms: self.script_elapsed_ms(now_ms),
+            last_button_wait_ms: self.last_button_wait_ms,
             pause: self
                 .pause
                 .as_ref()
@@ -478,6 +490,9 @@ impl Vm<'_> {
         self.audio = state.looping_audio.restart();
         self.looping_audio = state.looping_audio;
         self.last_now_ms = now_ms;
+        self.script_timer_origin_ms =
+            Some(i128::from(now_ms) - i128::from(state.script_elapsed_ms));
+        self.last_button_wait_ms = state.last_button_wait_ms;
         self.pause = state.pause.map(|pause| pause.restore(now_ms));
         self.fault = None;
         Ok(())

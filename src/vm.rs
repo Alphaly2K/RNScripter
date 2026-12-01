@@ -337,6 +337,7 @@ enum Pause {
         slot: u16,
         preserve: bool,
         deadline_ms: Option<u64>,
+        started_ms: i128,
         text_wait: bool,
     },
     Timer {
@@ -405,11 +406,17 @@ pub struct Vm<'a> {
     audio: Vec<AudioEvent>,
     looping_audio: save::LoopingAudio,
     last_now_ms: u64,
+    script_timer_origin_ms: Option<i128>,
+    last_button_wait_ms: u64,
     pause: Option<Pause>,
     fault: Option<VmError>,
 }
 
 type Exec<T = ()> = Result<T, String>;
+
+fn elapsed_ms(now_ms: u64, origin_ms: i128) -> u64 {
+    (i128::from(now_ms) - origin_ms).clamp(0, i128::from(u64::MAX)) as u64
+}
 
 impl<'a> Vm<'a> {
     pub fn new(program: &'a Program) -> Self {
@@ -461,9 +468,16 @@ impl<'a> Vm<'a> {
             audio: Vec::new(),
             looping_audio: save::LoopingAudio::default(),
             last_now_ms: 0,
+            script_timer_origin_ms: None,
+            last_button_wait_ms: 0,
             pause: None,
             fault: None,
         }
+    }
+
+    fn script_elapsed_ms(&self, now_ms: u64) -> u64 {
+        self.script_timer_origin_ms
+            .map_or(0, |origin| elapsed_ms(now_ms, origin))
     }
 
     pub fn scene(&self) -> &Scene {
@@ -544,6 +558,8 @@ impl<'a> Vm<'a> {
         if let Some(error) = &self.fault {
             return Err(error.clone());
         }
+        self.script_timer_origin_ms
+            .get_or_insert(i128::from(now_ms));
         self.update_animations(now_ms);
         self.resume(now_ms, input);
         for _ in 0..budget {
@@ -758,6 +774,7 @@ impl<'a> Vm<'a> {
                     slot,
                     preserve,
                     deadline_ms,
+                    started_ms,
                     text_wait,
                 }),
                 _,
@@ -797,6 +814,7 @@ impl<'a> Vm<'a> {
                 {
                     return;
                 }
+                self.last_button_wait_ms = elapsed_ms(now_ms, *started_ms);
                 if id > 0 {
                     self.set_button_hover(Some(id));
                     if !preserve {
@@ -883,6 +901,7 @@ impl<'a> Vm<'a> {
         self.button_controls.clear();
         self.hovered_button = None;
         self.button_timeout_ms = None;
+        self.last_button_wait_ms = 0;
         self.lookback_flush_pending = true;
         self.audio.clear();
         self.queue_audio(AudioEvent::StopAll);
@@ -1286,6 +1305,7 @@ impl<'a> Vm<'a> {
                     slot,
                     preserve: !matches!(name, "btnwait" | "textbtnwait"),
                     text_wait: name == "textbtnwait",
+                    started_ms: i128::from(now_ms),
                     deadline_ms: self
                         .button_timeout_ms
                         .map(|delay| now_ms.saturating_add(u64::from(delay))),
@@ -1481,6 +1501,32 @@ impl<'a> Vm<'a> {
                     });
                     self.pause = Some(Pause::Timer {
                         until_ms: now_ms.saturating_add(u64::from(duration_ms)),
+                        skippable: false,
+                    });
+                }
+            }
+            "resettimer" => {
+                count(&args, 0, 0)?;
+                self.script_timer_origin_ms = Some(i128::from(now_ms));
+            }
+            "gettimer" | "getbtntimer" => {
+                count(&args, 1, 1)?;
+                let millis = if name == "gettimer" {
+                    self.script_elapsed_ms(now_ms)
+                } else {
+                    self.last_button_wait_ms
+                };
+                let slot = self.slot(args[0], '%')?;
+                self.numbers
+                    .insert(slot, i32::try_from(millis).unwrap_or(i32::MAX));
+            }
+            "waittimer" => {
+                count(&args, 1, 1)?;
+                let target = self.number_expr(args[0])?.max(0) as u64;
+                let remaining = target.saturating_sub(self.script_elapsed_ms(now_ms));
+                if remaining > 0 {
+                    self.pause = Some(Pause::Timer {
+                        until_ms: now_ms.saturating_add(remaining),
                         skippable: false,
                     });
                 }
