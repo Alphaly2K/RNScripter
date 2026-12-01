@@ -40,5 +40,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `allsphide` and `allspresume` mask ordinary sprites and standing portraits. `allsp2hide` and `allsp2resume` control extended sprites independently. Save states retain the masks and each sprite’s own visibility.
 - `checkkey` queries the desktop keyboard state as described in the NScripter manual. The terminal returns released for all keys. A saved request is sent to the host again when play resumes.
 - Scripts can inspect the current dialogue with `gettext` and tell a page break from a click in `textgosub` with `ispage`. Both work from nested script calls after restoring a save.
+- `getcursorpos2` returns the position of the last dialogue glyph, excluding ruby readings. `setwindow3` changes the dialogue window and clears the current page while retaining earlier pages in lookback.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

@@ -2311,9 +2311,13 @@ impl<'a> Vm<'a> {
                 self.write_number(x_out, x);
                 self.write_number(y_out, y);
             }
-            "getcursorpos" => {
+            "getcursorpos" | "getcursorpos2" => {
                 count(&args, 2, 2)?;
-                let [x, y] = self.text_cursor_position();
+                let [x, y] = if name == "getcursorpos2" {
+                    self.scene.last_dialogue_origin()
+                } else {
+                    self.text_cursor_position()
+                };
                 let column = self.number_target(args[0])?;
                 let row = self.number_target(args[1])?;
                 self.write_number(column, x);
@@ -2493,7 +2497,12 @@ impl<'a> Vm<'a> {
                         .or(automatic),
                 });
             }
-            "setwindow" => self.set_window(&args)?,
+            "setwindow" | "setwindow3" => {
+                self.set_window(&args)?;
+                if name == "setwindow" {
+                    self.lookback_flush_pending = true;
+                }
+            }
             "erasetextwindow" => {
                 count(&args, 1, 1)?;
                 self.keep_text_during_effects = self.number_expr(args[0])? == 0;

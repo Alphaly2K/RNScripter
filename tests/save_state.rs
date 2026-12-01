@@ -183,6 +183,30 @@ fn loading_a_save_from_systemcall_resumes_the_script() {
 }
 
 #[test]
+fn setwindow3_keeps_lookback_while_resetting_the_current_page() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,12,3,16,16,0,0,0,0,0,#ffffff,0,0,319,79
+`In the first window@
+setwindow3 20,30,12,3,16,16,0,0,0,0,0,#ffffff,0,0,319,89
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert!(vm.take_lookback_flush());
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(!vm.take_lookback_flush());
+    assert!(vm.scene().text.is_empty());
+    assert_eq!(vm.scene().text_window.as_ref().unwrap().origin, [20, 30]);
+}
+
+#[test]
 fn nested_for_loops_resume_with_their_original_bounds_after_save() {
     let program = Program::parse(
         r#"*start
@@ -470,8 +494,9 @@ fn ruby_preserves_visible_readings_and_the_next_cursor_across_save() {
         r#"*start
 setwindow 10,30,4,3,20,16,0,8,0,0,0,#ffffff,0,0,120,120
 rubyon 12,8,"reading.ttf"
-(字/あいう)文@/
+文(字/あいう)@/
 getcursorpos %0,%1
+getcursorpos2 %2,%3
 br
 (漢/かん)@
 rubyoff
@@ -495,7 +520,8 @@ end
         restored.run(100, Some(Input::Advance), 100).unwrap(),
         Yield::Advance
     );
-    assert_eq!(restored.scene().text, "字文\n漢\n音");
+    assert_eq!([restored.number(2), restored.number(3)], [38, 30]);
+    assert_eq!(restored.scene().text, "文字\n漢\n音");
     let mut readings = Vec::new();
     restored
         .scene()
@@ -513,9 +539,9 @@ end
     assert_eq!(
         readings,
         [
-            ('あ', [10, 22], [12, 8], "reading.ttf"),
-            ('い', [22, 22], [12, 8], "reading.ttf"),
-            ('う', [34, 22], [12, 8], "reading.ttf"),
+            ('あ', [30, 22], [12, 8], "reading.ttf"),
+            ('い', [42, 22], [12, 8], "reading.ttf"),
+            ('う', [54, 22], [12, 8], "reading.ttf"),
             ('か', [10, 46], [12, 8], "reading.ttf"),
             ('ん', [22, 46], [12, 8], "reading.ttf"),
         ]

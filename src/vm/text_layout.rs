@@ -126,6 +126,28 @@ impl Scene {
         &self,
         mut visit: impl FnMut(DialogueGlyph<'_>) -> Result<(), E>,
     ) -> Result<[i32; 2], E> {
+        self.visit_dialogue(|glyph, _| visit(glyph))
+    }
+
+    pub(super) fn last_dialogue_origin(&self) -> [i32; 2] {
+        let mut last = self
+            .text_window
+            .as_ref()
+            .map_or(self.text_cursor, |window| window.origin);
+        self.visit_dialogue(|glyph, ruby| {
+            if !ruby {
+                last = glyph.origin;
+            }
+            Ok::<(), std::convert::Infallible>(())
+        })
+        .unwrap_or_else(|never| match never {});
+        last
+    }
+
+    fn visit_dialogue<E>(
+        &self,
+        mut visit: impl FnMut(DialogueGlyph<'_>, bool) -> Result<(), E>,
+    ) -> Result<[i32; 2], E> {
         let Some(window) = &self.text_window else {
             return Ok(self.text_cursor);
         };
@@ -135,12 +157,12 @@ impl Scene {
             self.text_direction,
             &self.ruby_spans,
             &self.line_break_rules,
-            |index, mut glyph| {
+            |index, mut glyph, ruby| {
                 if self.visible_text_end.is_some_and(|end| index >= end) {
                     return Ok(());
                 }
                 glyph.link = self.text_buttons.link_at(index);
-                visit(glyph)
+                visit(glyph, ruby)
             },
         )
     }
@@ -162,7 +184,7 @@ impl TextWindow {
             direction,
             &[],
             &LineBreakRules::default(),
-            |_, glyph| visit(glyph.character, glyph.origin),
+            |_, glyph, _| visit(glyph.character, glyph.origin),
         )
     }
 
@@ -173,7 +195,7 @@ impl TextWindow {
         direction: TextDirection,
         annotations: &[RubySpan],
         rules: &LineBreakRules,
-        mut visit: impl FnMut(usize, DialogueGlyph<'_>) -> Result<(), E>,
+        mut visit: impl FnMut(usize, DialogueGlyph<'_>, bool) -> Result<(), E>,
     ) -> Result<[i32; 2], E> {
         let inline = direction.inline_axis();
         let block = 1 - inline;
@@ -283,6 +305,7 @@ impl TextWindow {
                         link: None,
                         advance: pixels(run_width),
                     },
+                    false,
                 )?;
                 cursor[inline] = cursor[inline].saturating_add(run_width);
                 continue;
@@ -304,6 +327,7 @@ impl TextWindow {
                         link: None,
                         advance: pixels(advance),
                     },
+                    false,
                 )?;
                 body[inline] = body[inline].saturating_add(advance);
             }
@@ -334,6 +358,7 @@ impl TextWindow {
                         link: None,
                         advance: pixels(advance),
                     },
+                    true,
                 )?;
                 ruby[inline] = ruby[inline].saturating_add(advance);
             }
