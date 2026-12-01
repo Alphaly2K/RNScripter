@@ -1027,10 +1027,17 @@ impl Vm<'_> {
                 state.calls.get(depth).copied()
             };
             address != Some(deferred.address)
-                || !matches!(
-                    program.ops.get(deferred.address).map(|located| &located.op),
-                    Some(Op::Text { .. })
-                )
+                || !match program.ops.get(deferred.address).map(|located| &located.op) {
+                    Some(Op::Command { name, .. }) => {
+                        deferred.puttext
+                            && matches!(
+                                name.strip_prefix('_').unwrap_or(name),
+                                "puttext" | "if" | "notif"
+                            )
+                    }
+                    Some(Op::Text { .. }) => !deferred.puttext,
+                    _ => false,
+                }
         }) {
             return Err(SaveError::InvalidState("invalid clickstr continuation"));
         }

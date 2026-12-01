@@ -91,6 +91,21 @@ pub(super) struct DeferredClickText {
     pub(super) linepage_wait: Option<TextWait>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) line_break: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) puttext: bool,
+}
+
+impl DeferredClickText {
+    pub(super) fn puttext(address: usize, text: String) -> Self {
+        Self {
+            address,
+            expanded: text,
+            raw: String::new(),
+            linepage_wait: None,
+            line_break: false,
+            puttext: true,
+        }
+    }
 }
 
 impl Vm<'_> {
@@ -102,6 +117,10 @@ impl Vm<'_> {
         deferred: Option<DeferredClickText>,
         linepage_wait: Option<TextWait>,
     ) -> Exec<TextWait> {
+        let deferred = match deferred {
+            Some(text) if text.puttext => return Ok(self.append_puttext(&text.expanded)),
+            rest => rest,
+        };
         let (mut expanded, raw) = match deferred {
             Some(deferred) => (deferred.expanded, Cow::Owned(deferred.raw)),
             None if literal => (text.to_owned(), Cow::Borrowed("")),
@@ -129,6 +148,7 @@ impl Vm<'_> {
                         raw: raw.to_owned(),
                         linepage_wait,
                         line_break: false,
+                        puttext: false,
                     },
                 );
                 return Ok(self.click_text_wait_at(self.scene.last_dialogue_origin()));
@@ -149,6 +169,43 @@ impl Vm<'_> {
         }
     }
 
+    fn append_puttext(&mut self, text: &str) -> TextWait {
+        let (marker, _) =
+            crate::script::dialogue_wait_index(text, true, !self.program.legacy_waits);
+        let part = marker.map_or(text, |index| &text[..index]);
+        let (head, unfinished) = self.click_text.split(
+            part,
+            true,
+            self.scene.ruby_style.is_some(),
+            marker.is_some(),
+            self.program.legacy_waits,
+        );
+        self.append_text(&head, true);
+        let (wait, remaining) = if let Some(tail) = unfinished {
+            (
+                self.click_text_wait_at(self.scene.last_dialogue_origin()),
+                Some(&text[part.len() - tail.len()..]),
+            )
+        } else if let Some(index) = marker {
+            let rest = &text[index + 1..];
+            if text.as_bytes()[index] == b'@' {
+                (TextWait::Click, Some(rest))
+            } else {
+                (TextWait::Page, (!rest.is_empty()).then_some(rest))
+            }
+        } else {
+            (TextWait::None, None)
+        };
+        if let Some(remaining) = remaining {
+            self.pc -= 1;
+            self.deferred_click_text.insert(
+                self.calls.len(),
+                DeferredClickText::puttext(self.pc, remaining.to_owned()),
+            );
+        }
+        wait
+    }
+
     pub(super) fn defer_line_break(&mut self) {
         self.pc -= 1;
         self.deferred_click_text.insert(
@@ -159,6 +216,7 @@ impl Vm<'_> {
                 raw: String::new(),
                 linepage_wait: None,
                 line_break: true,
+                puttext: false,
             },
         );
     }

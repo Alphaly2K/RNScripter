@@ -2131,3 +2131,53 @@ return
         assert!(restored.lookback_pages().any(|page| page == "甲\n乙"));
     }
 }
+
+#[test]
+fn puttext_preserves_the_evaluated_string_through_waits_and_restore() {
+    let program = Program::parse(
+        r#"*define
+textgosub *wait
+game
+*start
+mov %0,1
+mov $0,"First@Second\Third %0_@"
+if %0=1 puttext $0:mov %2,7 ; puttext "Comment"
+if %0=1 puttext "Skipped"
+if %0=0 puttext "Literal:;":mov %3,4 ; puttext "Comment"
+click
+end
+*wait
+mov %0,0
+mov $0,"Changed"
+ispage %1
+click
+if %1=1 textclear
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().visible_text(), "First");
+    assert_eq!(vm.number(0), 0);
+    assert_eq!(vm.number(1), 0);
+    let saved = vm.save_state().unwrap();
+    let mut vm = Vm::new(&program);
+    vm.restore_state(&saved, 100).unwrap();
+    assert_eq!(
+        vm.run(100, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().visible_text(), "FirstSecond");
+    assert_eq!(vm.number(1), 1);
+    assert_eq!(vm.number(2), 0);
+    let page_wait = vm.save_state().unwrap();
+    vm.restore_state(&page_wait, 101).unwrap();
+    assert_eq!(
+        vm.run(101, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().visible_text(), "Third %0\nLiteral:;\n");
+    assert_eq!([vm.number(2), vm.number(3)], [7, 4]);
+    assert_eq!(vm.run(102, Some(Input::Advance), 100).unwrap(), Yield::End);
+}

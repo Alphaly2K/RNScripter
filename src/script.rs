@@ -435,7 +435,11 @@ pub(crate) fn dialogue_variable_length(name: &str) -> usize {
     }
 }
 
-fn dialogue_wait_index(text: &str, literal: bool, wait_escapes: bool) -> (Option<usize>, bool) {
+pub(crate) fn dialogue_wait_index(
+    text: &str,
+    literal: bool,
+    wait_escapes: bool,
+) -> (Option<usize>, bool) {
     let mut offset = 0;
     let mut escaped = false;
     while let Some(index) = text[offset..].find(['@', '\\', '_', '{', '$', '%']) {

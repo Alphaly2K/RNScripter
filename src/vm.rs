@@ -1170,7 +1170,19 @@ impl<'a> Vm<'a> {
                     self.last_jump_marker = Some(self.pc - 1);
                     Ok(())
                 }
-                Op::Command { name, args } => self.execute(name, args, located.line, now_ms),
+                Op::Command { name, args } => {
+                    let depth = self.calls.len();
+                    if self
+                        .deferred_click_text
+                        .get(&depth)
+                        .is_some_and(|text| text.puttext && text.address == self.pc - 1)
+                    {
+                        let deferred = self.deferred_click_text.remove(&depth);
+                        self.show_text("", TextWait::Continue, true, deferred, now_ms)
+                    } else {
+                        self.execute(name, args, located.line, now_ms)
+                    }
+                }
                 Op::Text {
                     text,
                     wait,
@@ -2282,7 +2294,11 @@ impl<'a> Vm<'a> {
         if name == "for" {
             return self.start_loop(raw);
         }
-        let args = arguments(raw)?;
+        let args = if name == "puttext" && raw.starts_with('`') {
+            vec![raw]
+        } else {
+            arguments(raw)?
+        };
         match name {
             "english" | "labellog" => count(&args, 0, 0)?,
             "filelog" => {
@@ -2989,6 +3005,16 @@ impl<'a> Vm<'a> {
                     text.to_owned()
                 };
                 self.strings.insert(destination, text);
+            }
+            "puttext" => {
+                count(&args, 1, 1)?;
+                let text = if let Some(text) = args[0].strip_prefix('`') {
+                    text.to_owned()
+                } else {
+                    self.string_expr(args[0])?
+                };
+                let text = DeferredClickText::puttext(self.pc - 1, text);
+                self.show_text("", TextWait::Continue, true, Some(text), now_ms)?;
             }
             "br" | "textclear" => {
                 count(&args, 0, 0)?;

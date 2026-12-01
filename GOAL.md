@@ -66,6 +66,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `trap`, `lr_trap`, and `r_trap` redirect one matching physical click during an eligible wait. `stop` defers the jump until `resume`. A trap belongs to the live session and is cleared by reset.
 - `cmp` returns the ordering of the two strings in the script’s byte encoding.
 - `clickstr` pauses after configured punctuation and starts a new page near the end of the dialogue grid. Adjacent marks share one pause. Explicit waits take precedence, and `_` suppresses a configured mark’s pause. Saves preserve the unread dialogue through timed reveals and script callbacks.
+- `puttext` displays a script string in the dialogue window and can be used inside a condition. Saves retain the remaining text while a click or page break is pending.
 - `linepage2` waits at the end of dialogue lines and turns the page when the current row or column reaches its threshold. Saves preserve the pending line break or page turn through text callbacks.
 - `yesnobox` and `okcancelbox` pause for a Host response and write 1 for acceptance or 0 for dismissal. Saves retain the pending prompt and its result destination.
 - `_@` and `_\` suppress explicit dialogue waits and leave the rest of the line intact. Text callbacks resume after the next actual wait. Save slots written before this change use the previous interpretation for scripts that contain these escapes.
