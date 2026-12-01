@@ -339,3 +339,48 @@ end
     assert_eq!(restored.number(6), 11);
     assert!(restored.scene().choice_buttons.is_empty());
 }
+
+#[test]
+fn vertical_choices_follow_the_shared_dialogue_cursor_after_wrap() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,4,2,16,18,4,2,0,0,0,#ffffff,0,0,319,239
+tateyoko 1
+あいう/
+csel "一つ",*first
+*customsel
+getcursorpos %0,%1
+cselbtn 0,30,%0,%1
+selectbtnwait %2
+*first
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    let scene = vm.scene();
+    let button = &scene.choice_buttons[&30];
+    assert_eq!(button.direction, rnscripter::TextDirection::Vertical);
+    assert_eq!(button.position, [50, 40]);
+    let mut positions = Vec::new();
+    let cursor = scene
+        .text_window
+        .as_ref()
+        .unwrap()
+        .position_text(
+            &scene.text,
+            scene.text_cursor,
+            scene.text_direction,
+            |character, position| {
+                positions.push((character, position));
+                Ok::<(), std::convert::Infallible>(())
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        positions,
+        [('あ', [70, 20]), ('い', [70, 40]), ('う', [50, 20])]
+    );
+    assert_eq!(cursor, button.position);
+}

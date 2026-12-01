@@ -10,7 +10,7 @@ use fontdue::{Font, FontSettings, Metrics};
 use image::{ImageFormat, ImageReader, Limits, RgbaImage};
 use rnscripter::{
     Background, Button, ImageSpec, ImageTransparency as Transparency, MenuWindowStyle, Scene,
-    Sprite, SpriteButton, StandingPosition, TextImageSpec,
+    Sprite, SpriteButton, StandingPosition, TextDirection, TextImageSpec,
 };
 use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::rect::Rect;
@@ -53,6 +53,7 @@ struct TextImageKey {
     size: [u16; 2],
     spacing: i16,
     antialias: bool,
+    direction: TextDirection,
 }
 
 struct TextStyle {
@@ -61,6 +62,14 @@ struct TextStyle {
     max_width: i32,
     shadow: bool,
     menu_style: Option<MenuWindowStyle>,
+}
+
+#[derive(Clone, Copy)]
+struct WindowGlyphStyle {
+    font_size: [i32; 2],
+    direction: TextDirection,
+    shadow: bool,
+    bold: bool,
 }
 
 struct Glyph<'a> {
@@ -160,7 +169,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         if !hide_text {
             for button in scene.choice_buttons.values() {
                 let (texture, source) =
-                    self.text_image(&button.caption, button.font_size, 0, true)?;
+                    self.text_image(&button.caption, button.font_size, 0, true, button.direction)?;
                 let color = if button.hovered { 255 } else { 204 };
                 texture.set_color_mod(color, color, color);
                 let [x, y] = button.position;
@@ -234,72 +243,120 @@ impl<'a, 'assets> Draw<'a, 'assets> {
 
     fn text_window(&mut self, canvas: &mut Canvas<Window>, scene: &Scene) -> HostResult<()> {
         let (width, height) = self.size;
-        let (origin, font, line_height, max_width, shadow) =
-            if let Some(window) = &scene.text_window {
-                let [left, top, right, bottom] = window.bounds;
-                match &window.surface {
-                    Background::Color([r, g, b]) => {
-                        let rect = Rect::new(
-                            left,
-                            top,
-                            right.saturating_sub(left).saturating_add(1).max(1) as u32,
-                            bottom.saturating_sub(top).saturating_add(1).max(1) as u32,
-                        );
-                        if [*r, *g, *b] != [255, 255, 255] {
-                            canvas.set_draw_color(Color::RGBA(*r, *g, *b, 104));
-                            canvas.fill_rect(rect)?;
-                        }
-                    }
-                    Background::Image(path) => {
-                        let (texture, source) = self.image(path, Transparency::Copy, 0)?;
-                        canvas.copy(
-                            texture,
-                            source,
-                            Rect::new(left, top, source.width(), source.height()),
-                        )?;
+        if let Some(window) = &scene.text_window {
+            let [left, top, right, bottom] = window.bounds;
+            match &window.surface {
+                Background::Color([r, g, b]) => {
+                    let rect = Rect::new(
+                        left,
+                        top,
+                        right.saturating_sub(left).saturating_add(1).max(1) as u32,
+                        bottom.saturating_sub(top).saturating_add(1).max(1) as u32,
+                    );
+                    if [*r, *g, *b] != [255, 255, 255] {
+                        canvas.set_draw_color(Color::RGBA(*r, *g, *b, 104));
+                        canvas.fill_rect(rect)?;
                     }
                 }
-                let font = window.font_size[1].clamp(8, 128) as u16;
-                let spacing = window.font_size[0].saturating_add(window.spacing[0]).max(1);
-                let max_width = window.grid[0]
-                    .saturating_mul(spacing)
-                    .clamp(1, width as i32);
-                let line_height = (i32::from(font).saturating_add(window.spacing[1])).clamp(8, 256);
-                (window.origin, font, line_height, max_width, window.shadow)
-            } else {
-                let panel = Rect::new(
-                    16,
-                    height.saturating_sub(140) as i32,
-                    width.saturating_sub(32).max(1),
-                    124,
-                );
-                canvas.set_draw_color(Color::RGBA(10, 16, 24, 212));
-                canvas.fill_rect(panel)?;
-                (
-                    [32, panel.y + 12],
-                    23,
-                    30,
-                    width.saturating_sub(64) as i32,
-                    true,
-                )
+                Background::Image(path) => {
+                    let (texture, source) = self.image(path, Transparency::Copy, 0)?;
+                    canvas.copy(
+                        texture,
+                        source,
+                        Rect::new(left, top, source.width(), source.height()),
+                    )?;
+                }
+            }
+            let style = WindowGlyphStyle {
+                font_size: window.font_size.map(|size| size.clamp(1, 256)),
+                direction: scene.text_direction,
+                shadow: window.shadow,
+                bold: window.bold,
             };
+            window.position_text(
+                &scene.text,
+                scene.text_cursor,
+                style.direction,
+                |ch, origin| self.draw_window_glyph(canvas, ch, origin, style),
+            )?;
+            return Ok(());
+        }
+        let panel = Rect::new(
+            16,
+            height.saturating_sub(140) as i32,
+            width.saturating_sub(32).max(1),
+            124,
+        );
+        canvas.set_draw_color(Color::RGBA(10, 16, 24, 212));
+        canvas.fill_rect(panel)?;
         self.text(
             canvas,
             &scene.text,
-            origin,
+            [32, panel.y + 12],
             TextStyle {
-                font,
-                line_height,
-                max_width,
-                shadow,
+                font: 23,
+                line_height: 30,
+                max_width: width.saturating_sub(64) as i32,
+                shadow: true,
                 menu_style: None,
             },
         )
     }
 
+    fn draw_window_glyph(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        ch: char,
+        origin: [i32; 2],
+        WindowGlyphStyle {
+            font_size,
+            direction,
+            shadow,
+            bold,
+        }: WindowGlyphStyle,
+    ) -> HostResult<()> {
+        let glyph = self.glyph(ch, font_size[1] as u16)?;
+        let Some(texture) = &mut glyph.texture else {
+            return Ok(());
+        };
+        let scale = font_size[0] as f32 / font_size[1] as f32;
+        let width = (glyph.metrics.width as f32 * scale).ceil() as i32;
+        let height = glyph.metrics.height as i32;
+        let (offset, rotated) = glyph_offset(ch, glyph.metrics, font_size, width, direction);
+        let copy = |canvas: &mut Canvas<Window>, texture: &Texture<'_>, dx: i32, dy: i32| {
+            let mut x = origin[0].saturating_add(offset[0]).saturating_add(dx);
+            let mut y = origin[1].saturating_add(offset[1]).saturating_add(dy);
+            if rotated {
+                x = x.saturating_add((height - width) / 2);
+                y = y.saturating_add((width - height) / 2);
+            }
+            canvas.copy_ex(
+                texture,
+                None,
+                Rect::new(x, y, width as u32, height as u32),
+                if rotated { 90.0 } else { 0.0 },
+                None,
+                false,
+                false,
+            )
+        };
+        if shadow {
+            texture.set_color_mod(20, 17, 18);
+            let result = copy(canvas, texture, 1, 2);
+            texture.set_color_mod(255, 255, 255);
+            result?;
+        }
+        copy(canvas, texture, 0, 0)?;
+        if bold {
+            copy(canvas, texture, 1, 0)?;
+        }
+        Ok(())
+    }
+
     pub fn hit_button(&mut self, scene: &Scene, x: i32, y: i32) -> HostResult<Option<ButtonHit>> {
         for (&id, button) in &scene.choice_buttons {
-            let (_, size) = self.text_image(&button.caption, button.font_size, 0, true)?;
+            let (_, size) =
+                self.text_image(&button.caption, button.font_size, 0, true, button.direction)?;
             let [left, top] = button.position;
             if Rect::new(left, top, size.width(), size.height()).contains_point((x, y)) {
                 return Ok(Some(ButtonHit::Choice(id)));
@@ -503,7 +560,13 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         let spec = TextImageSpec::parse(&sprite.image)?;
         let size = sprite.text_font_size.or(spec.font_size).unwrap_or([24; 2]);
         let color = spec.colors[usize::from(sprite.cell).min(spec.colors.len() - 1)];
-        let (texture, rect) = self.text_image(spec.text, size, spec.spacing, spec.antialias)?;
+        let (texture, rect) = self.text_image(
+            spec.text,
+            size,
+            spec.spacing,
+            spec.antialias,
+            TextDirection::Horizontal,
+        )?;
         Ok((texture, rect, color))
     }
 
@@ -513,12 +576,14 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         size: [u16; 2],
         spacing: i16,
         antialias: bool,
+        direction: TextDirection,
     ) -> HostResult<(&mut Texture<'a>, Rect)> {
         let key = TextImageKey {
             text: text.to_owned(),
             size: size.map(|dimension| dimension.clamp(1, 256)),
             spacing,
             antialias,
+            direction,
         };
         if !self.text_images.contains_key(&key) {
             let rgba = rasterize_text_image(&self.font, &key)?;
@@ -574,39 +639,90 @@ impl<'a, 'assets> Draw<'a, 'assets> {
     }
 }
 
+fn glyph_offset(
+    ch: char,
+    metrics: Metrics,
+    [font_width, font_height]: [i32; 2],
+    width: i32,
+    direction: TextDirection,
+) -> ([i32; 2], bool) {
+    let height = metrics.height as i32;
+    let scale = font_width as f32 / font_height as f32;
+    let left = (metrics.xmin as f32 * scale).floor() as i32;
+    let top = font_height - metrics.ymin - height;
+    if direction == TextDirection::Horizontal {
+        return ([left, top], false);
+    }
+    if ch.is_ascii() || "ー―‐〜～…‥()（）［］〔〕「」『』【】〈〉《》".contains(ch)
+    {
+        ([(font_width - height) / 2, (font_height - width) / 2], true)
+    } else if "、。，．".contains(ch) {
+        (
+            [
+                font_width.saturating_sub(width + font_width / 8),
+                font_height / 8,
+            ],
+            false,
+        )
+    } else {
+        ([left, top], false)
+    }
+}
+
 fn rasterize_text_image(font: &Font, key: &TextImageKey) -> HostResult<RgbaImage> {
     const LIMIT: i32 = 4096;
+    let dimensions = key.size.map(i32::from);
     let [font_width, font_height] = key.size.map(f32::from);
     let scale = font_width / font_height;
     let mut glyphs = Vec::new();
-    let (mut x, mut baseline) = (0, i32::from(key.size[1]));
-    let (mut left, mut top, mut right, mut bottom) = (0, 0, 1, baseline);
+    let inline = key.direction.inline_axis();
+    let vertical = key.direction == TextDirection::Vertical;
+    let mut cursor: [i32; 2] = [0, 0];
+    let (mut left, mut top, mut right, mut bottom) = (0, 0, 1, dimensions[1]);
     for ch in key.text.chars() {
         if ch == '\n' {
-            x = 0;
-            baseline += i32::from(key.size[1]);
-            bottom = bottom.max(baseline);
+            cursor[inline] = 0;
+            cursor[1 - inline] += if vertical {
+                -dimensions[0]
+            } else {
+                dimensions[1]
+            };
         } else {
             let metrics = font.metrics(ch, font_height);
-            let glyph_x = x + (metrics.xmin as f32 * scale).floor() as i32;
-            let glyph_y = baseline - metrics.ymin - metrics.height as i32;
             let width = (metrics.width as f32 * scale).ceil() as i32;
             if width > 0 && metrics.height > 0 {
-                left = left.min(glyph_x);
-                top = top.min(glyph_y);
-                right = right.max(glyph_x + width);
-                bottom = bottom.max(glyph_y + metrics.height as i32);
-                glyphs.push((ch, glyph_x, glyph_y, width));
+                let (offset, rotated) = glyph_offset(ch, metrics, dimensions, width, key.direction);
+                let x = cursor[0] + offset[0];
+                let y = cursor[1] + offset[1];
+                let height = metrics.height as i32;
+                let drawn_width = if rotated { height } else { width };
+                let drawn_height = if rotated { width } else { height };
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(x + drawn_width);
+                bottom = bottom.max(y + drawn_height);
+                glyphs.push((ch, x, y, width, rotated));
             }
-            x += ((metrics.advance_width * scale).ceil() as i32 + i32::from(key.spacing)).max(1);
-            right = right.max(x);
+            let advance = if vertical {
+                if ch.is_ascii() {
+                    dimensions[1] / 2
+                } else {
+                    dimensions[1]
+                }
+            } else {
+                (metrics.advance_width * scale).ceil() as i32
+            };
+            cursor[inline] += (advance + i32::from(key.spacing)).max(1);
         }
+        left = left.min(cursor[0]);
+        right = right.max(cursor[0] + if vertical { dimensions[0] } else { 0 });
+        bottom = bottom.max(cursor[1] + if vertical { 0 } else { dimensions[1] });
         if right - left > LIMIT || bottom - top > LIMIT || glyphs.len() > LIMIT as usize {
             return Err("text image exceeds the raster size limit".into());
         }
     }
     let mut rgba = RgbaImage::new((right - left) as u32, (bottom - top) as u32);
-    for (ch, x, y, width) in glyphs {
+    for (ch, x, y, width, rotated) in glyphs {
         let (metrics, mask) = font.rasterize(ch, font_height);
         for row in 0..metrics.height {
             for col in 0..width as usize {
@@ -619,9 +735,14 @@ fn rasterize_text_image(font: &Font, key: &TextImageKey) -> HostResult<RgbaImage
                 if coverage == 0 {
                     continue;
                 }
+                let [draw_x, draw_y] = if rotated {
+                    [metrics.height - row - 1, col]
+                } else {
+                    [col, row]
+                };
                 let target = rgba.get_pixel_mut(
-                    (x - left) as u32 + col as u32,
-                    (y - top) as u32 + row as u32,
+                    (x - left) as u32 + draw_x as u32,
+                    (y - top) as u32 + draw_y as u32,
                 );
                 let alpha = u16::from(coverage)
                     + u16::from(target.0[3]) * (255 - u16::from(coverage)) / 255;

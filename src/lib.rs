@@ -16,5 +16,6 @@ pub use script::{Program, ScriptEncoding, ScriptError, ScriptFormat, TextWait};
 pub use vm::{
     AudioEvent, Background, Button, Effect, Input, MenuBarAction, MenuBarEntry, MenuItem,
     MenuWindowStyle, SaveError, Scene, Shake, ShakeAxis, Sprite, SpriteButton, SpriteTransform,
-    StandingPosition, SystemRequest, TextChoiceButton, TextWindow, Vm, VmError, Yield,
+    StandingPosition, SystemRequest, TextChoiceButton, TextDirection, TextWindow, Vm, VmError,
+    Yield,
 };

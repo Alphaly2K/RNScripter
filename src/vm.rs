@@ -5,6 +5,7 @@ mod buttons;
 mod custom_choices;
 mod menu_bar;
 mod save;
+mod text_layout;
 
 use animation::Animation;
 use buttons::SpriteControl;
@@ -13,6 +14,7 @@ pub use custom_choices::TextChoiceButton;
 
 pub use menu_bar::{MenuBarAction, MenuBarEntry, MenuWindowStyle};
 pub use save::SaveError;
+pub use text_layout::TextDirection;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -156,6 +158,8 @@ pub struct Scene {
     pub text_window_visible: bool,
     pub window_effect: Option<Effect>,
     pub text_cursor: [i32; 2],
+    #[serde(default)]
+    pub text_direction: TextDirection,
     pub effect: Option<Effect>,
     pub shake: Option<Shake>,
     pub button_atlas: Option<String>,
@@ -184,6 +188,7 @@ impl Default for Scene {
             text_window_visible: false,
             window_effect: None,
             text_cursor: [0, 0],
+            text_direction: TextDirection::Horizontal,
             effect: None,
             shake: None,
             button_atlas: None,
@@ -784,7 +789,15 @@ impl<'a> Vm<'a> {
 
     fn clear_text(&mut self) {
         self.scene.text.clear();
-        self.scene.text_cursor = [0, 0];
+        self.scene.text_cursor = self.text_start_cursor();
+    }
+
+    fn text_start_cursor(&self) -> [i32; 2] {
+        let column = match (&self.scene.text_window, self.scene.text_direction) {
+            (Some(window), TextDirection::Vertical) => window.grid[0].max(1) - 1,
+            _ => 0,
+        };
+        [column, 0]
     }
 
     /// Restart at `*start` and keep the script's definitions and globals.
@@ -1269,9 +1282,23 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.scene.text_window_visible = name == "textshow";
             }
+            "tateyoko" => {
+                count(&args, 1, 1)?;
+                self.scene.text_direction = match self.number_expr(args[0])? {
+                    0 => TextDirection::Horizontal,
+                    1 => TextDirection::Vertical,
+                    _ => return Err("tateyoko expects 0 or 1".into()),
+                };
+                self.scene.text_cursor = self.text_start_cursor();
+            }
             "locate" => {
                 count(&args, 2, 2)?;
-                self.scene.text_cursor = [self.number_expr(args[0])?, self.number_expr(args[1])?];
+                for (axis, argument) in args.iter().enumerate() {
+                    let cell = self.number_expr(argument)?;
+                    if cell != -1 {
+                        self.scene.text_cursor[axis] = cell;
+                    }
+                }
             }
             "bg" => {
                 count(&args, 2, 4)?;

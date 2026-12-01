@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Exec, Vm};
+use super::{Exec, TextDirection, Vm};
 
 /// A text button with a script-supplied position and ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -11,6 +11,8 @@ pub struct TextChoiceButton {
     pub position: [i32; 2],
     pub font_size: [u16; 2],
     pub hovered: bool,
+    #[serde(default)]
+    pub direction: TextDirection,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -63,6 +65,7 @@ impl Vm<'_> {
             position: [self.number_expr(args[2])?, self.number_expr(args[3])?],
             font_size: self.text_font_size(),
             hovered: false,
+            direction: self.scene.text_direction,
         };
         self.choice_buttons.insert(id, button);
         Ok(())
@@ -78,35 +81,13 @@ impl Vm<'_> {
         let Some(window) = &self.scene.text_window else {
             return self.scene.text_cursor;
         };
-        let [mut column, mut row] = self.scene.text_cursor;
-        column = column.saturating_mul(2);
-        let limit = window.grid[0].max(1).saturating_mul(2);
-        for ch in self.scene.text.chars() {
-            if ch == '\n' {
-                column = 0;
-                row = row.saturating_add(1);
-                continue;
-            }
-            let width = if ch.is_ascii() || ('\u{ff61}'..='\u{ff9f}').contains(&ch) {
-                1
-            } else {
-                2
-            };
-            if column.saturating_add(width) > limit {
-                column = 0;
-                row = row.saturating_add(1);
-            }
-            column = column.saturating_add(width);
-        }
-        if column >= limit {
-            column = 0;
-            row = row.saturating_add(1);
-        }
-        let pitch_x = window.font_size[0].saturating_add(window.spacing[0]);
-        let pitch_y = window.font_size[1].saturating_add(window.spacing[1]);
-        [
-            window.origin[0].saturating_add(column.saturating_mul(pitch_x) / 2),
-            window.origin[1].saturating_add(row.saturating_mul(pitch_y)),
-        ]
+        window
+            .position_text(
+                &self.scene.text,
+                self.scene.text_cursor,
+                self.scene.text_direction,
+                |_, _| Ok::<(), std::convert::Infallible>(()),
+            )
+            .unwrap_or_else(|never| match never {})
     }
 }
