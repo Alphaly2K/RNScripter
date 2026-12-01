@@ -1721,6 +1721,7 @@ impl<'a> Vm<'a> {
         }
         let args = arguments(raw)?;
         match name {
+            "english" => count(&args, 0, 0)?,
             "game" => {
                 count(&args, 0, 0)?;
                 self.pc = self.label("*start")?;

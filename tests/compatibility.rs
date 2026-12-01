@@ -545,6 +545,35 @@ end
 }
 
 #[test]
+fn english_dialogue_preserves_ascii_text_and_wait_markers() {
+    let source = "*define\n*setup\nenglish\ngame\n*start\n>Peter:\t 50%; $2@ Next page\\\nend\n";
+    for encoding in [
+        rnscripter::ScriptEncoding::Utf8,
+        rnscripter::ScriptEncoding::ShiftJis,
+    ] {
+        let program =
+            Program::from_bytes(source.as_bytes(), rnscripter::ScriptFormat::Plain, encoding)
+                .unwrap();
+        let mut vm = Vm::new(&program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+        assert_eq!(vm.scene().visible_text(), "Peter: 50%; $2");
+        assert_eq!(
+            vm.run(0, Some(Input::Advance), 100).unwrap(),
+            Yield::Advance
+        );
+        assert_eq!(vm.scene().visible_text(), "Peter: 50%; $2 Next page");
+        assert_eq!(vm.run(0, Some(Input::Advance), 100).unwrap(), Yield::End);
+        assert!(vm.scene().visible_text().is_empty());
+    }
+    assert_eq!(
+        Program::parse("*define\ngame\n*start\nenglish\nend")
+            .unwrap_err()
+            .line,
+        Some(4)
+    );
+}
+
+#[test]
 fn string_commands_follow_the_scripts_byte_encoding() {
     use rnscripter::{ScriptEncoding, ScriptFormat};
 

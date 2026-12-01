@@ -136,6 +136,8 @@ impl Program {
             global_start,
             encoding: ScriptEncoding::Utf8,
         };
+        let mut in_define = false;
+        let mut english = false;
         let mut lines = source.lines().enumerate();
         while let Some((index, raw)) = lines.next() {
             let mut line = index + 1;
@@ -144,10 +146,22 @@ impl Program {
                 rest = rest.trim_start_matches([' ', '\t', ':']);
                 match rest.chars().next() {
                     None | Some(';') => break,
-                    Some('*') => rest = program.label(line, rest)?,
+                    Some('*') => {
+                        let (label, remaining) = program.label(line, rest)?;
+                        if label.eq_ignore_ascii_case("define") {
+                            in_define = true;
+                        } else if label.eq_ignore_ascii_case("start") {
+                            in_define = false;
+                        }
+                        rest = remaining;
+                    }
                     Some('`') => {
                         let text = &rest[1..];
                         program.text(line, text, true);
+                        break;
+                    }
+                    Some('>') if english => {
+                        program.text(line, &rest[1..].replace('\t', ""), true);
                         break;
                     }
                     Some(c)
@@ -166,6 +180,17 @@ impl Program {
                         let (name, args) = command(field);
                         if name.is_empty() {
                             return Err(at(line, "expected a command, label or dialogue"));
+                        }
+                        if name.eq_ignore_ascii_case("english") {
+                            if !in_define || !args.is_empty() {
+                                return Err(at(
+                                    line,
+                                    "english takes no arguments and requires *define",
+                                ));
+                            }
+                            english = true;
+                        } else if name.eq_ignore_ascii_case("game") {
+                            in_define = false;
                         }
                         let mut args = args.to_owned();
                         // The choice list can be continued after a comma onto the next line.
@@ -200,7 +225,7 @@ impl Program {
         Ok(program)
     }
 
-    fn label<'a>(&mut self, line: usize, rest: &'a str) -> Result<&'a str, ScriptError> {
+    fn label<'a>(&mut self, line: usize, rest: &'a str) -> Result<(&'a str, &'a str), ScriptError> {
         let name_len = rest[1..]
             .bytes()
             .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
@@ -221,7 +246,7 @@ impl Program {
         if !remaining.is_empty() && !remaining.starts_with([':', ';']) {
             return Err(at(line, "expected ':' after label"));
         }
-        Ok(remaining)
+        Ok((name, remaining))
     }
 
     fn text(&mut self, line: usize, mut text: &str, literal: bool) {
