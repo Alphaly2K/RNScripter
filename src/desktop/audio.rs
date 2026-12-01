@@ -58,23 +58,9 @@ impl Playback {
                     self.midi = None;
                 }
             }
-            AudioEvent::Bgm { path, repeat } => {
-                self.stop_bgm();
-                let bytes = assets.read(&path)?;
-                if bytes.starts_with(b"MThd") {
-                    #[cfg(target_os = "macos")]
-                    {
-                        let volume = self.device.lock().volumes[AudioBus::Music.index()];
-                        self.midi = Some(midi::Player::start(&bytes, repeat, volume)?);
-                    }
-                    #[cfg(not(target_os = "macos"))]
-                    return Err(
-                        format!("cannot play {path:?}: MIDI playback is unavailable").into(),
-                    );
-                } else {
-                    let clip = self.load(bytes, &path, repeat)?;
-                    self.device.lock().bgm = Some(clip);
-                }
+            AudioEvent::Bgm { path, repeat } => self.play_bgm(assets, &path, repeat, 0)?,
+            AudioEvent::BgmLoopPoint { path, offset_ms } => {
+                self.play_bgm(assets, &path, true, offset_ms)?
             }
             AudioEvent::StopBgm => self.stop_bgm(),
             AudioEvent::LoopBgm { intro, body } => {
@@ -156,6 +142,36 @@ impl Playback {
         Ok(())
     }
 
+    fn play_bgm(
+        &mut self,
+        assets: &Assets<'_>,
+        path: &str,
+        repeat: bool,
+        offset_ms: u32,
+    ) -> HostResult<()> {
+        self.stop_bgm();
+        let bytes = assets.read(path)?;
+        if bytes.starts_with(b"MThd") {
+            #[cfg(target_os = "macos")]
+            {
+                let volume = self.device.lock().volumes[AudioBus::Music.index()];
+                self.midi = Some(midi::Player::start(&bytes, repeat, volume, offset_ms)?);
+            }
+            #[cfg(not(target_os = "macos"))]
+            return Err(format!("cannot play {path:?}: MIDI playback is unavailable").into());
+        } else {
+            let mut clip = self.load(bytes, path, repeat)?;
+            let spec = self.device.spec();
+            let frames = u64::from(offset_ms) * spec.freq as u64 / 1000;
+            let samples = frames * u64::from(spec.channels);
+            if samples < clip.samples.len() as u64 {
+                clip.loop_start = samples as usize;
+            }
+            self.device.lock().bgm = Some(clip);
+        }
+        Ok(())
+    }
+
     fn stop_bgm(&mut self) {
         self.device.lock().bgm = None;
         #[cfg(target_os = "macos")]
@@ -198,6 +214,7 @@ fn decode_clip(bytes: Cow<'_, [u8]>, rate: i32, channels: u8, repeat: bool) -> H
     Ok(Clip {
         samples,
         cursor: 0,
+        loop_start: 0,
         volume: None,
         repeat,
     })
@@ -363,6 +380,7 @@ impl IntroLoop {
 struct Clip {
     samples: Vec<f32>,
     cursor: usize,
+    loop_start: usize,
     volume: Option<f32>,
     repeat: bool,
 }
@@ -375,7 +393,7 @@ impl Clip {
                 if !self.repeat {
                     return false;
                 }
-                self.cursor = 0;
+                self.cursor = self.loop_start;
             }
             let length = output.len().min(self.samples.len() - self.cursor);
             if gain != 0.0 {
@@ -446,6 +464,11 @@ mod midi {
             value: f32,
             buffer_offset: u32,
         ) -> i32;
+        fn MusicSequenceGetBeatsForSeconds(
+            sequence: *mut c_void,
+            seconds: f64,
+            beats: *mut f64,
+        ) -> i32;
         fn MusicSequenceGetTrackCount(sequence: *mut c_void, count: *mut u32) -> i32;
         fn MusicSequenceGetIndTrack(
             sequence: *mut c_void,
@@ -477,11 +500,17 @@ mod midi {
         sequence: *mut c_void,
         player: *mut c_void,
         length: f64,
+        loop_start: f64,
         repeat: bool,
     }
 
     impl Player {
-        pub(super) fn start(bytes: &[u8], repeat: bool, gain: f32) -> HostResult<Self> {
+        pub(super) fn start(
+            bytes: &[u8],
+            repeat: bool,
+            gain: f32,
+            offset_ms: u32,
+        ) -> HostResult<Self> {
             if bytes.len() > MAX_AUDIO_FILE_BYTES {
                 return Err("MIDI exceeds audio size limit".into());
             }
@@ -489,6 +518,7 @@ mod midi {
                 sequence: null_mut(),
                 player: null_mut(),
                 length: 0.0,
+                loop_start: 0.0,
                 repeat,
             };
             // The C API returns owned sequence and player handles. Keep both alive until Drop.
@@ -502,6 +532,20 @@ mod midi {
                 CFRelease(data);
                 check(result, "load sequence")?;
                 playback.length = sequence_length(playback.sequence)?;
+                if repeat && offset_ms > 0 {
+                    let mut beats = 0.0;
+                    check(
+                        MusicSequenceGetBeatsForSeconds(
+                            playback.sequence,
+                            f64::from(offset_ms) / 1000.0,
+                            &mut beats,
+                        ),
+                        "convert loop position",
+                    )?;
+                    if (0.0..playback.length).contains(&beats) {
+                        playback.loop_start = beats;
+                    }
+                }
                 check(NewMusicPlayer(&mut playback.player), "create player")?;
                 check(
                     MusicPlayerSetSequence(playback.player, playback.sequence),
@@ -565,7 +609,10 @@ mod midi {
                     return Ok(true);
                 }
                 if self.repeat {
-                    check(MusicPlayerSetTime(self.player, 0.0), "repeat playback")?;
+                    check(
+                        MusicPlayerSetTime(self.player, self.loop_start),
+                        "repeat playback",
+                    )?;
                 }
             }
             Ok(self.repeat)
@@ -642,12 +689,14 @@ mod tests {
                 intro: Some(Clip {
                     samples: vec![0.1, 0.2, 0.3],
                     cursor: 0,
+                    loop_start: 0,
                     volume: None,
                     repeat: false,
                 }),
                 body: Clip {
                     samples: vec![0.4, 0.5],
                     cursor: 0,
+                    loop_start: 0,
                     volume: None,
                     repeat: true,
                 },
@@ -666,10 +715,31 @@ mod tests {
     }
 
     #[test]
+    fn rounded_buffer_boundary_repeats_only_the_loop_segment() {
+        let mut mixer = Mixer {
+            bgm: Some(Clip {
+                samples: vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6],
+                cursor: 0,
+                loop_start: 2,
+                volume: None,
+                repeat: true,
+            }),
+            ..Mixer::default()
+        };
+        let mut first = [0.0; 8];
+        let mut second = [0.0; 6];
+        mixer.callback(&mut first);
+        mixer.callback(&mut second);
+        assert_eq!(first, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.3, 0.4]);
+        assert_eq!(second, [0.5, 0.6, 0.3, 0.4, 0.5, 0.6]);
+    }
+
+    #[test]
     fn mixer_applies_each_bus_and_channel_gain_independently() {
         let clip = |volume| Clip {
             samples: vec![0.25],
             cursor: 0,
+            loop_start: 0,
             volume,
             repeat: true,
         };

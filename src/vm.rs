@@ -333,6 +333,11 @@ pub enum AudioEvent {
         path: String,
         repeat: bool,
     },
+    /// Play from the beginning, then return to the specified time on each repeat.
+    BgmLoopPoint {
+        path: String,
+        offset_ms: u32,
+    },
     StopBgm,
     /// Play the introduction once, then repeat the second clip without a gap.
     LoopBgm {
@@ -2617,10 +2622,23 @@ impl<'a> Vm<'a> {
             }
             "bgm" | "bgmonce" | "mp3" | "mp3loop" | "play" | "playonce" => {
                 count(&args, 1, 1)?;
-                self.queue_audio(AudioEvent::Bgm {
-                    path: self.string_expr(args[0])?,
-                    repeat: matches!(name, "bgm" | "mp3loop" | "play"),
-                });
+                let raw = self.string_expr(args[0])?;
+                let (path, offset_ms) = bgm_path(&raw);
+                let repeat = matches!(name, "bgm" | "mp3loop" | "play");
+                let event = if path.is_empty() {
+                    AudioEvent::StopBgm
+                } else if repeat && offset_ms > 0 {
+                    AudioEvent::BgmLoopPoint {
+                        path: path.into(),
+                        offset_ms,
+                    }
+                } else {
+                    AudioEvent::Bgm {
+                        path: path.into(),
+                        repeat,
+                    }
+                };
+                self.queue_audio(event);
             }
             "bgmstop" | "mp3stop" | "playstop" | "stop" => {
                 count(&args, 0, 0)?;
@@ -3218,6 +3236,19 @@ impl<'a> Vm<'a> {
             }
         }
     }
+}
+
+fn bgm_path(raw: &str) -> (&str, u32) {
+    let Some((prefix, path)) = raw.strip_prefix('(').and_then(|text| text.split_once(')')) else {
+        return (raw, 0);
+    };
+    let Ok(seconds) = prefix.parse::<f64>() else {
+        return (raw, 0);
+    };
+    if !seconds.is_finite() || seconds < 0.0 {
+        return (raw, 0);
+    }
+    (path, (seconds * 1000.0).round() as u32)
 }
 
 fn standing_position(value: &str) -> Exec<StandingPosition> {

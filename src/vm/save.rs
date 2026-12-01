@@ -41,6 +41,8 @@ impl Error for SaveError {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct LoopingAudio {
     bgm: Option<String>,
+    #[serde(default)]
+    bgm_loop_offset_ms: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loop_bgm: Option<[String; 2]>,
     waves: BTreeMap<u16, String>,
@@ -53,8 +55,18 @@ impl LoopingAudio {
             AudioEvent::Volume { .. }
             | AudioEvent::ChannelVolume { .. }
             | AudioEvent::InterfaceSound { .. } => {}
-            AudioEvent::Bgm { path, repeat } => self.bgm = repeat.then(|| path.clone()),
-            AudioEvent::StopBgm => self.bgm = None,
+            AudioEvent::Bgm { path, repeat } => {
+                self.bgm = repeat.then(|| path.clone());
+                self.bgm_loop_offset_ms = 0;
+            }
+            AudioEvent::BgmLoopPoint { path, offset_ms } => {
+                self.bgm = Some(path.clone());
+                self.bgm_loop_offset_ms = *offset_ms;
+            }
+            AudioEvent::StopBgm => {
+                self.bgm = None;
+                self.bgm_loop_offset_ms = 0;
+            }
             AudioEvent::LoopBgm { intro, body } => {
                 self.loop_bgm = Some([intro.clone(), body.clone()]);
             }
@@ -73,9 +85,18 @@ impl LoopingAudio {
     }
 
     fn restart(&self) -> Vec<AudioEvent> {
-        let bgm = self.bgm.iter().map(|path| AudioEvent::Bgm {
-            path: path.clone(),
-            repeat: true,
+        let bgm = self.bgm.iter().map(|path| {
+            if self.bgm_loop_offset_ms == 0 {
+                AudioEvent::Bgm {
+                    path: path.clone(),
+                    repeat: true,
+                }
+            } else {
+                AudioEvent::BgmLoopPoint {
+                    path: path.clone(),
+                    offset_ms: self.bgm_loop_offset_ms,
+                }
+            }
         });
         let loop_bgm = self
             .loop_bgm

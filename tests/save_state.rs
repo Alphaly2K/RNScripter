@@ -1279,3 +1279,29 @@ end
     assert_eq!(game.number(0), 9);
     assert_eq!(game.run(40, None, 100).unwrap(), Yield::End);
 }
+
+#[test]
+fn bgm_loop_point_is_restored_and_empty_path_clears_it() {
+    let program =
+        Program::parse("*start\nbgm \"(1.25)music.ogg\"\nclick\nbgm \"\"\nclick\nend\n").unwrap();
+    let event = AudioEvent::BgmLoopPoint {
+        path: "music.ogg".into(),
+        offset_ms: 1250,
+    };
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.take_audio().as_slice(), std::slice::from_ref(&event));
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(restored.take_audio(), [AudioEvent::StopAll, event]);
+    assert_eq!(
+        restored.run(10, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.take_audio(), [AudioEvent::StopBgm]);
+    vm.restore_state(&restored.save_state().unwrap(), 20)
+        .unwrap();
+    assert_eq!(vm.take_audio(), [AudioEvent::StopAll]);
+}
