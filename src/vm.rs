@@ -507,6 +507,8 @@ enum Pause {
         started_ms: i128,
         timeout_advances_text: bool,
         text_wait: bool,
+        wait_for_voice: bool,
+        voice_started: bool,
     },
     RevealText {
         next_at_ms: u64,
@@ -611,6 +613,7 @@ pub struct Vm<'a> {
     button_controls: BTreeMap<i32, Vec<SpriteControl>>,
     hovered_button: Option<i32>,
     button_timeout_ms: Option<u32>,
+    button_timeout_waits_for_voice: bool,
     button_hover_range: Option<[i32; 2]>,
     button_on_press: bool,
     button_wheel_enabled: bool,
@@ -714,6 +717,7 @@ impl<'a> Vm<'a> {
             button_controls: BTreeMap::new(),
             hovered_button: None,
             button_timeout_ms: None,
+            button_timeout_waits_for_voice: false,
             button_hover_range: None,
             button_on_press: false,
             button_wheel_enabled: false,
@@ -1155,6 +1159,10 @@ impl<'a> Vm<'a> {
     /// when `usewheel` is enabled and -2 otherwise.
     pub fn button_wait_deadline(&self) -> Option<u64> {
         match &self.pause {
+            Some(Pause::Button {
+                wait_for_voice: true,
+                ..
+            }) if self.voice_playing => None,
             Some(Pause::Button { deadline_ms, .. }) => *deadline_ms,
             _ => None,
         }
@@ -1192,9 +1200,22 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// Update the voice channel state so automatic mode can wait for it.
+    /// Update the voice channel state for automatic dialogue and voice-sensitive button waits.
     pub fn set_voice_playing(&mut self, playing: bool) {
         self.voice_playing = playing;
+        if let Some(Pause::Button {
+            wait_for_voice: true,
+            voice_started,
+            deadline_ms,
+            ..
+        }) = &mut self.pause
+        {
+            if playing {
+                *voice_started = true;
+            } else if std::mem::take(voice_started) {
+                *deadline_ms = Some(self.last_now_ms);
+            }
+        }
     }
 
     fn hold_dialogue_for_voice(&self) -> bool {
@@ -1549,6 +1570,7 @@ impl<'a> Vm<'a> {
         self.button_controls.clear();
         self.hovered_button = None;
         self.button_timeout_ms = None;
+        self.button_timeout_waits_for_voice = false;
         self.button_hover_range = None;
         self.button_on_press = false;
         self.last_button_wait_ms = 0;
@@ -2084,6 +2106,7 @@ impl<'a> Vm<'a> {
                 self.button_controls.clear();
                 self.hovered_button = None;
                 self.button_timeout_ms = None;
+                self.button_timeout_waits_for_voice = false;
                 self.button_hover_range = None;
                 self.button_on_press = false;
                 self.scene.buttons.clear();
@@ -2156,9 +2179,11 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.button_wheel_enabled = true;
             }
-            "btntime" => {
-                count(&args, 1, 1)?;
+            "btntime" | "btntime2" | "btime" => {
+                count(&args, 1, if name == "btime" { 2 } else { 1 })?;
                 self.button_timeout_ms = u32::try_from(self.number_expr(args[0])?).ok();
+                self.button_timeout_waits_for_voice = name == "btntime2"
+                    || args.get(1).map(|arg| self.number_expr(arg)).transpose()? == Some(1);
             }
             "btnnowindowerase" => {
                 count(&args, 0, 0)?;
@@ -2217,8 +2242,12 @@ impl<'a> Vm<'a> {
                 let automatic = (text_wait && self.button_timeout_ms.is_none())
                     .then(|| self.dialogue_deadline(now_ms))
                     .flatten();
+                let wait_for_voice =
+                    self.button_timeout_ms.is_some() && self.button_timeout_waits_for_voice;
                 self.pause = Some(Pause::Button {
                     slot,
+                    wait_for_voice,
+                    voice_started: wait_for_voice && self.voice_playing,
                     preserve: !matches!(name, "btnwait" | "textbtnwait"),
                     text_wait,
                     started_ms: i128::from(now_ms),

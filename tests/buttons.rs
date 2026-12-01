@@ -520,3 +520,43 @@ end
     assert_eq!(restored.hover_activation_range(), None);
     assert!(!restored.button_activates_on_press());
 }
+
+#[test]
+fn voice_timed_button_wait_finishes_at_voice_end_or_uses_its_timer() {
+    let program = Program::parse(
+        r#"*start
+btntime2 100
+btnwait2 %0
+btime 100,1
+btnwait2 %1
+btntime2 100
+btnwait2 %2
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    vm.set_voice_playing(true);
+    assert_eq!(vm.button_wait_deadline(), None);
+    assert_eq!(vm.run(110, None, 100).unwrap(), Yield::Button);
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 1000)
+        .unwrap();
+    restored.set_voice_playing(true);
+    assert_eq!(restored.button_wait_deadline(), None);
+    restored.set_voice_playing(false);
+    assert_eq!(restored.run(1010, None, 100).unwrap(), Yield::Button);
+    assert_eq!(restored.number(0), -2);
+
+    restored.set_voice_playing(true);
+    assert_eq!(restored.run(1040, None, 100).unwrap(), Yield::Button);
+    restored.set_voice_playing(false);
+    assert_eq!(restored.run(1041, None, 100).unwrap(), Yield::Button);
+    assert_eq!(restored.number(1), -2);
+    assert_eq!(restored.button_wait_deadline(), Some(1141));
+    assert_eq!(restored.run(1141, None, 100).unwrap(), Yield::End);
+    assert_eq!(restored.number(2), -2);
+}

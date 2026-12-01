@@ -167,6 +167,8 @@ pub(super) struct Snapshot {
     hovered_button: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     button_timeout_ms: Option<u32>,
+    #[serde(default)]
+    button_timeout_waits_for_voice: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     button_hover_range: Option<[i32; 2]>,
     #[serde(default)]
@@ -260,6 +262,10 @@ enum SavedPause {
         timeout_advances_text: bool,
         #[serde(default)]
         text_wait: bool,
+        #[serde(default)]
+        wait_for_voice: bool,
+        #[serde(default)]
+        voice_started: bool,
     },
     RevealText {
         remaining_ms: u64,
@@ -335,6 +341,8 @@ impl SavedPause {
                 started_ms,
                 timeout_advances_text,
                 text_wait,
+                wait_for_voice,
+                voice_started,
             } => Self::Button {
                 slot: *slot,
                 preserve: *preserve,
@@ -342,6 +350,8 @@ impl SavedPause {
                 remaining_ms: deadline_ms.map(|deadline| deadline.saturating_sub(now_ms)),
                 elapsed_ms: super::elapsed_ms(now_ms, *started_ms),
                 timeout_advances_text: *timeout_advances_text,
+                wait_for_voice: *wait_for_voice,
+                voice_started: *voice_started,
             },
             Pause::RevealText {
                 next_at_ms,
@@ -429,6 +439,8 @@ impl SavedPause {
                 elapsed_ms,
                 timeout_advances_text,
                 text_wait,
+                wait_for_voice,
+                voice_started,
             } => Pause::Button {
                 slot,
                 preserve,
@@ -436,6 +448,8 @@ impl SavedPause {
                 deadline_ms: remaining_ms.map(|remaining| now_ms.saturating_add(remaining)),
                 started_ms: i128::from(now_ms) - i128::from(elapsed_ms),
                 timeout_advances_text,
+                wait_for_voice,
+                voice_started,
             },
             Self::RevealText {
                 remaining_ms,
@@ -579,6 +593,7 @@ impl Vm<'_> {
             button_controls: self.button_controls.clone(),
             hovered_button: self.hovered_button,
             button_timeout_ms: self.button_timeout_ms,
+            button_timeout_waits_for_voice: self.button_timeout_waits_for_voice,
             button_hover_range: self.button_hover_range,
             button_on_press: self.button_on_press,
             button_wheel_enabled: self.button_wheel_enabled,
@@ -857,6 +872,7 @@ impl Vm<'_> {
         self.button_controls = state.button_controls;
         self.hovered_button = state.hovered_button;
         self.button_timeout_ms = state.button_timeout_ms;
+        self.button_timeout_waits_for_voice = state.button_timeout_waits_for_voice;
         self.button_hover_range = state.button_hover_range;
         self.button_on_press = state.button_on_press;
         self.button_wheel_enabled = state.button_wheel_enabled;

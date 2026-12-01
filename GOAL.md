@@ -27,5 +27,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `getmouseover` applies to one button wait and survives a save during that wait. Native verification moved across an excluded button before activating a matching button.
 - During `saveoff`, direct slot writes use the saved checkpoint with the current slot caption. `saveon` returns direct saves to live progress. Native verification checked both slot writes.
 - Button waits activate on release by default. `btndown` and `bdown` switch a wait to press activation. Native SDL verification covered both modes and prevented a release from one wait from activating the next.
+- `btntime2` and `btime` with voice timing complete when the active voice ends. The existing timer applies if no voice plays. Native audio checks covered voice clips shorter and longer than the timer.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

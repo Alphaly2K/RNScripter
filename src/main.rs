@@ -50,6 +50,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut input = None;
     loop {
         let now = start.elapsed().as_millis() as u64;
+        vm.set_voice_playing(false);
         let state = vm.run(now, input.take(), 10_000)?;
         if matches!(state, Yield::Budget) {
             continue;
