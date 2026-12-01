@@ -609,6 +609,7 @@ pub struct Vm<'a> {
     button_controls: BTreeMap<i32, Vec<SpriteControl>>,
     hovered_button: Option<i32>,
     button_timeout_ms: Option<u32>,
+    button_hover_range: Option<[i32; 2]>,
     button_wheel_enabled: bool,
     effects: BTreeMap<u16, Effect>,
     title: Option<String>,
@@ -709,6 +710,7 @@ impl<'a> Vm<'a> {
             button_controls: BTreeMap::new(),
             hovered_button: None,
             button_timeout_ms: None,
+            button_hover_range: None,
             button_wheel_enabled: false,
             effects: BTreeMap::new(),
             title: None,
@@ -1075,6 +1077,14 @@ impl<'a> Vm<'a> {
         Ok(expanded)
     }
 
+    /// Button IDs that should complete the current wait when the pointer moves over them.
+    pub fn hover_activation_range(&self) -> Option<std::ops::RangeInclusive<i32>> {
+        if !matches!(self.pause, Some(Pause::Button { .. })) {
+            return None;
+        }
+        self.button_hover_range.map(|[first, last]| first..=last)
+    }
+
     /// Whether a secondary click should advance the script instead of opening a host menu.
     pub fn waiting_for_right_click(&self) -> bool {
         matches!(self.pause, Some(Pause::LeftOrRightClick))
@@ -1373,6 +1383,7 @@ impl<'a> Vm<'a> {
                     return;
                 }
                 self.last_button_wait_ms = elapsed_ms(now_ms, *started_ms);
+                self.button_hover_range = None;
                 if *text_wait {
                     self.dialogue_characters = 0;
                     if !deadline_reached && !silent_advance && id == 0 {
@@ -1526,6 +1537,7 @@ impl<'a> Vm<'a> {
         self.button_controls.clear();
         self.hovered_button = None;
         self.button_timeout_ms = None;
+        self.button_hover_range = None;
         self.last_button_wait_ms = 0;
         self.return_value = 0;
         self.lookback_flush_pending = true;
@@ -2051,6 +2063,7 @@ impl<'a> Vm<'a> {
                 self.button_controls.clear();
                 self.hovered_button = None;
                 self.button_timeout_ms = None;
+                self.button_hover_range = None;
                 self.scene.buttons.clear();
                 self.scene.sprite_buttons.clear();
                 self.scene.choice_buttons.clear();
@@ -2103,6 +2116,11 @@ impl<'a> Vm<'a> {
                 count(&args, 1, 1)?;
                 let controls = SpriteControl::parse(&self.string_expr(args[0])?)?;
                 self.apply_sprite_controls(controls, false);
+            }
+            "getmouseover" => {
+                count(&args, 2, 2)?;
+                self.button_hover_range =
+                    Some([self.number_expr(args[0])?, self.number_expr(args[1])?]);
             }
             "usewheel" => {
                 count(&args, 0, 0)?;

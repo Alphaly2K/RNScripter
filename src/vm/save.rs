@@ -165,6 +165,8 @@ struct Snapshot {
     hovered_button: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     button_timeout_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    button_hover_range: Option<[i32; 2]>,
     #[serde(default)]
     button_wheel_enabled: bool,
     effects: BTreeMap<u16, Effect>,
@@ -545,6 +547,7 @@ impl Vm<'_> {
             button_controls: self.button_controls.clone(),
             hovered_button: self.hovered_button,
             button_timeout_ms: self.button_timeout_ms,
+            button_hover_range: self.button_hover_range,
             button_wheel_enabled: self.button_wheel_enabled,
             effects: self.effects.clone(),
             title: self.title.clone(),
@@ -812,6 +815,7 @@ impl Vm<'_> {
         self.button_controls = state.button_controls;
         self.hovered_button = state.hovered_button;
         self.button_timeout_ms = state.button_timeout_ms;
+        self.button_hover_range = state.button_hover_range;
         self.button_wheel_enabled = state.button_wheel_enabled;
         self.effects = state.effects;
         self.title = state.title;

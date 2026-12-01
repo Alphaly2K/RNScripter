@@ -442,6 +442,14 @@ fn run() -> HostResult<()> {
                 }
                 Event::MouseMotion { x, y, .. } => {
                     pointer = Some((x, y));
+                    if input.is_none()
+                        && let Some(range) = vm.hover_activation_range()
+                    {
+                        let id = draw.hit_button(scene, x, y)?.map_or(0, ButtonHit::id);
+                        if range.contains(&id) {
+                            input = Some(Input::Button(id));
+                        }
+                    }
                     if let Some(choice) = choices.as_ref().and_then(|layout| layout.hit(x, y)) {
                         selected = choice;
                     }

@@ -489,3 +489,31 @@ end
     assert!(!vm.scene().sprites[&1].visible);
     assert_eq!(vm.run(1, Some(Input::Advance), 100).unwrap(), Yield::End);
 }
+
+#[test]
+fn hover_activation_applies_to_one_wait_and_survives_restore() {
+    let program = Program::parse(
+        r#"*start
+btndef ""
+btn 2,10,10,20,20,0,0
+getmouseover 2,4
+btnwait2 %0
+btnwait2 %1
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(restored.hover_activation_range(), Some(2..=4));
+    assert_eq!(
+        restored.run(11, Some(Input::Button(2)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(restored.number(0), 2);
+    assert_eq!(restored.hover_activation_range(), None);
+}
