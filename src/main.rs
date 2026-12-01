@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use rnscripter::{Input, Program, ScriptEncoding, ScriptFormat, SystemRequest, Vm, Yield};
+use rnscripter::{Input, Program, ScriptEncoding, SystemRequest, Vm, Yield};
+
+mod host_script;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut encoding = ScriptEncoding::Utf8;
@@ -17,7 +19,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Some("--shift-jis") => encoding = ScriptEncoding::ShiftJis,
             Some("--trace") => trace = true,
             Some("--help" | "-h") => {
-                println!("Usage: rnscripter [--shift-jis] [--trace] SCRIPT");
+                println!("Usage: rnscripter [--shift-jis] [--trace] SCRIPT_OR_GAME_DIRECTORY");
                 return Ok(());
             }
             Some(other) if other.starts_with('-') => {
@@ -27,17 +29,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             _ => return Err("only one script path can be specified".into()),
         }
     }
-    let path = path.ok_or("Usage: rnscripter [--shift-jis] [--trace] SCRIPT")?;
-    let format = if path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.eq_ignore_ascii_case("nscript.dat"))
-    {
-        ScriptFormat::NscriptDat
-    } else {
-        ScriptFormat::Plain
-    };
-    let program = Program::from_bytes(&std::fs::read(path)?, format, encoding)?;
+    let path = path.ok_or("Usage: rnscripter [--shift-jis] [--trace] SCRIPT_OR_GAME_DIRECTORY")?;
+    let (format, script) = host_script::read_script(&path)?;
+    let program = Program::from_bytes(&script, format, encoding)?;
     let mut vm = Vm::new(&program);
     let console = Console::new();
     let start = Instant::now();

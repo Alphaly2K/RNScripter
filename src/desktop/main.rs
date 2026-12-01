@@ -3,6 +3,8 @@
 mod assets;
 mod audio;
 mod draw;
+#[path = "../host_script.rs"]
+mod host_script;
 mod menu;
 mod saves;
 mod transition;
@@ -51,15 +53,7 @@ fn run() -> HostResult<()> {
         return Ok(());
     };
     let files = GameFiles::open(&options.root)?;
-    let (path, script) = files.script()?;
-    let format = if path
-        .file_name()
-        .is_some_and(|name| name.eq_ignore_ascii_case("nscript.dat"))
-    {
-        ScriptFormat::NscriptDat
-    } else {
-        ScriptFormat::Plain
-    };
+    let (format, script) = host_script::read_script(&options.root)?;
     let encoding = options.encoding.unwrap_or(match format {
         ScriptFormat::Plain if std::str::from_utf8(&script).is_ok() => ScriptEncoding::Utf8,
         _ => ScriptEncoding::ShiftJis,

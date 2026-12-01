@@ -31,15 +31,6 @@ impl GameFiles {
         Ok(Self { root, archives })
     }
 
-    pub fn script(&self) -> HostResult<(PathBuf, Vec<u8>)> {
-        for name in ["0.txt", "00.txt", "nscript.dat"] {
-            if let Some(path) = find_file(&self.root, name)? {
-                return Ok((path.clone(), fs::read(path)?));
-            }
-        }
-        Err("no 0.txt, 00.txt, or nscript.dat in the game folder".into())
-    }
-
     pub fn assets(&self) -> HostResult<Assets<'_>> {
         let archives = self
             .archives
