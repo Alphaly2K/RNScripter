@@ -8,11 +8,13 @@
 mod image;
 mod nsa;
 mod script;
+mod script_bundle;
 mod vm;
 
 pub use image::{ImageSpec, ImageTransparency, TextImageSpec};
 pub use nsa::{Ns2Archive, NsaArchive, NsaError, SarArchive};
 pub use script::{Program, ScriptEncoding, ScriptError, ScriptFormat, TextWait};
+pub use script_bundle::{ScriptBundleError, read_script_bundle};
 pub use vm::{
     AudioBus, AudioEvent, Background, Button, ButtonKey, DialogueGlyph, DialogueLink, Effect,
     Input, MenuBarAction, MenuBarEntry, MenuItem, MenuSelectColors, MenuSound, MenuWindowStyle,

@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: LGPL-2.1-only
+
+use std::{collections::BTreeMap, error::Error, fmt};
+
+use crate::ScriptFormat;
+
+/// An error selecting or reading a game's script files.
+#[derive(Debug)]
+pub enum ScriptBundleError<E> {
+    MissingEntry,
+    AmbiguousName(String),
+    Read(E),
+}
+
+impl<E: fmt::Display> fmt::Display for ScriptBundleError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingEntry => {
+                f.write_str("no 0.txt, 00.txt, or nscript.dat in the game folder")
+            }
+            Self::AmbiguousName(name) => write!(f, "ambiguous script filename {name:?}"),
+            Self::Read(error) => error.fmt(f),
+        }
+    }
+}
+
+impl<E: Error + 'static> Error for ScriptBundleError<E> {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Read(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// Assemble script bytes using the names and reader supplied by the Host.
+///
+/// List the file names from a single game directory, with their original casing.
+/// With no explicit `entry`, the order of preference is `0.txt`, `00.txt`,
+/// then `nscript.dat`. Plain numbered entry scripts include parts 1 through 99
+/// in numeric order, preferring the unpadded name and skipping missing parts.
+/// The bundle adds a newline between parts if needed and removes UTF-8 BOMs
+/// from appended parts.
+/// A named entry is passed directly to the reader and overrides auto selection.
+/// `nscript.dat` and other explicitly named scripts are read as single files.
+///
+/// Name matching is ASCII case insensitive. If multiple names match, the exact
+/// lowercase name takes precedence. The reader receives the exact selected name.
+pub fn read_script_bundle<'a, E>(
+    files: impl IntoIterator<Item = &'a str>,
+    entry: Option<&'a str>,
+    mut read: impl FnMut(&'a str) -> Result<Vec<u8>, E>,
+) -> Result<(ScriptFormat, Vec<u8>), ScriptBundleError<E>> {
+    if let Some(name) = entry
+        && !["0.txt", "00.txt"]
+            .iter()
+            .any(|entry| name.eq_ignore_ascii_case(entry))
+    {
+        let format = if name.eq_ignore_ascii_case("nscript.dat") {
+            ScriptFormat::NscriptDat
+        } else {
+            ScriptFormat::Plain
+        };
+        return read(name)
+            .map(|bytes| (format, bytes))
+            .map_err(ScriptBundleError::Read);
+    }
+
+    let mut scripts: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for name in files {
+        let key = name.to_ascii_lowercase();
+        let numbered = key.strip_suffix(".txt").is_some_and(|stem| {
+            (1..=2).contains(&stem.len()) && stem.bytes().all(|byte| byte.is_ascii_digit())
+        });
+        if numbered || key == "nscript.dat" {
+            scripts.entry(key).or_default().push(name);
+        }
+    }
+    let find = |expected: &str| -> Result<Option<&'a str>, ScriptBundleError<E>> {
+        match scripts.get(expected).map(Vec::as_slice) {
+            None => Ok(None),
+            Some([name]) => Ok(Some(name)),
+            Some(names) => names
+                .iter()
+                .copied()
+                .find(|name| *name == expected)
+                .map(Some)
+                .ok_or_else(|| ScriptBundleError::AmbiguousName(expected.to_owned())),
+        }
+    };
+    let first = match entry {
+        Some(name) => name,
+        None => {
+            let entry = match find("0.txt")? {
+                Some(name) => Some(name),
+                None => find("00.txt")?,
+            };
+            if let Some(name) = entry {
+                name
+            } else if let Some(name) = find("nscript.dat")? {
+                return read(name)
+                    .map(|bytes| (ScriptFormat::NscriptDat, bytes))
+                    .map_err(ScriptBundleError::Read);
+            } else {
+                return Err(ScriptBundleError::MissingEntry);
+            }
+        }
+    };
+    let mut bytes = read(first).map_err(ScriptBundleError::Read)?;
+    for index in 1..100 {
+        let name = match find(&format!("{index}.txt"))? {
+            Some(name) => Some(name),
+            None if index < 10 => find(&format!("{index:02}.txt"))?,
+            None => None,
+        };
+        if let Some(name) = name {
+            let part = read(name).map_err(ScriptBundleError::Read)?;
+            if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+                bytes.push(b'\n');
+            }
+            bytes.extend_from_slice(part.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&part));
+        }
+    }
+    Ok((ScriptFormat::Plain, bytes))
+}
