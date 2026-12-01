@@ -10,6 +10,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rnscripter::{Input, Ns2Archive, NsaArchive, SarArchive, Vm, Yield};
 
+#[cfg(feature = "desktop-io")]
+#[path = "host_clock.rs"]
+mod clock;
+#[cfg(feature = "desktop-io")]
+#[path = "host_saves.rs"]
+mod saves;
+
+#[cfg(feature = "desktop-io")]
+pub use clock::local_time;
+#[cfg(feature = "desktop-io")]
+pub use saves::Saves;
+
 pub type HostResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 pub enum AssetRequest {

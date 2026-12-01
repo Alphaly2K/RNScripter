@@ -3,8 +3,6 @@
 use rnscripter::host_io as assets;
 mod audio;
 mod draw;
-#[path = "../host_clock.rs"]
-mod host_clock;
 #[path = "../host_script.rs"]
 mod host_script;
 #[path = "../host_translation.rs"]
@@ -35,7 +33,7 @@ use assets::{Assets, HostResult};
 use audio::Playback;
 use draw::{ButtonHit, ChoiceLayout, Draw};
 use menu::{Action, Confirmation, Menu};
-use saves::Saves;
+use rnscripter::host_io::local_time;
 use transition::Transitions;
 
 const SKIP_INTERVAL_MS: u64 = 60;
@@ -96,7 +94,7 @@ fn run() -> HostResult<()> {
     let mut transitions = Transitions::new(&creator, size)?;
     let mut draw = Draw::new(&creator, &assets, options.font.as_deref(), size)?;
     let mut events = sdl.event_pump()?;
-    let mut saves = Saves::new(&options.root, options.save_dir)?;
+    let mut saves = saves::open(&options.root, options.save_dir)?;
     if let Err(error) = saves.restore_globals(&mut vm) {
         eprintln!("Could not load global variables: {error}");
     }
@@ -194,7 +192,7 @@ fn run() -> HostResult<()> {
                     State::Budget
                 }
                 Yield::LocalClock => {
-                    input = Some(host_clock::local_time());
+                    input = Some(local_time());
                     State::Budget
                 }
                 Yield::SaveSlotTime(slot) => {

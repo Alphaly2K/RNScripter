@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
+use crate::Input;
 use chrono::{Datelike, Local, Timelike};
-use rnscripter::Input;
 
 pub fn local_time() -> Input {
     let now = Local::now();

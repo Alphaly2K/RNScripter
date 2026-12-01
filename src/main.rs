@@ -14,8 +14,6 @@ use rnscripter::{Input, Program, ScriptEncoding, SystemRequest, Vm, Yield};
 use rnscripter::host_io as host_assets;
 #[cfg(not(feature = "desktop-io"))]
 mod host_assets;
-#[cfg(feature = "desktop")]
-mod host_clock;
 mod host_script;
 mod host_translation;
 
@@ -123,13 +121,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                 continue;
             }
             Yield::LocalClock => {
-                #[cfg(feature = "desktop")]
+                #[cfg(feature = "desktop-io")]
                 {
-                    input = Some(host_clock::local_time());
+                    input = Some(host_assets::local_time());
                     continue;
                 }
-                #[cfg(not(feature = "desktop"))]
-                return Err("local clock support requires the desktop feature".into());
+                #[cfg(not(feature = "desktop-io"))]
+                return Err("local clock support requires the desktop-io feature".into());
             }
             Yield::SaveSlotTime(_) => {
                 input = Some(Input::SaveSlotTime(None));
