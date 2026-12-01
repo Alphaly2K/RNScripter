@@ -36,3 +36,5 @@ The supported subset includes basic variables and control flow, dialogue, choice
 The official vertical AVG demo also completes all three routes in the terminal host. A separate macOS Metal check compared the ruby and base glyph positions in both writing directions. An automated test covers ruby configuration and visible annotations after restoring a save.
 
 The official basic text button demo shows the expected message for each link and allows the script to continue after dismissal. A macOS Metal check covered the rendered link colors and the hit areas of both links.
+
+The official advanced text button demo completes both pages. The native macOS Metal check verified that a hovered link shows its own tooltip, long tips wrap, and leaving the link hides the sprite.

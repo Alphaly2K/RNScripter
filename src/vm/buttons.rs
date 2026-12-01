@@ -134,13 +134,16 @@ impl Vm<'_> {
     }
 
     pub(super) fn apply_button_default(&mut self) {
-        if self
+        let has_controls = self
             .scene
             .sprite_buttons
             .iter()
             .any(|button| self.button_controls.contains_key(&button.id))
-            && let Some(controls) = self.button_controls.get(&0).cloned()
-        {
+            || self
+                .scene
+                .text_buttons
+                .any_enabled(|id| self.button_controls.contains_key(&id));
+        if has_controls && let Some(controls) = self.button_controls.get(&0).cloned() {
             self.apply_sprite_controls(controls, true);
         }
     }

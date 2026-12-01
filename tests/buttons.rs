@@ -447,3 +447,45 @@ end
     );
     assert_eq!(link_colors(&resumed)[2].2, [255, 0, 0]);
 }
+
+#[test]
+fn dialogue_assignments_feed_multiline_hover_sprites_without_ending_the_page() {
+    let program = Program::parse(
+        r#"*define
+textgosub *wait
+textbtnstart 20
+game
+*start
+<詳細>{$50,一行目\二行目,%51,7}です。\
+end
+*wait
+if %51 != 7 goto *wrong
+strsph 1,$50,10,20,12,2,16,18,0,2,1,1,#ffff00,#00ff00
+itoa $1,1
+mov $2,"P"
+add $2,$1
+add $2,",1"
+textexbtn 20,$2
+exbtn_d "C1"
+textbtnwait %0
+texec
+return
+*wrong
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.scene().text, "詳細です。");
+    let sprite = &vm.scene().sprites[&1];
+    assert_eq!(sprite.image, "一行目\n二行目");
+    assert_eq!(sprite.multiline_text.as_ref().unwrap().grid, [12, 2]);
+    assert!(!sprite.visible);
+    assert!(vm.set_button_hover(Some(20)));
+    assert!(vm.scene().sprites[&1].visible);
+    assert_eq!(vm.scene().sprites[&1].cell, 1);
+    assert!(vm.set_button_hover(None));
+    assert!(!vm.scene().sprites[&1].visible);
+    assert_eq!(vm.run(1, Some(Input::Advance), 100).unwrap(), Yield::End);
+}

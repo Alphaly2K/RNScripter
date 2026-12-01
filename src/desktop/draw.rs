@@ -9,8 +9,9 @@ use std::path::Path;
 use fontdue::{Font, FontSettings, Metrics};
 use image::{ImageFormat, ImageReader, Limits, RgbaImage};
 use rnscripter::{
-    Background, Button, ImageSpec, ImageTransparency as Transparency, MenuWindowStyle, Scene,
-    Sprite, SpriteButton, StandingPosition, TextDirection, TextImageSpec,
+    Background, Button, ImageSpec, ImageTransparency as Transparency, MenuWindowStyle,
+    MultilineTextStyle, Scene, Sprite, SpriteButton, StandingPosition, TextDirection,
+    TextImageSpec, TextWindow,
 };
 use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::rect::Rect;
@@ -57,6 +58,7 @@ struct TextImageKey {
     spacing: i16,
     antialias: bool,
     direction: TextDirection,
+    multiline: Option<MultilineTextStyle>,
 }
 
 struct TextStyle {
@@ -603,6 +605,22 @@ impl<'a, 'assets> Draw<'a, 'assets> {
     }
 
     fn sprite_image(&mut self, sprite: &Sprite) -> HostResult<(&mut Texture<'a>, Rect, [u8; 3])> {
+        if let Some(style) = &sprite.multiline_text {
+            let color = style
+                .colors
+                .get(usize::from(sprite.cell))
+                .copied()
+                .unwrap_or([255; 3]);
+            let (texture, rect) = self.cached_text_image(TextImageKey {
+                text: sprite.image.clone(),
+                size: style.font_size.map(|size| size.clamp(1, 256)),
+                spacing: 0,
+                antialias: true,
+                direction: TextDirection::Horizontal,
+                multiline: Some(style.clone()),
+            })?;
+            return Ok((texture, rect, color));
+        }
         if !TextImageSpec::is_tagged(&sprite.image) {
             let (texture, rect) =
                 self.image(&sprite.image, Transparency::KeyTopLeft, sprite.cell)?;
@@ -629,13 +647,17 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         antialias: bool,
         direction: TextDirection,
     ) -> HostResult<(&mut Texture<'a>, Rect)> {
-        let key = TextImageKey {
+        self.cached_text_image(TextImageKey {
             text: text.to_owned(),
             size: size.map(|dimension| dimension.clamp(1, 256)),
             spacing,
             antialias,
             direction,
-        };
+            multiline: None,
+        })
+    }
+
+    fn cached_text_image(&mut self, key: TextImageKey) -> HostResult<(&mut Texture<'a>, Rect)> {
         if !self.text_images.contains_key(&key) {
             let rgba = rasterize_text_image(&self.font, &key)?;
             let pixels = rgba.width() * rgba.height();
@@ -725,52 +747,89 @@ fn rasterize_text_image(font: &Font, key: &TextImageKey) -> HostResult<RgbaImage
     let dimensions = key.size.map(i32::from);
     let [font_width, font_height] = key.size.map(f32::from);
     let scale = font_width / font_height;
-    let mut glyphs = Vec::new();
-    let inline = key.direction.inline_axis();
-    let vertical = key.direction == TextDirection::Vertical;
-    let mut cursor: [i32; 2] = [0, 0];
+    let mut origins = Vec::new();
     let (mut left, mut top, mut right, mut bottom) = (0, 0, 1, dimensions[1]);
-    for ch in key.text.chars() {
-        if ch == '\n' {
-            cursor[inline] = 0;
-            cursor[1 - inline] += if vertical {
-                -dimensions[0]
-            } else {
-                dimensions[1]
-            };
-        } else {
-            let metrics = font.metrics(ch, font_height);
-            let width = (metrics.width as f32 * scale).ceil() as i32;
-            if width > 0 && metrics.height > 0 {
-                let (offset, rotated) = glyph_offset(ch, metrics, dimensions, width, key.direction);
-                let x = cursor[0] + offset[0];
-                let y = cursor[1] + offset[1];
-                let height = metrics.height as i32;
-                let drawn_width = if rotated { height } else { width };
-                let drawn_height = if rotated { width } else { height };
-                left = left.min(x);
-                top = top.min(y);
-                right = right.max(x + drawn_width);
-                bottom = bottom.max(y + drawn_height);
-                glyphs.push((ch, x, y, width, rotated));
+    if let Some(style) = &key.multiline {
+        let window = TextWindow {
+            origin: [0, 0],
+            grid: style.grid,
+            font_size: dimensions,
+            spacing: style.spacing,
+            char_delay_ms: 0,
+            bold: style.bold,
+            shadow: style.shadow,
+            surface: Background::Color([0; 3]),
+            bounds: [0; 4],
+        };
+        let row_pitch = dimensions[1].saturating_add(style.spacing[1]).max(1);
+        let height = row_pitch.saturating_mul(style.grid[1]);
+        let done = window.position_text(&key.text, [0, 0], key.direction, |ch, origin| {
+            if origin[1] >= height {
+                return Err(false);
             }
-            let advance = if vertical {
-                if ch.is_ascii() {
-                    dimensions[1] / 2
-                } else {
-                    dimensions[1]
-                }
-            } else {
-                (metrics.advance_width * scale).ceil() as i32
-            };
-            cursor[inline] += (advance + i32::from(key.spacing)).max(1);
-        }
-        left = left.min(cursor[0]);
-        right = right.max(cursor[0] + if vertical { dimensions[0] } else { 0 });
-        bottom = bottom.max(cursor[1] + if vertical { 0 } else { dimensions[1] });
-        if right - left > LIMIT || bottom - top > LIMIT || glyphs.len() > LIMIT as usize {
+            if origin[0] >= LIMIT || origin[1] >= LIMIT || origins.len() >= LIMIT as usize {
+                return Err(true);
+            }
+            origins.push((ch, origin));
+            Ok(())
+        });
+        if done == Err(true) {
             return Err("text image exceeds the raster size limit".into());
         }
+    } else {
+        let inline = key.direction.inline_axis();
+        let vertical = key.direction == TextDirection::Vertical;
+        let mut cursor = [0, 0];
+        for ch in key.text.chars() {
+            if ch == '\n' {
+                cursor[inline] = 0;
+                cursor[1 - inline] += if vertical {
+                    -dimensions[0]
+                } else {
+                    dimensions[1]
+                };
+            } else {
+                origins.push((ch, cursor));
+                let advance = if vertical {
+                    dimensions[1] / if ch.is_ascii() { 2 } else { 1 }
+                } else {
+                    (font.metrics(ch, font_height).advance_width * scale).ceil() as i32
+                };
+                cursor[inline] += (advance + i32::from(key.spacing)).max(1);
+            }
+            left = left.min(cursor[0]);
+            right = right.max(cursor[0] + if vertical { dimensions[0] } else { 0 });
+            bottom = bottom.max(cursor[1] + if vertical { 0 } else { dimensions[1] });
+            if right - left > LIMIT || bottom - top > LIMIT || origins.len() > LIMIT as usize {
+                return Err("text image exceeds the raster size limit".into());
+            }
+        }
+    }
+    let shadow = key.multiline.as_ref().is_some_and(|style| style.shadow);
+    let bold = key.multiline.as_ref().is_some_and(|style| style.bold);
+    let mut glyphs = Vec::new();
+    for (ch, origin) in origins {
+        let metrics = font.metrics(ch, font_height);
+        let width = (metrics.width as f32 * scale).ceil() as i32;
+        if width == 0 || metrics.height == 0 {
+            continue;
+        }
+        let (offset, rotated) = glyph_offset(ch, metrics, dimensions, width, key.direction);
+        let [x, y] = [origin[0] + offset[0], origin[1] + offset[1]];
+        let height = metrics.height as i32;
+        let (drawn_width, drawn_height) = if rotated {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x + drawn_width + i32::from(bold || shadow));
+        bottom = bottom.max(y + drawn_height + 2 * i32::from(shadow));
+        glyphs.push((ch, x, y, width, rotated));
+    }
+    if right - left > LIMIT || bottom - top > LIMIT {
+        return Err("text image exceeds the raster size limit".into());
     }
     let mut rgba = RgbaImage::new((right - left) as u32, (bottom - top) as u32);
     for (ch, x, y, width, rotated) in glyphs {
@@ -791,17 +850,27 @@ fn rasterize_text_image(font: &Font, key: &TextImageKey) -> HostResult<RgbaImage
                 } else {
                     [col, row]
                 };
-                let target = rgba.get_pixel_mut(
-                    (x - left) as u32 + draw_x as u32,
-                    (y - top) as u32 + draw_y as u32,
-                );
-                let alpha = u16::from(coverage)
-                    + u16::from(target.0[3]) * (255 - u16::from(coverage)) / 255;
-                *target = image::Rgba([255, 255, 255, alpha as u8]);
+                let x = (x - left) as u32 + draw_x as u32;
+                let y = (y - top) as u32 + draw_y as u32;
+                if shadow {
+                    blend_text_pixel(rgba.get_pixel_mut(x + 1, y + 2), 0, coverage);
+                }
+                blend_text_pixel(rgba.get_pixel_mut(x, y), 255, coverage);
+                if bold {
+                    blend_text_pixel(rgba.get_pixel_mut(x + 1, y), 255, coverage);
+                }
             }
         }
     }
     Ok(rgba)
+}
+
+fn blend_text_pixel(target: &mut image::Rgba<u8>, shade: u8, coverage: u8) {
+    let coverage = u32::from(coverage);
+    let remainder = u32::from(target.0[3]) * (255 - coverage) / 255;
+    let alpha = coverage + remainder;
+    let shade = (u32::from(shade) * coverage + u32::from(target.0[0]) * remainder) / alpha;
+    *target = image::Rgba([shade as u8, shade as u8, shade as u8, alpha as u8]);
 }
 
 fn make_texture<'a>(

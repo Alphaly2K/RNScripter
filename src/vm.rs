@@ -25,7 +25,7 @@ use std::error::Error;
 use std::fmt;
 
 use crate::image::{ImageSpec, ImageTransparency, TextImageSpec};
-use crate::script::{Op, Program, TextWait, command, ruby_prefix};
+use crate::script::{Op, Program, TextWait, command, dialogue_assignment_prefix, ruby_prefix};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +48,8 @@ pub struct Sprite {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_font_size: Option<[u16; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multiline_text: Option<MultilineTextStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     animation: Option<Animation>,
     /// Extended sprites use a center origin and provide an affine transform.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -56,12 +58,25 @@ pub struct Sprite {
 
 impl Sprite {
     fn cell_count(&self) -> Exec<u16> {
-        if TextImageSpec::is_tagged(&self.image) {
+        if let Some(style) = &self.multiline_text {
+            Ok(style.colors.len() as u16)
+        } else if TextImageSpec::is_tagged(&self.image) {
             Ok(TextImageSpec::parse(&self.image)?.colors.len() as u16)
         } else {
             Ok(ImageSpec::parse(&self.image, ImageTransparency::KeyTopLeft)?.cells)
         }
     }
+}
+
+/// Layout and palette for a text sprite. Its `image` field holds the text.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MultilineTextStyle {
+    pub grid: [i32; 2],
+    pub font_size: [u16; 2],
+    pub spacing: [i32; 2],
+    pub bold: bool,
+    pub shadow: bool,
+    pub colors: Vec<[u8; 3]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -619,14 +634,15 @@ impl<'a> Vm<'a> {
 
     fn show_text(&mut self, text: &str, wait: TextWait, literal: bool) -> Exec {
         self.scene.text_window_visible = true;
-        let expanded;
-        let text = if literal || !text.contains(['%', '$']) {
-            text
+        if literal {
+            if self.scene.ruby_style.is_some() {
+                self.append_annotated_text(text);
+            } else {
+                self.scene.text.push_str(text);
+            }
         } else {
-            expanded = self.expand_text(text)?;
-            &expanded
-        };
-        self.append_dialogue(text, literal);
+            self.append_dialogue_with_assignments(text)?;
+        }
         let wait = if self.linepage && wait == TextWait::None && !text.is_empty() {
             TextWait::Page
         } else {
@@ -645,6 +661,56 @@ impl<'a> Vm<'a> {
                 } else {
                     self.pause = Some(Pause::Advance { clear_page });
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn append_dialogue_with_assignments(&mut self, mut text: &str) -> Exec {
+        while let Some(start) = text.find('{') {
+            self.expand_dialogue_segment(&text[..start])?;
+            text = &text[start..];
+            if let Some((fields, remaining)) = dialogue_assignment_prefix(text) {
+                self.assign_dialogue_variables(fields)?;
+                text = remaining;
+            } else {
+                self.scene.text.push('{');
+                text = &text[1..];
+            }
+        }
+        self.expand_dialogue_segment(text)
+    }
+
+    fn expand_dialogue_segment(&mut self, text: &str) -> Exec {
+        if text.contains(['%', '$']) {
+            self.append_dialogue(&self.expand_text(text)?);
+        } else {
+            self.append_dialogue(text);
+        }
+        Ok(())
+    }
+
+    fn assign_dialogue_variables(&mut self, fields: &str) -> Exec {
+        let mut fields = fields.split(',');
+        while let Some(variable) = fields.next() {
+            let value = fields
+                .next()
+                .ok_or("expected a dialogue assignment value")?;
+            let variable = variable.trim_ascii();
+            let Some(sigil) = variable
+                .chars()
+                .next()
+                .filter(|sigil| matches!(sigil, '$' | '%'))
+            else {
+                return Err("expected a dialogue assignment variable".into());
+            };
+            let slot = variable[1..]
+                .parse::<u16>()
+                .map_err(|_| "invalid dialogue assignment slot")?;
+            if sigil == '$' {
+                self.strings.insert(slot, value.to_owned());
+            } else {
+                self.numbers.insert(slot, self.number_expr(value)?);
             }
         }
         Ok(())
@@ -1131,6 +1197,12 @@ impl<'a> Vm<'a> {
                     self.numbers.insert(slot, value);
                 }
             }
+            "itoa" => {
+                count(&args, 2, 2)?;
+                let slot = self.slot(args[0], '$')?;
+                self.strings
+                    .insert(slot, self.number_expr(args[1])?.to_string());
+            }
             "add" | "sub" | "mul" | "div" | "mod" | "inc" | "dec" => {
                 self.arithmetic(name, &args)?
             }
@@ -1319,6 +1391,14 @@ impl<'a> Vm<'a> {
                     .to_owned();
                 self.strings.insert(slot, caption);
             }
+            "textexbtn" => {
+                count(&args, 2, 2)?;
+                let id = self.number_expr(args[0])?;
+                if id > 0 {
+                    let controls = SpriteControl::parse(&self.string_expr(args[1])?)?;
+                    self.button_controls.insert(id, controls);
+                }
+            }
             "erasetextbtn" => {
                 count(&args, 0, 0)?;
                 self.scene.text_buttons.highlight(None);
@@ -1456,6 +1536,7 @@ impl<'a> Vm<'a> {
                 }
                 self.publish(effect, now_ms);
             }
+            "strsp" | "strsph" => self.add_multiline_text_sprite(&args, name == "strsp")?,
             "lsp" | "lsph" | "lsp2" | "lsph2" => {
                 let extended = name.ends_with('2');
                 let required = if extended { 7 } else { 4 };
@@ -1482,6 +1563,7 @@ impl<'a> Vm<'a> {
                     visible: matches!(name, "lsp" | "lsp2"),
                     cell: 0,
                     text_font_size,
+                    multiline_text: None,
                     transform,
                 };
                 self.staged_sprite_layer(extended).insert(slot, sprite);
@@ -1910,6 +1992,53 @@ impl<'a> Vm<'a> {
             "white" => Ok(Background::Color([255; 3])),
             _ => Ok(Background::Image(self.string_expr(input)?)),
         }
+    }
+
+    fn add_multiline_text_sprite(&mut self, args: &[&str], visible: bool) -> Exec {
+        count(args, 12, 12 + usize::from(u16::MAX))?;
+        let slot = self.sprite_slot(args[0])?;
+        let text = self.string_expr(args[1])?.replace('\\', "\n");
+        let mut values = [0; 10];
+        for (value, argument) in values.iter_mut().zip(&args[2..12]) {
+            *value = self.number_expr(argument)?;
+        }
+        let [x, y, cols, rows, width, height, sx, sy, bold, shadow] = values;
+        if cols <= 0 || rows <= 0 || !(1..=256).contains(&width) || !(1..=256).contains(&height) {
+            return Err("invalid multiline text sprite geometry".into());
+        }
+        let mut colors = Vec::new();
+        for color in &args[12..] {
+            let Background::Color(color) = self.background(color)? else {
+                return Err("expected a text sprite color".into());
+            };
+            colors.push(color);
+        }
+        if colors.is_empty() {
+            colors.push([255; 3]);
+        }
+        self.staged_sprites.insert(
+            slot,
+            Sprite {
+                image: text,
+                x,
+                y,
+                opacity: 255,
+                visible,
+                cell: 0,
+                text_font_size: None,
+                multiline_text: Some(MultilineTextStyle {
+                    grid: [cols, rows],
+                    font_size: [width as u16, height as u16],
+                    spacing: [sx, sy],
+                    bold: bold != 0,
+                    shadow: shadow != 0,
+                    colors,
+                }),
+                animation: None,
+                transform: None,
+            },
+        );
+        Ok(())
     }
 
     fn set_window(&mut self, args: &[&str]) -> Exec {

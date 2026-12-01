@@ -53,6 +53,10 @@ impl TextButtons {
         self.highlight(None);
     }
 
+    pub(super) fn any_enabled(&self, mut condition: impl FnMut(i32) -> bool) -> bool {
+        self.enabled && self.links.iter().any(|button| condition(button.id))
+    }
+
     pub(super) fn accepts(&self, id: i32) -> bool {
         self.enabled && self.links.iter().any(|button| button.id == id)
     }
@@ -79,15 +83,7 @@ impl Scene {
 }
 
 impl Vm<'_> {
-    pub(super) fn append_dialogue(&mut self, mut text: &str, literal: bool) {
-        if literal {
-            if self.scene.ruby_style.is_some() {
-                self.append_annotated_text(text);
-            } else {
-                self.scene.text.push_str(text);
-            }
-            return;
-        }
+    pub(super) fn append_dialogue(&mut self, mut text: &str) {
         while let Some(start) = text.find('<') {
             self.append_annotated_text(&text[..start]);
             text = &text[start..];

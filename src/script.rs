@@ -155,7 +155,8 @@ impl Program {
                             || c.is_ascii_digit()
                             || matches!(c, '@' | '\\' | '%' | '$')
                             || (c == '(' && ruby_prefix(rest).is_some())
-                            || (c == '<' && text_button_prefix(rest).is_some()) =>
+                            || (c == '<' && text_button_prefix(rest).is_some())
+                            || (c == '{' && dialogue_assignment_prefix(rest).is_some()) =>
                     {
                         program.text(line, rest, false);
                         break;
@@ -224,7 +225,7 @@ impl Program {
     }
 
     fn text(&mut self, line: usize, mut text: &str, literal: bool) {
-        while let Some(index) = text.find(['@', '\\']) {
+        while let Some(index) = dialogue_wait_index(text, literal) {
             let wait = if text.as_bytes()[index] == b'@' {
                 TextWait::Click
             } else {
@@ -268,6 +269,34 @@ impl Program {
             },
         });
     }
+}
+
+fn dialogue_wait_index(text: &str, literal: bool) -> Option<usize> {
+    if literal {
+        return text.find(['@', '\\']);
+    }
+    let mut offset = 0;
+    while let Some(index) = text[offset..].find(['@', '\\', '{']) {
+        let index = offset + index;
+        if text.as_bytes()[index] != b'{' {
+            return Some(index);
+        }
+        offset = dialogue_assignment_prefix(&text[index..])
+            .map_or(index + 1, |(_, tail)| text.len() - tail.len());
+    }
+    None
+}
+
+pub(crate) fn dialogue_assignment_prefix(text: &str) -> Option<(&str, &str)> {
+    let body = text.strip_prefix('{')?;
+    if !body.starts_with(['%', '$']) {
+        return None;
+    }
+    let end = body.find(['{', '}', '\n'])?;
+    if body.as_bytes()[end] != b'}' || !body[..end].contains(',') {
+        return None;
+    }
+    Some((&body[..end], &body[end + 1..]))
 }
 
 pub(crate) fn ruby_prefix(text: &str) -> Option<(&str, &str, &str)> {
