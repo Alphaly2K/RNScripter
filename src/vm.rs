@@ -661,6 +661,7 @@ pub struct Vm<'a> {
     program: ProgramHandle<'a>,
     translator: Option<Translator<'a>>,
     pc: usize,
+    last_jump_marker: Option<usize>,
     calls: Vec<usize>,
     text_hook: Option<usize>,
     pretext_hook: Option<usize>,
@@ -792,6 +793,7 @@ impl<'a> Vm<'a> {
             program,
             translator: None,
             pc,
+            last_jump_marker: None,
             calls: Vec::new(),
             text_hook: None,
             pretext_hook: None,
@@ -1049,6 +1051,10 @@ impl<'a> Vm<'a> {
                     if !self.visited_labels.contains(name) {
                         self.visited_labels.insert(name.clone());
                     }
+                    Ok(())
+                }
+                Op::JumpMarker => {
+                    self.last_jump_marker = Some(self.pc - 1);
                     Ok(())
                 }
                 Op::Command { name, args } => self.execute(name, args, located.line, now_ms),
@@ -1910,6 +1916,7 @@ impl<'a> Vm<'a> {
             self.strings.clear();
         }
         self.pc = start;
+        self.last_jump_marker = None;
         self.calls.clear();
         self.pretext_depth = None;
         self.dialogue_continued = false;
@@ -2311,6 +2318,18 @@ impl<'a> Vm<'a> {
                 }
                 self.pc = target;
             }
+            "jumpf" => {
+                count(&args, 0, 0)?;
+                let ops = &self.program.ops;
+                self.pc = ops[self.pc..]
+                    .iter()
+                    .position(|located| matches!(located.op, Op::JumpMarker))
+                    .map_or(ops.len(), |offset| self.pc + offset + 1);
+            }
+            "jumpb" => {
+                count(&args, 0, 0)?;
+                self.pc = self.last_jump_marker.ok_or("no visited jump marker")? + 1;
+            }
             "skip" => {
                 count(&args, 1, 1)?;
                 let offset = self.number_expr(args[0])?;
@@ -2467,6 +2486,20 @@ impl<'a> Vm<'a> {
                     i32::try_from(script_bytes(&text, self.program.encoding)?.len())
                         .unwrap_or(i32::MAX)
                 };
+                self.write_number(destination, value);
+            }
+            "cmp" => {
+                count(&args, 3, 3)?;
+                let destination = self.number_target(args[0])?;
+                let left = self.string_expr(args[1])?;
+                let right = self.string_expr(args[2])?;
+                let encoding = self.program.encoding;
+                let value =
+                    match script_bytes(&left, encoding)?.cmp(&script_bytes(&right, encoding)?) {
+                        std::cmp::Ordering::Less => -1,
+                        std::cmp::Ordering::Equal => 0,
+                        std::cmp::Ordering::Greater => 1,
+                    };
                 self.write_number(destination, value);
             }
             "mid" => {
@@ -2657,7 +2690,7 @@ impl<'a> Vm<'a> {
                     self.program.ops[address..].iter().find(|located| {
                         // The parser emits an empty text operation for the newline after `@`.
                         match &located.op {
-                            Op::Label(_) => false,
+                            Op::Label(_) | Op::JumpMarker => false,
                             Op::Text {
                                 text,
                                 wait: TextWait::None,

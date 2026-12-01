@@ -61,6 +61,7 @@ pub(crate) struct Located {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Op {
     Label(String),
+    JumpMarker,
     Command {
         name: String,
         args: String,
@@ -178,6 +179,13 @@ impl Program {
                             in_define = false;
                         }
                         rest = remaining;
+                    }
+                    Some('~') => {
+                        program.ops.push(Located {
+                            line,
+                            op: Op::JumpMarker,
+                        });
+                        rest = &rest[1..];
                     }
                     Some('`') => {
                         let text = &rest[1..];

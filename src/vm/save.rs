@@ -162,6 +162,8 @@ pub(super) struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     slot_caption: Option<String>,
     pc: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_jump_marker: Option<usize>,
     calls: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_hook: Option<usize>,
@@ -762,6 +764,7 @@ impl Vm<'_> {
             script: self.program.digest,
             slot_caption: self.pending_save_caption(),
             pc: self.pc,
+            last_jump_marker: self.last_jump_marker,
             calls: self.calls.clone(),
             text_hook: self.text_hook,
             pretext_hook: self.pretext_hook,
@@ -926,6 +929,14 @@ impl Vm<'_> {
         if state.pc > eof || state.calls.iter().any(|&target| target > eof) {
             return Err(SaveError::InvalidState("instruction address out of range"));
         }
+        if state.last_jump_marker.is_some_and(|marker| {
+            !matches!(
+                self.program.ops.get(marker).map(|located| &located.op),
+                Some(Op::JumpMarker)
+            )
+        }) {
+            return Err(SaveError::InvalidState("invalid jump marker"));
+        }
         if state.load_hook.is_some_and(|target| target > eof) {
             return Err(SaveError::InvalidState("invalid load callback target"));
         }
@@ -1044,6 +1055,7 @@ impl Vm<'_> {
             state.strings.append(&mut self.strings.split_off(&start));
         }
         self.pc = state.pc;
+        self.last_jump_marker = state.last_jump_marker;
         self.calls = state.calls;
         self.text_hook = state.text_hook;
         self.pretext_hook = state.pretext_hook;

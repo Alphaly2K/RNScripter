@@ -601,9 +601,9 @@ fn english_dialogue_preserves_ascii_text_and_wait_markers() {
 fn string_commands_follow_the_scripts_byte_encoding() {
     use rnscripter::{ScriptEncoding, ScriptFormat};
 
-    for (encoding, byte_length, second_start, formatted) in [
-        (ScriptEncoding::ShiftJis, 4, 2, "－４２"),
-        (ScriptEncoding::Utf8, 7, 3, "-42"),
+    for (encoding, byte_length, second_start, formatted, ordering) in [
+        (ScriptEncoding::ShiftJis, 4, 2, "－４２", -1),
+        (ScriptEncoding::Utf8, 7, 3, "-42", 1),
     ] {
         let script = format!(
             r#"*start
@@ -617,6 +617,10 @@ atoi %1,"  -17px"
 atoi %2,"+8ms"
 atoi %3,"-2147483648"
 atoi %4,"x12"
+mov $5,"ｶ"
+cmp %5,$5,"躾"
+cmp %6,"躾",$5
+cmp %7,$5,"ｶ"
 end
 "#,
         );
@@ -635,6 +639,10 @@ end
         assert_eq!(
             [vm.number(1), vm.number(2), vm.number(3), vm.number(4)],
             [-17, 8, i32::MIN, 0]
+        );
+        assert_eq!(
+            [vm.number(5), vm.number(6), vm.number(7)],
+            [ordering, -ordering, 0]
         );
     }
 }
@@ -858,4 +866,33 @@ end
         Yield::End
     );
     assert_eq!([restored.number(0), restored.number(1)], [1, 2]);
+}
+
+#[test]
+fn jumpb_restores_the_last_visited_marker_across_a_forward_jump_and_save() {
+    let program = Program::parse(
+        r#"*start
+~: inc %0
+if %0=2 goto *finish
+jumpf
+mov %0,99
+~ click
+jumpb
+*finish
+jumpf
+mov %0,100
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.number(0), 1);
+    let saved = vm.save_state().unwrap();
+    let mut restored = Vm::new(&program);
+    restored.restore_state(&saved, 0).unwrap();
+    assert_eq!(
+        restored.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(restored.number(0), 2);
 }
