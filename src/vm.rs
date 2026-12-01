@@ -2662,6 +2662,16 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.text_delay_ms = Some(-1);
             }
+            "isskip" => {
+                count(&args, 1, 1)?;
+                let destination = self.number_target(args[0])?;
+                let mode = if self.auto_mode {
+                    2
+                } else {
+                    i32::from(self.fast_forwarding)
+                };
+                self.write_number(destination, mode);
+            }
             "automode_time" => {
                 count(&args, 1, 1)?;
                 self.auto_mode_time = self.number_expr(args[0])?;

@@ -996,3 +996,48 @@ end
     assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
     assert_eq!(vm.number(0), 3);
 }
+
+#[test]
+fn isskip_reports_live_playback_mode_with_auto_mode_taking_priority() {
+    let program = Program::parse(
+        r#"*start
+isskip %0
+click
+isskip %1
+click
+isskip %2
+click
+skipoff
+isskip %3
+autoclick 25
+isskip %4
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.number(0), 0);
+
+    vm.set_fast_forwarding(true);
+    assert_eq!(
+        vm.run(0, Some(Input::AdvanceSilently), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.number(1), 1);
+
+    vm.set_auto_mode(true, 0);
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.number(2), 2);
+
+    vm.set_auto_mode(false, 0);
+    assert_eq!(
+        vm.run(0, Some(Input::AdvanceSilently), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!([vm.number(3), vm.number(4)], [0, 0]);
+    assert!(vm.take_stop_skip_request());
+}
