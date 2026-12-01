@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use rnscripter::{Input, Program, ScriptEncoding, SystemRequest, Vm, Yield};
+use rnscripter::{ButtonKey, Input, Program, ScriptEncoding, SystemRequest, Vm, Yield};
 
 #[cfg(feature = "desktop-io")]
 use rnscripter::host_io as host_assets;
@@ -94,6 +94,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Err(error) => return Err(error.into()),
                 };
                 input = match line.trim() {
+                    "" if vm.is_bexec_wait() => Some(Input::ButtonKey(ButtonKey::Enter)),
+                    "middle" if vm.is_bexec_wait() => Some(Input::MiddleClick),
                     "" if vm.is_text_button_wait() => Some(Input::Advance),
                     "up" => Some(Input::Wheel { up: true }),
                     "down" => Some(Input::Wheel { up: false }),

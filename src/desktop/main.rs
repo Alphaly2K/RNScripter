@@ -139,7 +139,7 @@ fn run() -> HostResult<()> {
         let mut sprite_to_measure = None;
         if skipping
             && menu.is_none()
-            && (matches!(current, State::Advance) || vm.is_text_button_wait())
+            && (matches!(current, State::Advance) || vm.is_text_button_wait() || vm.is_bexec_wait())
             && now >= advance_at
             && !hide_text
         {
@@ -526,7 +526,16 @@ fn run() -> HostResult<()> {
                 && matches!(current, State::Button)
                 && let Some((control, pressed)) = WaitControl::from_event(&event, &vm)
             {
-                let activate = if vm.button_activates_on_press() {
+                if pressed && vm.auto_mode() {
+                    vm.set_auto_mode(false, now);
+                    continue;
+                }
+                let activate = if vm.button_activates_on_press()
+                    || (vm.is_bexec_wait()
+                        && matches!(
+                            control,
+                            WaitControl::Key(_, Some(ButtonKey::Ctrl | ButtonKey::Space))
+                        )) {
                     pressed
                 } else if pressed {
                     wait_presses.insert(control);
@@ -544,7 +553,18 @@ fn run() -> HostResult<()> {
                         }
                         WaitControl::Mouse(MouseButton::Right)
                         | WaitControl::Key(Keycode::Escape, _) => Some(Input::Button(-1)),
-                        WaitControl::Key(_, Some(key)) => Some(Input::ButtonKey(key)),
+                        WaitControl::Mouse(MouseButton::Middle) => Some(Input::MiddleClick),
+                        WaitControl::Key(_, Some(key)) => {
+                            if vm.is_bexec_wait() && key == ButtonKey::Enter {
+                                let hit = if let Some((x, y)) = pointer {
+                                    draw.hit_button(vm.scene(), x, y)?
+                                } else {
+                                    None
+                                };
+                                dirty |= vm.set_button_hover(hit.map(ButtonHit::id));
+                            }
+                            Some(Input::ButtonKey(key))
+                        }
                         WaitControl::Key(_, None) => {
                             let button = if let Some((x, y)) = pointer {
                                 draw.hit_button(vm.scene(), x, y)?
@@ -916,13 +936,13 @@ impl WaitControl {
     fn from_event(event: &Event, vm: &Vm<'_>) -> Option<(Self, bool)> {
         match *event {
             Event::MouseButtonDown {
-                mouse_btn: button @ (MouseButton::Left | MouseButton::Right),
+                mouse_btn: button @ (MouseButton::Left | MouseButton::Right | MouseButton::Middle),
                 ..
             }
             | Event::MouseButtonUp {
-                mouse_btn: button @ (MouseButton::Left | MouseButton::Right),
+                mouse_btn: button @ (MouseButton::Left | MouseButton::Right | MouseButton::Middle),
                 ..
-            } => Some((
+            } if button != MouseButton::Middle || vm.captures_middle_click() => Some((
                 Self::Mouse(button),
                 matches!(event, Event::MouseButtonDown { .. }),
             )),
@@ -989,7 +1009,16 @@ fn button_key(key: Keycode) -> Option<ButtonKey> {
         Keycode::F10 => ButtonKey::Function(10),
         Keycode::F11 => ButtonKey::Function(11),
         Keycode::F12 => ButtonKey::Function(12),
-        _ => return None,
+        Keycode::PageUp => ButtonKey::PageUp,
+        Keycode::PageDown => ButtonKey::PageDown,
+        Keycode::LShift | Keycode::RShift => ButtonKey::Shift,
+        Keycode::LCtrl | Keycode::RCtrl => ButtonKey::Ctrl,
+        Keycode::Space => ButtonKey::Space,
+        _ => match key.into_i32() {
+            letter @ 97..=122 => ButtonKey::Letter(letter as u8),
+            digit @ 48..=57 => ButtonKey::Digit((digit - 48) as u8),
+            _ => return None,
+        },
     })
 }
 
