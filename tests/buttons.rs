@@ -260,3 +260,30 @@ end
     let sprite = &vm.scene().sprites[&1];
     assert_eq!((sprite.x, sprite.y, sprite.cell), (30, 40, 1));
 }
+
+#[test]
+fn usewheel_distinguishes_wheel_directions_from_button_timeout() {
+    let program = Program::parse(
+        "*define\nusewheel\ngame\n*start\nbtnwait2 %0\nbtnwait2 %1\nbtntime 40\nbtnwait2 %2\nend",
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(
+        vm.run(0, Some(Input::Wheel { up: true }), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(vm.number(0), -2);
+    let saved = vm.save_state().unwrap();
+    let mut restored = Vm::new(&program);
+    restored.restore_state(&saved, 100).unwrap();
+    assert_eq!(
+        restored
+            .run(110, Some(Input::Wheel { up: false }), 100)
+            .unwrap(),
+        Yield::Button
+    );
+    assert_eq!(restored.number(1), -3);
+    assert_eq!(restored.run(150, None, 100).unwrap(), Yield::End);
+    assert_eq!(restored.number(2), -5);
+}

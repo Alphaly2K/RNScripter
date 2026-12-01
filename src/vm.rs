@@ -238,6 +238,10 @@ pub enum Input {
     Choose(usize),
     /// Script button ID, zero for a click outside, or negative one for cancel.
     Button(i32),
+    /// Vertical mouse wheel direction during a button wait.
+    Wheel {
+        up: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -326,6 +330,7 @@ pub struct Vm<'a> {
     button_controls: BTreeMap<i32, Vec<SpriteControl>>,
     hovered_button: Option<i32>,
     button_timeout_ms: Option<u32>,
+    button_wheel_enabled: bool,
     effects: BTreeMap<u16, Effect>,
     title: Option<String>,
     archive_enabled: bool,
@@ -373,6 +378,7 @@ impl<'a> Vm<'a> {
             button_controls: BTreeMap::new(),
             hovered_button: None,
             button_timeout_ms: None,
+            button_wheel_enabled: false,
             effects: BTreeMap::new(),
             title: None,
             archive_enabled: false,
@@ -580,7 +586,8 @@ impl<'a> Vm<'a> {
             .min()
     }
 
-    /// The current button wait expires at this clock time and returns -2.
+    /// The current button wait expires at this clock time. The result is -5
+    /// when `usewheel` is enabled and -2 otherwise.
     pub fn button_wait_deadline(&self) -> Option<u64> {
         match &self.pause {
             Some(Pause::Button { deadline_ms, .. }) => *deadline_ms,
@@ -613,11 +620,19 @@ impl<'a> Vm<'a> {
             ) => {
                 let (slot, preserve) = (*slot, *preserve);
                 let id = if deadline_ms.is_some_and(|deadline| now_ms >= deadline) {
-                    -2
-                } else if let Some(Input::Button(id @ -1..)) = input {
-                    id
+                    if self.button_wheel_enabled { -5 } else { -2 }
                 } else {
-                    return;
+                    match input {
+                        Some(Input::Button(id @ -1..)) => id,
+                        Some(Input::Wheel { up }) if self.button_wheel_enabled => {
+                            if up {
+                                -2
+                            } else {
+                                -3
+                            }
+                        }
+                        _ => return,
+                    }
                 };
                 let atlas = self
                     .scene
@@ -976,6 +991,10 @@ impl<'a> Vm<'a> {
                 count(&args, 1, 1)?;
                 let controls = SpriteControl::parse(&self.string_expr(args[0])?)?;
                 self.apply_sprite_controls(controls, false);
+            }
+            "usewheel" => {
+                count(&args, 0, 0)?;
+                self.button_wheel_enabled = true;
             }
             "btntime" => {
                 count(&args, 1, 1)?;

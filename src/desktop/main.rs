@@ -16,7 +16,7 @@ use rnscripter::{Input, Program, ScriptEncoding, ScriptFormat, SystemRequest, Vm
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
 use sdl2::messagebox::{MessageBoxFlag, show_simple_message_box};
-use sdl2::mouse::MouseButton;
+use sdl2::mouse::{MouseButton, MouseWheelDirection};
 use sdl2::pixels::Color;
 use sdl2::render::BlendMode;
 use sdl2::video::FullscreenType;
@@ -363,6 +363,13 @@ fn run() -> HostResult<()> {
                         State::Advance | State::Timer(_) => Some(Input::Advance),
                         State::Budget | State::System | State::End => None,
                     }
+                }
+                Event::MouseWheel { y, direction, .. }
+                    if y != 0 && input.is_none() && matches!(current, State::Button) =>
+                {
+                    input = Some(Input::Wheel {
+                        up: (y > 0) != (direction == MouseWheelDirection::Flipped),
+                    });
                 }
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Right,

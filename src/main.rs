@@ -56,14 +56,20 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let now = start.elapsed().as_millis() as u64;
                     Duration::from_millis(deadline.saturating_sub(now))
                 });
-                let line =
-                    match console.prompt("Button ID (0 for outside, -1 for cancel): ", timeout) {
-                        Ok(Some(line)) => line,
-                        Ok(None) => return Ok(()),
-                        Err(error) if error.kind() == io::ErrorKind::TimedOut => continue,
-                        Err(error) => return Err(error.into()),
-                    };
-                input = line.trim().parse().ok().map(Input::Button);
+                let line = match console.prompt(
+                    "Button ID (0 for outside, -1 for cancel, up/down for wheel): ",
+                    timeout,
+                ) {
+                    Ok(Some(line)) => line,
+                    Ok(None) => return Ok(()),
+                    Err(error) if error.kind() == io::ErrorKind::TimedOut => continue,
+                    Err(error) => return Err(error.into()),
+                };
+                input = match line.trim() {
+                    "up" => Some(Input::Wheel { up: true }),
+                    "down" => Some(Input::Wheel { up: false }),
+                    id => id.parse().ok().map(Input::Button),
+                };
                 continue;
             }
             Yield::System(SystemRequest::Load) => {
