@@ -696,6 +696,65 @@ end
 }
 
 #[test]
+fn page_keys_and_middle_click_only_end_the_requested_button_wait() {
+    let page_up = Input::ButtonKey(ButtonKey::PageUp);
+    let page_down = Input::ButtonKey(ButtonKey::PageDown);
+    let middle = Input::MiddleClick;
+    for (request, input, rejected, code, event) in [
+        (
+            "getpageup",
+            page_up,
+            &[page_down, middle][..],
+            -12,
+            "PAGEUP",
+        ),
+        (
+            "getpagedown",
+            page_down,
+            &[page_up, middle][..],
+            -13,
+            "PAGEDOWN",
+        ),
+        ("getpage", page_up, &[middle][..], -12, "PAGEUP"),
+        ("getpage", page_down, &[middle][..], -13, "PAGEDOWN"),
+        (
+            "getmclick",
+            middle,
+            &[page_up, page_down][..],
+            -70,
+            "MCLICK",
+        ),
+    ] {
+        let program = Program::parse(&format!(
+            "*start\n{request}\nbtnwait2 %0\ncheckkey %1,\"{event}\"\nbtnwait %2\n\
+             {request}\nbtndef clear\nbtnwait %3\nend\n"
+        ))
+        .unwrap();
+        let mut vm = Vm::new(&program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+        let saved = vm.save_state().unwrap();
+        vm.restore_state(&saved, 100).unwrap();
+        let captures = |vm: &Vm<'_>, input| match input {
+            Input::ButtonKey(key) => vm.captures_button_key(key),
+            Input::MiddleClick => vm.captures_middle_click(),
+            _ => unreachable!(),
+        };
+        assert!(captures(&vm, input));
+        for &other in rejected {
+            assert!(!captures(&vm, other));
+            assert_eq!(vm.run(100, Some(other), 100).unwrap(), Yield::Button);
+        }
+        assert_eq!(vm.run(100, Some(input), 100).unwrap(), Yield::Button);
+        assert_eq!([vm.number(0), vm.number(1)], [code, 1]);
+        for (now, next) in [(101, Yield::Button), (102, Yield::End)] {
+            assert!(!captures(&vm, input));
+            assert_eq!(vm.run(now, Some(input), 100).unwrap(), Yield::Button);
+            assert_eq!(vm.run(now, Some(Input::Button(0)), 100).unwrap(), next);
+        }
+    }
+}
+
+#[test]
 fn key_polling_reissues_a_saved_host_request() {
     let program = Program::parse(
         r#"*start

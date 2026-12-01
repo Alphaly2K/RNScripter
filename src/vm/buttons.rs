@@ -53,6 +53,12 @@ pub(super) struct ButtonKeys {
     pub(super) tab: bool,
     pub(super) function: bool,
     pub(super) cursor: bool,
+    #[serde(default)]
+    pub(super) page_up: bool,
+    #[serde(default)]
+    pub(super) page_down: bool,
+    #[serde(default)]
+    pub(super) middle_click: bool,
 }
 
 impl ButtonKeys {
@@ -73,6 +79,8 @@ impl ButtonKeys {
 
     pub(super) fn result(self, key: ButtonKey) -> Option<i32> {
         match key {
+            ButtonKey::PageUp if self.page_up => Some(-12),
+            ButtonKey::PageDown if self.page_down => Some(-13),
             ButtonKey::Enter if self.enter => Some(-19),
             ButtonKey::Tab if self.tab => Some(-20),
             ButtonKey::Function(n @ 1..=12) if self.function => Some(-20 - i32::from(n)),

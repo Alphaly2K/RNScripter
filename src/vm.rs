@@ -1565,6 +1565,7 @@ impl<'a> Vm<'a> {
     /// Whether to route a middle click to the current button wait.
     pub fn captures_middle_click(&self) -> bool {
         self.is_bexec_wait()
+            || (self.button_keys.middle_click && matches!(self.pause, Some(Pause::Button { .. })))
     }
 
     /// Button IDs that should complete the current wait when the pointer moves over them.
@@ -1909,7 +1910,9 @@ impl<'a> Vm<'a> {
                         Some(Input::Button(id @ 1..)) => (id, format!("S{id}")),
                         Some(Input::Button(0)) => (if bexec { -1 } else { 0 }, "LCLICK".to_owned()),
                         Some(Input::Button(-1)) => (-1, "RCLICK".to_owned()),
-                        Some(Input::MiddleClick) if bexec => (-1, "MCLICK".to_owned()),
+                        Some(Input::MiddleClick) if self.captures_middle_click() => {
+                            (-70, "MCLICK".to_owned())
+                        }
                         Some(Input::ButtonKey(key)) if self.captures_button_key(key) => {
                             if let Some(id) = self.button_keys.result(key) {
                                 (id, key.event_name())
@@ -3082,12 +3085,20 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.button_on_press = true;
             }
-            "getenter" | "gettab" | "getfunction" | "getcursor" | "bcursor" => {
+            "getenter" | "gettab" | "getfunction" | "getcursor" | "bcursor" | "getpageup"
+            | "getpagedown" | "getpage" | "getmclick" => {
                 count(&args, 0, 0)?;
                 match name {
                     "getenter" => self.button_keys.enter = true,
                     "gettab" => self.button_keys.tab = true,
                     "getfunction" => self.button_keys.function = true,
+                    "getpageup" => self.button_keys.page_up = true,
+                    "getpagedown" => self.button_keys.page_down = true,
+                    "getpage" => {
+                        self.button_keys.page_up = true;
+                        self.button_keys.page_down = true;
+                    }
+                    "getmclick" => self.button_keys.middle_click = true,
                     _ => self.button_keys.cursor = true,
                 }
             }
