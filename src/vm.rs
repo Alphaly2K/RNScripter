@@ -402,6 +402,8 @@ pub enum Input {
     Advance,
     /// Advance for fast-forward without playing the configured click sound.
     AdvanceSilently,
+    /// A right click during a left-or-right-click wait.
+    RightClick,
     FileExists(bool),
     SpriteSize([u32; 2]),
     SaveSlotExists(bool),
@@ -491,6 +493,7 @@ enum Pause {
         dialogue: bool,
         deadline_ms: Option<u64>,
     },
+    LeftOrRightClick,
     Choice {
         options: Vec<String>,
         targets: Vec<usize>,
@@ -631,6 +634,7 @@ pub struct Vm<'a> {
     looping_audio: save::LoopingAudio,
     last_now_ms: u64,
     pointer_position: [i32; 2],
+    return_value: i32,
     script_timer_origin_ms: Option<i128>,
     last_button_wait_ms: u64,
     pause: Option<Pause>,
@@ -730,6 +734,7 @@ impl<'a> Vm<'a> {
             looping_audio: save::LoopingAudio::default(),
             last_now_ms: 0,
             pointer_position: [0, 0],
+            return_value: 0,
             script_timer_origin_ms: None,
             last_button_wait_ms: 0,
             pause: None,
@@ -857,7 +862,7 @@ impl<'a> Vm<'a> {
         }
         Ok(match &self.pause {
             None => Yield::Budget,
-            Some(Pause::Advance { .. }) => Yield::Advance,
+            Some(Pause::Advance { .. } | Pause::LeftOrRightClick) => Yield::Advance,
             Some(Pause::Choice { options, .. }) => Yield::Choice(options),
             Some(Pause::Button { .. }) => Yield::Button,
             Some(Pause::System(request)) => Yield::System(*request),
@@ -1068,6 +1073,11 @@ impl<'a> Vm<'a> {
         }
         expanded.push_str(remaining);
         Ok(expanded)
+    }
+
+    /// Whether a secondary click should advance the script instead of opening a host menu.
+    pub fn waiting_for_right_click(&self) -> bool {
+        matches!(self.pause, Some(Pause::LeftOrRightClick))
     }
 
     /// Supply the most recent pointer position in script coordinates.
@@ -1282,6 +1292,15 @@ impl<'a> Vm<'a> {
                 }
                 if *clear_page {
                     self.clear_text();
+                }
+            }
+            (
+                Some(Pause::LeftOrRightClick),
+                Some(button @ (Input::Advance | Input::RightClick)),
+            ) => {
+                self.return_value = i32::from(button == Input::Advance);
+                if !silent_advance {
+                    click_sound = Some(0);
                 }
             }
             (Some(Pause::Choice { targets, mode, .. }), Some(Input::Choose(index))) => {
@@ -1508,6 +1527,7 @@ impl<'a> Vm<'a> {
         self.hovered_button = None;
         self.button_timeout_ms = None;
         self.last_button_wait_ms = 0;
+        self.return_value = 0;
         self.lookback_flush_pending = true;
         self.audio
             .retain(|event| matches!(event, AudioEvent::Volume { .. }));
@@ -1891,6 +1911,21 @@ impl<'a> Vm<'a> {
             "clickvoice" => {
                 count(&args, 2, 2)?;
                 self.click_sounds = [self.string_expr(args[0])?, self.string_expr(args[1])?];
+            }
+            "lrclick" => {
+                count(&args, 0, 0)?;
+                self.stop_skip_pending = true;
+                self.pause = Some(Pause::LeftOrRightClick);
+            }
+            "getret" => {
+                count(&args, 1, 1)?;
+                if args[0].starts_with('$') {
+                    let destination = self.slot(args[0], '$')?;
+                    self.strings.remove(&destination);
+                } else {
+                    let destination = self.number_target(args[0])?;
+                    self.write_number(destination, self.return_value);
+                }
             }
             "click" => {
                 count(&args, 0, 0)?;

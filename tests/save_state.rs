@@ -1199,3 +1199,28 @@ end
     assert_eq!(restored.run(20, None, 100).unwrap(), Yield::End);
     assert!(restored.string(1).is_empty());
 }
+
+#[test]
+fn left_or_right_click_wait_resumes_with_the_legacy_return_value() {
+    let program = Program::parse("*start\nlrclick\ngetret %0\nlrclick\ngetret %1\nend\n").unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert!(vm.waiting_for_right_click());
+    assert!(vm.take_stop_skip_request());
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.number(0), 1);
+
+    let mut resumed = Vm::new(&program);
+    resumed
+        .restore_state(&vm.save_state().unwrap(), 20)
+        .unwrap();
+    assert!(resumed.waiting_for_right_click());
+    assert_eq!(
+        resumed.run(21, Some(Input::RightClick), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!([resumed.number(0), resumed.number(1)], [1, 0]);
+}

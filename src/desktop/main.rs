@@ -481,6 +481,12 @@ fn run() -> HostResult<()> {
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Right,
                     ..
+                } if input.is_none() && vm.waiting_for_right_click() => {
+                    input = Some(Input::RightClick);
+                }
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Right,
+                    ..
                 } if input.is_none() && matches!(current, State::Advance | State::Choice(_)) => {
                     if let Some(items) = vm.right_menu() {
                         skipping = false;
@@ -497,6 +503,9 @@ fn run() -> HostResult<()> {
                     ..
                 } if input.is_none() => match (&current, key) {
                     (State::Button, Keycode::Escape) => input = Some(Input::Button(-1)),
+                    (State::Advance, Keycode::Escape) if vm.waiting_for_right_click() => {
+                        input = Some(Input::RightClick);
+                    }
                     (State::Advance | State::Choice(_), Keycode::Escape) => {
                         if let Some(items) = vm.right_menu() {
                             skipping = false;

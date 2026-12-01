@@ -182,7 +182,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let now = start.elapsed().as_millis() as u64;
                 Duration::from_millis(deadline.saturating_sub(now))
             });
-            match console.prompt("[Enter] ", timeout) {
+            let right_click = vm.waiting_for_right_click();
+            let prompt = if right_click {
+                "[Enter], or r to right-click: "
+            } else {
+                "[Enter] "
+            };
+            match console.prompt(prompt, timeout) {
+                Ok(Some(line)) if right_click && line.trim().eq_ignore_ascii_case("r") => {
+                    Some(Input::RightClick)
+                }
                 Ok(Some(_)) => Some(Input::Advance),
                 Ok(None) => return Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::TimedOut => None,

@@ -23,5 +23,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `savegame2` records a slot caption and `getsavestr` reads it without restoring play state. A native test round-tripped a Japanese caption and cleared the output for an empty slot.
 - `getmousepos` returns the current host pointer in script coordinates. Native verification covered a left click followed immediately by a position query.
 - `movemousecursor` delegates pointer movement to the host. SDL verification covered conversion in a window with side bars and a script query of the resulting logical position.
+- `lrclick` distinguishes left and right clicks through `getret`. Saves retain the pending wait. The desktop check verified both clicks with a right-click menu configured.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

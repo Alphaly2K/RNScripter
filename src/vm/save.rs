@@ -199,6 +199,8 @@ struct Snapshot {
     #[serde(default)]
     last_button_wait_ms: u64,
     #[serde(default)]
+    return_value: i32,
+    #[serde(default)]
     random_state: u64,
     pause: Option<SavedPause>,
 }
@@ -234,6 +236,7 @@ enum SavedPause {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining_ms: Option<u64>,
     },
+    LeftOrRightClick,
     Choice {
         options: Vec<String>,
         targets: Vec<usize>,
@@ -309,6 +312,7 @@ impl SavedPause {
                 dialogue: *dialogue,
                 remaining_ms: deadline_ms.map(|at| at.saturating_sub(now_ms)),
             },
+            Pause::LeftOrRightClick => Self::LeftOrRightClick,
             Pause::Choice {
                 options,
                 targets,
@@ -402,6 +406,7 @@ impl SavedPause {
                 dialogue,
                 deadline_ms: remaining_ms.map(|remaining| now_ms.saturating_add(remaining)),
             },
+            Self::LeftOrRightClick => Pause::LeftOrRightClick,
             Self::Choice {
                 options,
                 targets,
@@ -560,6 +565,7 @@ impl Vm<'_> {
             looping_audio: self.looping_audio.clone(),
             script_elapsed_ms: self.script_elapsed_ms(now_ms),
             last_button_wait_ms: self.last_button_wait_ms,
+            return_value: self.return_value,
             random_state: self.random_state,
             pause: self
                 .pause
@@ -833,6 +839,7 @@ impl Vm<'_> {
         self.script_timer_origin_ms =
             Some(i128::from(now_ms) - i128::from(state.script_elapsed_ms));
         self.last_button_wait_ms = state.last_button_wait_ms;
+        self.return_value = state.return_value;
         self.random_state = state.random_state;
         self.pause = state.pause.map(|pause| pause.restore(now_ms));
         self.fault = None;
