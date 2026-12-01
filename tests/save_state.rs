@@ -481,3 +481,34 @@ end
         ]
     );
 }
+
+#[test]
+fn loop_bgm_is_restored_until_the_script_stops_it() {
+    let program = Program::parse(
+        r#"*start
+loopbgm "intro.wav","body.wav"
+click
+loopbgmstop
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    let track = AudioEvent::LoopBgm {
+        intro: "intro.wav".into(),
+        body: "body.wav".into(),
+    };
+    assert_eq!(vm.take_audio().as_slice(), std::slice::from_ref(&track));
+    let mut resumed = Vm::new(&program);
+    resumed.restore_state(&vm.save_state().unwrap(), 1).unwrap();
+    assert_eq!(resumed.take_audio(), [AudioEvent::StopAll, track]);
+    assert_eq!(
+        resumed.run(2, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(resumed.take_audio(), [AudioEvent::StopLoopBgm]);
+    vm.restore_state(&resumed.save_state().unwrap(), 3).unwrap();
+    assert_eq!(vm.take_audio(), [AudioEvent::StopAll]);
+}

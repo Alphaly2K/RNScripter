@@ -50,6 +50,7 @@ impl Playback {
             AudioEvent::StopAll => {
                 let mut mixer = self.device.lock();
                 mixer.bgm = None;
+                mixer.loop_bgm = None;
                 mixer.waves.clear();
                 #[cfg(target_os = "macos")]
                 {
@@ -74,6 +75,16 @@ impl Playback {
                 }
             }
             AudioEvent::StopBgm => self.stop_bgm(),
+            AudioEvent::LoopBgm { intro, body } => {
+                let body = self.load(assets.read(&body)?, &body, true)?;
+                let intro = self.load(assets.read(&intro)?, &intro, false)?;
+                self.device.lock().loop_bgm = Some(IntroLoop {
+                    intro: Some(intro),
+                    body,
+                });
+            }
+            AudioEvent::StopLoopBgm => self.device.lock().loop_bgm = None,
+
             AudioEvent::Wave {
                 channel,
                 path,
@@ -227,6 +238,7 @@ fn convert_pcm(converter: AudioCVT, input: Cow<'_, [u8]>, limit: usize) -> HostR
 #[derive(Default)]
 struct Mixer {
     bgm: Option<Clip>,
+    loop_bgm: Option<IntroLoop>,
     waves: BTreeMap<u16, Clip>,
     wave_muted: bool,
 }
@@ -241,11 +253,32 @@ impl AudioCallback for Mixer {
         {
             self.bgm = None;
         }
+        if let Some(track) = &mut self.loop_bgm {
+            track.mix(output);
+        }
         let wave_muted = self.wave_muted;
         self.waves.retain(|_, clip| clip.mix(output, wave_muted));
         for sample in output {
             *sample = sample.clamp(-1.0, 1.0);
         }
+    }
+}
+
+struct IntroLoop {
+    intro: Option<Clip>,
+    body: Clip,
+}
+
+impl IntroLoop {
+    fn mix(&mut self, output: &mut [f32]) {
+        let mut filled = 0;
+        if let Some(intro) = &mut self.intro {
+            filled = output.len().min(intro.samples.len() - intro.cursor);
+            if !intro.mix(&mut output[..filled], false) {
+                self.intro = None;
+            }
+        }
+        self.body.mix(&mut output[filled..], false);
     }
 }
 
@@ -444,5 +477,38 @@ mod midi {
         } else {
             Err(format!("MIDI {operation} failed ({status})").into())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn intro_and_loop_share_the_output_buffer_at_the_boundary() {
+        let mut mixer = Mixer {
+            loop_bgm: Some(IntroLoop {
+                intro: Some(Clip {
+                    samples: vec![0.1, 0.2, 0.3],
+                    cursor: 0,
+                    repeat: false,
+                }),
+                body: Clip {
+                    samples: vec![0.4, 0.5],
+                    cursor: 0,
+                    repeat: true,
+                },
+            }),
+            ..Mixer::default()
+        };
+        let mut first = [0.0; 2];
+        let mut second = [0.0; 5];
+        let mut third = [0.0; 2];
+        mixer.callback(&mut first);
+        mixer.callback(&mut second);
+        mixer.callback(&mut third);
+        assert_eq!(first, [0.1, 0.2]);
+        assert_eq!(second, [0.3, 0.4, 0.5, 0.4, 0.5]);
+        assert_eq!(third, [0.4, 0.5]);
     }
 }

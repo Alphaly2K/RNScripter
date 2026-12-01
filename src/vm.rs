@@ -216,6 +216,12 @@ pub enum AudioEvent {
         repeat: bool,
     },
     StopBgm,
+    /// Play the introduction once, then repeat the second clip without a gap.
+    LoopBgm {
+        intro: String,
+        body: String,
+    },
+    StopLoopBgm,
     Wave {
         channel: u16,
         path: String,
@@ -1499,6 +1505,17 @@ impl<'a> Vm<'a> {
             "bgmstop" | "mp3stop" | "playstop" | "stop" => {
                 count(&args, 0, 0)?;
                 self.queue_audio(AudioEvent::StopBgm);
+            }
+            "loopbgm" => {
+                count(&args, 2, 2)?;
+                self.queue_audio(AudioEvent::LoopBgm {
+                    intro: self.string_expr(args[0])?,
+                    body: self.string_expr(args[1])?,
+                });
+            }
+            "loopbgmstop" => {
+                count(&args, 0, 0)?;
+                self.queue_audio(AudioEvent::StopLoopBgm);
             }
             "dwave" | "dwaveloop" => {
                 count(&args, 2, 2)?;

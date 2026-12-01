@@ -41,6 +41,8 @@ impl Error for SaveError {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct LoopingAudio {
     bgm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    loop_bgm: Option<[String; 2]>,
     waves: BTreeMap<u16, String>,
 }
 
@@ -50,6 +52,10 @@ impl LoopingAudio {
             AudioEvent::StopAll => *self = Self::default(),
             AudioEvent::Bgm { path, repeat } => self.bgm = repeat.then(|| path.clone()),
             AudioEvent::StopBgm => self.bgm = None,
+            AudioEvent::LoopBgm { intro, body } => {
+                self.loop_bgm = Some([intro.clone(), body.clone()]);
+            }
+            AudioEvent::StopLoopBgm => self.loop_bgm = None,
             AudioEvent::Wave {
                 channel,
                 path,
@@ -68,6 +74,13 @@ impl LoopingAudio {
             path: path.clone(),
             repeat: true,
         });
+        let loop_bgm = self
+            .loop_bgm
+            .iter()
+            .map(|[intro, body]| AudioEvent::LoopBgm {
+                intro: intro.clone(),
+                body: body.clone(),
+            });
         let waves = self.waves.iter().map(|(&channel, path)| AudioEvent::Wave {
             channel,
             path: path.clone(),
@@ -75,6 +88,7 @@ impl LoopingAudio {
         });
         std::iter::once(AudioEvent::StopAll)
             .chain(bgm)
+            .chain(loop_bgm)
             .chain(waves)
             .collect()
     }
