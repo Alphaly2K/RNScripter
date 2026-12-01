@@ -421,6 +421,65 @@ end
 }
 
 #[test]
+fn sprite_masks_are_independent_and_preserve_each_sprites_visibility_after_load() {
+    let program = Program::parse(
+        r#"*start
+lsp 1,":c/2,20,0;normal.bmp",0,0
+lsph 2,"hidden.bmp",0,0
+lsp2 1,":c/2,50,0;extended.bmp",10,10,100,100,0
+ld c,"portrait.bmp",1
+allsphide
+getspmode %0,1
+getspmode %1,2
+click
+allsp2hide
+click
+allspresume
+click
+allsp2resume
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!([vm.number(0), vm.number(1)], [1, 0]);
+    assert!(vm.scene().sprites_hidden);
+    assert!(!vm.scene().extended_sprites_hidden);
+    assert_eq!(vm.scene().standing_back_to_front().count(), 0);
+    assert_eq!(vm.next_animation_update(), Some(50));
+    assert!(!vm.update_animations(20));
+    assert_eq!(vm.scene().sprites[&1].cell, 1);
+    assert_eq!(
+        vm.run(20, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.next_animation_update(), None);
+    let saved = vm.save_state().unwrap();
+
+    vm.restore_state(&saved, 100).unwrap();
+    assert!(vm.scene().sprites_hidden);
+    assert!(vm.scene().extended_sprites_hidden);
+    assert_eq!(
+        vm.run(100, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(!vm.scene().sprites_hidden);
+    assert!(vm.scene().extended_sprites_hidden);
+    assert!(vm.scene().sprites[&1].visible);
+    assert!(!vm.scene().sprites[&2].visible);
+    assert_eq!(vm.scene().standing_back_to_front().count(), 1);
+    assert_eq!(vm.next_animation_update(), Some(120));
+    assert_eq!(
+        vm.run(100, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(!vm.scene().extended_sprites_hidden);
+    assert!(vm.scene().extended_sprites[&1].visible);
+}
+
+#[test]
 fn string_commands_follow_the_scripts_byte_encoding() {
     use rnscripter::{ScriptEncoding, ScriptFormat};
 

@@ -172,7 +172,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             .range((Excluded(scene.standing_layer), Unbounded));
         for (_, sprite) in background_sprites
             .rev()
-            .filter(|(_, sprite)| sprite.visible)
+            .filter(|(_, sprite)| !scene.sprites_hidden && sprite.visible)
         {
             self.sprite(canvas, sprite)?;
         }
@@ -208,7 +208,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         let foreground_sprites = scene.sprites.range(..=scene.standing_layer);
         for (_, sprite) in foreground_sprites
             .rev()
-            .filter(|(_, sprite)| sprite.visible)
+            .filter(|(_, sprite)| !scene.sprites_hidden && sprite.visible)
         {
             self.sprite(canvas, sprite)?;
         }
@@ -242,7 +242,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             .extended_sprites
             .values()
             .rev()
-            .filter(|sprite| sprite.visible)
+            .filter(|sprite| !scene.extended_sprites_hidden && sprite.visible)
         {
             self.sprite(canvas, sprite)?;
         }

@@ -205,6 +205,12 @@ pub struct Scene {
     /// Separate extended sprite slots, drawn above the ordinary sprites.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extended_sprites: BTreeMap<u16, Sprite>,
+    /// Temporarily mask ordinary sprites and standing portraits during presentation.
+    #[serde(default)]
+    pub sprites_hidden: bool,
+    /// Temporarily mask extended sprites during presentation.
+    #[serde(default)]
+    pub extended_sprites_hidden: bool,
     pub standing: BTreeMap<StandingPosition, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     standing_animations: BTreeMap<StandingPosition, StandingAnimation>,
@@ -260,6 +266,7 @@ impl Scene {
             .iter()
             .rev()
             .flatten()
+            .filter(|_| !self.sprites_hidden)
             .filter_map(|&position| {
                 self.standing
                     .get(&position)
@@ -286,6 +293,8 @@ impl Default for Scene {
             background: Background::Color([0, 0, 0]),
             sprites: BTreeMap::new(),
             extended_sprites: BTreeMap::new(),
+            sprites_hidden: false,
+            extended_sprites_hidden: false,
             standing: BTreeMap::new(),
             standing_animations: BTreeMap::new(),
             standing_baselines: BTreeMap::new(),
@@ -1167,31 +1176,42 @@ impl<'a> Vm<'a> {
         }
         let mut changed = false;
         for portrait in self.scene.standing_animations.values_mut() {
-            changed |= portrait.advance(now_ms);
+            changed |= portrait.advance(now_ms) && !self.scene.sprites_hidden;
         }
-        for sprite in self
-            .scene
-            .sprites
-            .values_mut()
-            .chain(self.scene.extended_sprites.values_mut())
-        {
-            changed |= sprite.advance_animation(now_ms);
+        for (sprites, hidden) in [
+            (&mut self.scene.sprites, self.scene.sprites_hidden),
+            (
+                &mut self.scene.extended_sprites,
+                self.scene.extended_sprites_hidden,
+            ),
+        ] {
+            for sprite in sprites.values_mut() {
+                changed |= sprite.advance_animation(now_ms) && !hidden;
+            }
         }
         changed
     }
 
     /// Earliest clock deadline for a visible animation in the published scene.
     pub fn next_animation_update(&self) -> Option<u64> {
-        self.scene
+        let scene = &self.scene;
+        scene
             .sprites
             .values()
-            .chain(self.scene.extended_sprites.values())
+            .filter(|_| !scene.sprites_hidden)
+            .chain(
+                scene
+                    .extended_sprites
+                    .values()
+                    .filter(|_| !scene.extended_sprites_hidden),
+            )
             .filter(|sprite| sprite.visible)
             .filter_map(|sprite| sprite.animation.as_ref()?.next_update())
             .chain(
-                self.scene
+                scene
                     .standing_animations
                     .values()
+                    .filter(|_| !scene.sprites_hidden)
                     .filter_map(|portrait| portrait.animation.next_update()),
             )
             .min()
@@ -2702,6 +2722,14 @@ impl<'a> Vm<'a> {
                     let slot = u16::try_from(slot).map_err(|_| "invalid sprite slot")?;
                     sprites.remove(&slot);
                 }
+            }
+            "allsphide" | "allspresume" => {
+                count(&args, 0, 0)?;
+                self.scene.sprites_hidden = name == "allsphide";
+            }
+            "allsp2hide" | "allsp2resume" => {
+                count(&args, 0, 0)?;
+                self.scene.extended_sprites_hidden = name == "allsp2hide";
             }
             "vsp" | "vsp2" => {
                 count(&args, 2, 2)?;
