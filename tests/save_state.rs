@@ -902,3 +902,32 @@ end
         ("", -2, 1)
     );
 }
+
+#[test]
+fn text_sprites_keep_their_font_settings_after_clear_and_restore() {
+    let program = Program::parse(
+        r#"*start
+spfont "wide.ttf",32,26,4,3,1,1
+lsp 1,":s#ffffffA",0,0
+spfont clear
+lsp 2,":s#ffffffB",0,32
+print 1
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    let sprites = &restored.scene().sprites;
+    let font = sprites[&1].text_font.as_ref().unwrap();
+    assert_eq!(font.name, "wide.ttf");
+    assert_eq!(font.metrics.unwrap().spacing, [4, 3]);
+    assert_eq!(sprites[&1].text_font_size, Some([32, 26]));
+    assert!(sprites[&2].text_font.is_none());
+    assert_eq!(sprites[&2].text_font_size, Some([24, 24]));
+}

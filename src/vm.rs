@@ -52,6 +52,8 @@ pub struct Sprite {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_font_size: Option<[u16; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_font: Option<TextSpriteFont>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multiline_text: Option<MultilineTextStyle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     animation: Option<Animation>,
@@ -70,6 +72,21 @@ impl Sprite {
             Ok(ImageSpec::parse(&self.image, ImageTransparency::KeyTopLeft)?.cells)
         }
     }
+}
+
+/// Optional font asset and typography captured when a text sprite is created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextSpriteFont {
+    pub name: String,
+    pub metrics: Option<TextSpriteMetrics>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextSpriteMetrics {
+    pub size: [u16; 2],
+    pub spacing: [i32; 2],
+    pub bold: bool,
+    pub shadow: bool,
 }
 
 /// Layout and palette for a text sprite. Its `image` field holds the text.
@@ -510,6 +527,7 @@ pub struct Vm<'a> {
     right_menu: Vec<MenuItem>,
     menu_bar: Option<Vec<MenuBarEntry>>,
     menu_window_style: Option<MenuWindowStyle>,
+    text_sprite_font: Option<TextSpriteFont>,
     lookback_flush_pending: bool,
     stop_skip_pending: bool,
     audio: Vec<AudioEvent>,
@@ -599,6 +617,7 @@ impl<'a> Vm<'a> {
             right_menu: Vec::new(),
             menu_bar: None,
             menu_window_style: None,
+            text_sprite_font: None,
             lookback_flush_pending: false,
             stop_skip_pending: false,
             audio: Vec::new(),
@@ -1429,6 +1448,7 @@ impl<'a> Vm<'a> {
                 self.scene.dialogue_font =
                     Some(self.string_expr(args[0])?).filter(|name| !name.is_empty());
             }
+            "spfont" => self.set_sprite_font(&args)?,
             "shadedistance" => {
                 count(&args, 2, 2)?;
                 self.scene.text_shadow_offset =
@@ -1991,9 +2011,18 @@ impl<'a> Vm<'a> {
                     None
                 };
                 let image = self.string_expr(args[1])?;
+                let mut text_font = None;
                 let text_font_size = if TextImageSpec::is_tagged(&image) {
                     let spec = TextImageSpec::parse(&image)?;
-                    Some(spec.font_size.unwrap_or_else(|| self.text_font_size()))
+                    text_font = self.text_sprite_font.clone();
+                    let defaults = text_font
+                        .as_ref()
+                        .and_then(|font| font.metrics.map(|metrics| metrics.size));
+                    Some(
+                        spec.font_size
+                            .or(defaults)
+                            .unwrap_or_else(|| self.text_font_size()),
+                    )
                 } else {
                     None
                 };
@@ -2006,6 +2035,7 @@ impl<'a> Vm<'a> {
                     visible: matches!(name, "lsp" | "lsp2"),
                     cell: 0,
                     text_font_size,
+                    text_font,
                     multiline_text: None,
                     transform,
                 };
@@ -2477,6 +2507,37 @@ impl<'a> Vm<'a> {
         }
     }
 
+    fn set_sprite_font(&mut self, args: &[&str]) -> Exec {
+        count(args, 1, 7)?;
+        if args[0].eq_ignore_ascii_case("clear") {
+            count(args, 1, 1)?;
+            self.text_sprite_font = None;
+            return Ok(());
+        }
+        let name = self.string_expr(args[0])?;
+        let metrics = if args.len() == 1 {
+            None
+        } else {
+            count(args, 7, 7)?;
+            let mut numbers = [0; 6];
+            for (value, argument) in numbers.iter_mut().zip(&args[1..]) {
+                *value = self.number_expr(argument)?;
+            }
+            let [width, height, sx, sy, bold, shadow] = numbers;
+            if !(1..=256).contains(&width) || !(1..=256).contains(&height) {
+                return Err("invalid text sprite font dimensions".into());
+            }
+            Some(TextSpriteMetrics {
+                size: [width as u16, height as u16],
+                spacing: [sx, sy],
+                bold: bold != 0,
+                shadow: shadow != 0,
+            })
+        };
+        self.text_sprite_font = Some(TextSpriteFont { name, metrics });
+        Ok(())
+    }
+
     fn add_multiline_text_sprite(&mut self, args: &[&str], visible: bool) -> Exec {
         count(args, 12, 12 + usize::from(u16::MAX))?;
         let slot = self.sprite_slot(args[0])?;
@@ -2509,6 +2570,7 @@ impl<'a> Vm<'a> {
                 visible,
                 cell: 0,
                 text_font_size: None,
+                text_font: self.text_sprite_font.clone(),
                 multiline_text: Some(MultilineTextStyle {
                     grid: [cols, rows],
                     font_size: [width as u16, height as u16],

@@ -9,9 +9,8 @@ use std::path::Path;
 use fontdue::{Font, FontSettings, Metrics};
 use image::{ImageFormat, ImageReader, Limits, RgbaImage};
 use rnscripter::{
-    Background, Button, ImageSpec, ImageTransparency as Transparency, MenuWindowStyle,
-    MultilineTextStyle, Scene, Sprite, SpriteButton, StandingPosition, TextDirection,
-    TextImageSpec, TextWindow,
+    Background, Button, ImageSpec, ImageTransparency as Transparency, MenuWindowStyle, Scene,
+    Sprite, SpriteButton, StandingPosition, TextDirection, TextImageSpec, TextWindow,
 };
 use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::rect::Rect;
@@ -58,11 +57,13 @@ pub struct Draw<'a, 'assets> {
 struct TextImageKey {
     text: String,
     size: [u16; 2],
-    spacing: i16,
+    spacing: [i32; 2],
     antialias: bool,
     direction: TextDirection,
-    multiline: Option<MultilineTextStyle>,
+    grid: Option<[i32; 2]>,
     font: Option<usize>,
+    bold: bool,
+    shadow: bool,
 }
 
 struct TextStyle {
@@ -642,6 +643,11 @@ impl<'a, 'assets> Draw<'a, 'assets> {
     }
 
     fn sprite_image(&mut self, sprite: &Sprite) -> HostResult<(&mut Texture<'a>, Rect, [u8; 3])> {
+        let font = sprite
+            .text_font
+            .as_ref()
+            .and_then(|style| self.asset_font_id(&style.name))
+            .or(self.dialogue_font);
         if let Some(style) = &sprite.multiline_text {
             let color = style
                 .colors
@@ -651,11 +657,13 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             let (texture, rect) = self.cached_text_image(TextImageKey {
                 text: sprite.image.clone(),
                 size: style.font_size.map(|size| size.clamp(1, 256)),
-                spacing: 0,
+                spacing: style.spacing,
                 antialias: true,
                 direction: TextDirection::Horizontal,
-                multiline: Some(style.clone()),
-                font: self.dialogue_font,
+                grid: Some(style.grid),
+                font,
+                bold: style.bold,
+                shadow: style.shadow,
             })?;
             return Ok((texture, rect, color));
         }
@@ -667,13 +675,23 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         let spec = TextImageSpec::parse(&sprite.image)?;
         let size = sprite.text_font_size.or(spec.font_size).unwrap_or([24; 2]);
         let color = spec.colors[usize::from(sprite.cell).min(spec.colors.len() - 1)];
-        let (texture, rect) = self.text_image(
-            spec.text,
-            size,
-            spec.spacing,
-            spec.antialias,
-            TextDirection::Horizontal,
-        )?;
+        let typography = sprite.text_font.as_ref().and_then(|font| font.metrics);
+        let spacing = match (spec.font_size, typography) {
+            (Some(_), Some(style)) => [i32::from(spec.spacing), style.spacing[1]],
+            (None, Some(style)) => style.spacing,
+            (_, None) => [i32::from(spec.spacing), 0],
+        };
+        let (texture, rect) = self.cached_text_image(TextImageKey {
+            text: spec.text.to_owned(),
+            size: size.map(|dimension| dimension.clamp(1, 256)),
+            spacing,
+            antialias: spec.antialias,
+            direction: TextDirection::Horizontal,
+            grid: None,
+            font,
+            bold: typography.is_some_and(|style| style.bold),
+            shadow: typography.is_some_and(|style| style.shadow),
+        })?;
         Ok((texture, rect, color))
     }
 
@@ -688,11 +706,13 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         self.cached_text_image(TextImageKey {
             text: text.to_owned(),
             size: size.map(|dimension| dimension.clamp(1, 256)),
-            spacing,
+            spacing: [i32::from(spacing), 0],
             antialias,
             direction,
-            multiline: None,
+            grid: None,
             font: self.dialogue_font,
+            bold: false,
+            shadow: false,
         })
     }
 
@@ -789,20 +809,20 @@ fn rasterize_text_image(font: &Font, key: &TextImageKey) -> HostResult<RgbaImage
     let scale = font_width / font_height;
     let mut origins = Vec::new();
     let (mut left, mut top, mut right, mut bottom) = (0, 0, 1, dimensions[1]);
-    if let Some(style) = &key.multiline {
+    if let Some(grid) = key.grid {
         let window = TextWindow {
             origin: [0, 0],
-            grid: style.grid,
+            grid,
             font_size: dimensions,
-            spacing: style.spacing,
+            spacing: key.spacing,
             char_delay_ms: 0,
-            bold: style.bold,
-            shadow: style.shadow,
+            bold: key.bold,
+            shadow: key.shadow,
             surface: Background::Color([0; 3]),
             bounds: [0; 4],
         };
-        let row_pitch = dimensions[1].saturating_add(style.spacing[1]).max(1);
-        let height = row_pitch.saturating_mul(style.grid[1]);
+        let row_pitch = dimensions[1].saturating_add(key.spacing[1]).max(1);
+        let height = row_pitch.saturating_mul(grid[1]);
         let done = window.position_text(&key.text, [0, 0], key.direction, |ch, origin| {
             if origin[1] >= height {
                 return Err(false);
@@ -823,11 +843,11 @@ fn rasterize_text_image(font: &Font, key: &TextImageKey) -> HostResult<RgbaImage
         for ch in key.text.chars() {
             if ch == '\n' {
                 cursor[inline] = 0;
-                cursor[1 - inline] += if vertical {
-                    -dimensions[0]
-                } else {
-                    dimensions[1]
-                };
+                let block = 1 - inline;
+                let pitch = dimensions[block]
+                    .saturating_add(key.spacing[block])
+                    .clamp(1, LIMIT + 1);
+                cursor[block] += if vertical { -pitch } else { pitch };
             } else {
                 origins.push((ch, cursor));
                 let advance = if vertical {
@@ -835,7 +855,9 @@ fn rasterize_text_image(font: &Font, key: &TextImageKey) -> HostResult<RgbaImage
                 } else {
                     (font.metrics(ch, font_height).advance_width * scale).ceil() as i32
                 };
-                cursor[inline] += (advance + i32::from(key.spacing)).max(1);
+                cursor[inline] += advance
+                    .saturating_add(key.spacing[inline])
+                    .clamp(1, LIMIT + 1);
             }
             left = left.min(cursor[0]);
             right = right.max(cursor[0] + if vertical { dimensions[0] } else { 0 });
@@ -845,8 +867,8 @@ fn rasterize_text_image(font: &Font, key: &TextImageKey) -> HostResult<RgbaImage
             }
         }
     }
-    let shadow = key.multiline.as_ref().is_some_and(|style| style.shadow);
-    let bold = key.multiline.as_ref().is_some_and(|style| style.bold);
+    let shadow = key.shadow;
+    let bold = key.bold;
     let mut glyphs = Vec::new();
     for (ch, origin) in origins {
         let metrics = font.metrics(ch, font_height);
