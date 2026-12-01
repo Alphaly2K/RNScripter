@@ -123,6 +123,9 @@ fn run() -> HostResult<()> {
         {
             input = Some(Input::Advance);
         }
+        if auto_interval == Some(SKIP_INTERVAL_MS) && menu.is_none() && vm.is_revealing_text() {
+            input = Some(Input::Advance);
+        }
         let input_deadline = vm.input_wait_deadline();
         if menu.is_none()
             && (input.is_some() || current.ready(now) || input_deadline.is_some_and(|at| now >= at))
@@ -179,7 +182,7 @@ fn run() -> HostResult<()> {
                 history.clear();
             }
             if matches!(current, State::Advance) || vm.is_text_button_wait() {
-                let text = vm.scene().text.trim_end();
+                let text = vm.scene().visible_text().trim_end();
                 if !text.is_empty() && history.back().is_none_or(|page| page != text) {
                     if history.len() == 64 {
                         history.pop_front();

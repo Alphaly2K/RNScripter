@@ -113,6 +113,13 @@ fn character_cells(ch: char) -> i64 {
 }
 
 impl Scene {
+    /// The part of the page that the player can currently read.
+    pub fn visible_text(&self) -> &str {
+        self.visible_text_end
+            .and_then(|end| self.text.get(..end))
+            .unwrap_or(&self.text)
+    }
+
     /// Visit the positioned dialogue glyphs and return the next cursor. Returns
     /// the logical cursor without emitting glyphs if there is no text window.
     pub fn position_dialogue<E>(
@@ -129,6 +136,9 @@ impl Scene {
             &self.ruby_spans,
             &self.line_break_rules,
             |index, mut glyph| {
+                if self.visible_text_end.is_some_and(|end| index >= end) {
+                    return Ok(());
+                }
                 glyph.link = self.text_buttons.link_at(index);
                 visit(glyph)
             },
@@ -282,10 +292,10 @@ impl TextWindow {
             let ruby_width = width(&span.reading, ruby_pitch);
             let mut body = cursor;
             body[inline] = body[inline].saturating_add((run_width - body_width) / 2);
-            for ch in base.chars() {
+            for (offset, ch) in base.char_indices() {
                 let advance = pitch[inline] * character_cells(ch);
                 visit(
-                    index,
+                    index + offset,
                     DialogueGlyph {
                         character: ch,
                         origin: position(body),
@@ -307,10 +317,15 @@ impl TextWindow {
             let count = span.reading.chars().count() as i64;
             let extra = (run_width - ruby_width) / count;
             ruby[inline] = ruby[inline].saturating_add(extra / 2);
+            let last_base = index
+                + base
+                    .char_indices()
+                    .next_back()
+                    .map_or(0, |(offset, _)| offset);
             for ch in span.reading.chars() {
                 let advance = ruby_pitch * character_cells(ch) + extra;
                 visit(
-                    index,
+                    last_base,
                     DialogueGlyph {
                         character: ch,
                         origin: position(ruby),

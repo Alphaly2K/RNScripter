@@ -746,3 +746,59 @@ return
     assert!(restored.scene().text.is_empty());
     assert_eq!(restored.input_wait_deadline(), None);
 }
+
+#[test]
+fn dialogue_reveal_restores_visible_glyphs_and_keeps_the_next_click_for_the_script() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,12,3,16,16,0,8,0,0,0,#ffffff,0,0,199,199
+defaultspeed 40,10,2
+textspeeddefault
+rubyon 6,6
+(漢字/かん)録@/
+mov %10,1
+end
+"#,
+    )
+    .unwrap();
+    let drawn = |vm: &Vm<'_>| {
+        let mut glyphs = String::new();
+        vm.scene()
+            .position_dialogue(|glyph| {
+                glyphs.push(glyph.character);
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+        glyphs
+    };
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 10 });
+    assert_eq!(vm.scene().visible_text(), "漢");
+    assert_eq!(drawn(&vm), "漢");
+    assert_eq!(
+        vm.run(10, None, 100).unwrap(),
+        Yield::Timer { until_ms: 20 }
+    );
+    assert_eq!(drawn(&vm), "漢字かん");
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state_at(12).unwrap(), 100)
+        .unwrap();
+    assert_eq!(
+        restored.run(107, None, 100).unwrap(),
+        Yield::Timer { until_ms: 108 }
+    );
+    assert_eq!(restored.scene().visible_text(), "漢字");
+    assert_eq!(
+        restored.run(107, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().visible_text(), "漢字録");
+    assert_eq!(restored.number(10), 0);
+    assert_eq!(
+        restored.run(108, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(restored.number(10), 1);
+}

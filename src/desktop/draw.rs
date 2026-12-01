@@ -310,7 +310,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         canvas.fill_rect(panel)?;
         self.text(
             canvas,
-            &scene.text,
+            scene.visible_text(),
             [32, panel.y + 12],
             TextStyle {
                 font: 23,

@@ -192,7 +192,7 @@ fn show_scene(vm: &mut Vm<'_>, trace: bool) {
     } else {
         vm.take_audio();
     }
-    let text = vm.scene().text.trim_end();
+    let text = vm.scene().visible_text().trim_end();
     if !text.is_empty() {
         println!("{text}");
     }

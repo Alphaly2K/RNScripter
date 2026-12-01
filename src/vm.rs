@@ -175,6 +175,8 @@ pub struct Scene {
     #[serde(default)]
     pub window_behind_sprites: bool,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    visible_text_end: Option<usize>,
     pub text_window: Option<TextWindow>,
     pub text_window_visible: bool,
     pub window_effect: Option<Effect>,
@@ -213,6 +215,7 @@ impl Default for Scene {
             standing_layer: default_standing_layer(),
             window_behind_sprites: false,
             text: String::new(),
+            visible_text_end: None,
             text_window: None,
             text_window_visible: false,
             window_effect: None,
@@ -397,6 +400,11 @@ enum Pause {
         timeout_advances_text: bool,
         text_wait: bool,
     },
+    RevealText {
+        next_at_ms: u64,
+        delay_ms: u32,
+        wait: TextWait,
+    },
     Timer {
         until_ms: u64,
         skippable: bool,
@@ -436,6 +444,8 @@ pub struct Vm<'a> {
     text_waits: BTreeMap<usize, bool>,
     linepage: bool,
     autoclick_ms: Option<u32>,
+    text_delay_ms: Option<i32>,
+    default_text_speeds: [u32; 3],
     saving_allowed: bool,
     subroutines: BTreeSet<String>,
     call_arguments: BTreeMap<usize, Vec<String>>,
@@ -484,6 +494,10 @@ pub struct Vm<'a> {
 
 type Exec<T = ()> = Result<T, String>;
 
+fn default_text_speeds() -> [u32; 3] {
+    [40, 20, 10]
+}
+
 fn elapsed_ms(now_ms: u64, origin_ms: i128) -> u64 {
     (i128::from(now_ms) - origin_ms).clamp(0, i128::from(u64::MAX)) as u64
 }
@@ -509,6 +523,8 @@ impl<'a> Vm<'a> {
             text_waits: BTreeMap::new(),
             linepage: false,
             autoclick_ms: None,
+            text_delay_ms: None,
+            default_text_speeds: default_text_speeds(),
             saving_allowed: true,
             subroutines: BTreeSet::new(),
             call_arguments: BTreeMap::new(),
@@ -682,7 +698,13 @@ impl<'a> Vm<'a> {
             Some(Pause::System(request)) => Yield::System(*request),
             Some(Pause::FileExists { path, .. }) => Yield::FileExists(path),
             Some(Pause::Message { title, text }) => Yield::Message { title, text },
-            Some(Pause::Timer { until_ms, .. }) => Yield::Timer {
+            Some(
+                Pause::Timer { until_ms, .. }
+                | Pause::RevealText {
+                    next_at_ms: until_ms,
+                    ..
+                },
+            ) => Yield::Timer {
                 until_ms: *until_ms,
             },
             Some(Pause::End) => Yield::End,
@@ -691,6 +713,7 @@ impl<'a> Vm<'a> {
 
     fn show_text(&mut self, text: &str, wait: TextWait, literal: bool, now_ms: u64) -> Exec {
         self.scene.text_window_visible = true;
+        let start = self.scene.text.len();
         if literal {
             if self.scene.ruby_style.is_some() {
                 self.append_annotated_text(text);
@@ -705,6 +728,33 @@ impl<'a> Vm<'a> {
         } else {
             wait
         };
+        let delay = match self.text_delay_ms.or_else(|| {
+            self.scene
+                .text_window
+                .as_ref()
+                .map(|window| window.char_delay_ms)
+        }) {
+            Some(-1) => self.default_text_speeds[1],
+            Some(delay) => delay.max(0) as u32,
+            None => 0,
+        };
+        if delay > 0
+            && let Some(first) = self.scene.text[start..].chars().next()
+        {
+            self.scene.visible_text_end = Some(start + first.len_utf8());
+            self.pause = Some(Pause::RevealText {
+                next_at_ms: now_ms.saturating_add(u64::from(delay)),
+                delay_ms: delay,
+                wait,
+            });
+        } else {
+            self.finish_text(wait, now_ms);
+        }
+        Ok(())
+    }
+
+    fn finish_text(&mut self, wait: TextWait, now_ms: u64) {
+        self.scene.visible_text_end = None;
         match wait {
             TextWait::None => self.scene.text.push('\n'),
             TextWait::Continue => {}
@@ -725,7 +775,6 @@ impl<'a> Vm<'a> {
                 }
             }
         }
-        Ok(())
     }
 
     fn append_dialogue_with_assignments(&mut self, mut text: &str) -> Exec {
@@ -894,6 +943,20 @@ impl<'a> Vm<'a> {
     }
 
     fn resume(&mut self, now_ms: u64, input: Option<Input>) {
+        if let Some(Pause::RevealText {
+            next_at_ms,
+            delay_ms,
+            wait,
+        }) = self.pause
+        {
+            if input == Some(Input::Advance) {
+                self.pause = None;
+                self.finish_text(wait, now_ms);
+            } else if now_ms >= next_at_ms {
+                self.reveal_text(now_ms, next_at_ms, delay_ms, wait);
+            }
+            return;
+        }
         match (&self.pause, input) {
             (Some(Pause::FileExists { destination, .. }), Some(Input::FileExists(exists))) => {
                 self.write_number(*destination, i32::from(exists));
@@ -1015,8 +1078,37 @@ impl<'a> Vm<'a> {
         self.pause = None;
     }
 
+    /// Whether the current timer is revealing dialogue glyphs.
+    pub fn is_revealing_text(&self) -> bool {
+        matches!(self.pause, Some(Pause::RevealText { .. }))
+    }
+
+    fn reveal_text(&mut self, now_ms: u64, next_at_ms: u64, delay_ms: u32, wait: TextWait) {
+        let delay = u64::from(delay_ms);
+        let steps = ((now_ms - next_at_ms) / delay).saturating_add(1);
+        let visible_end = self
+            .scene
+            .visible_text_end
+            .expect("active text reveal needs a cursor");
+        let remaining = &self.scene.text[visible_end..];
+        if let Ok(last) = usize::try_from(steps - 1)
+            && let Some((offset, character)) = remaining.char_indices().nth(last)
+        {
+            self.scene.visible_text_end = Some(visible_end + offset + character.len_utf8());
+            self.pause = Some(Pause::RevealText {
+                next_at_ms: next_at_ms.saturating_add(steps.saturating_mul(delay)),
+                delay_ms,
+                wait,
+            });
+        } else {
+            self.pause = None;
+            self.finish_text(wait, now_ms);
+        }
+    }
+
     fn clear_text(&mut self) {
         self.scene.text.clear();
+        self.scene.visible_text_end = None;
         self.scene.ruby_spans.clear();
         self.scene.text_buttons.clear_page();
         self.scene.text_cursor = self.text_start_cursor();
@@ -1051,6 +1143,7 @@ impl<'a> Vm<'a> {
         self.saving_allowed = true;
         self.call_arguments.clear();
         self.keep_text_during_effects = false;
+        self.text_delay_ms = None;
         self.loops.clear();
         self.scene.line_break_rules.enabled = true;
         self.scene = Scene {
@@ -1351,6 +1444,20 @@ impl<'a> Vm<'a> {
             }
             "add" | "sub" | "mul" | "div" | "mod" | "inc" | "dec" => {
                 self.arithmetic(name, &args)?
+            }
+            "defaultspeed" => {
+                count(&args, 3, 3)?;
+                for (index, argument) in args.iter().enumerate() {
+                    self.default_text_speeds[index] = self.number_expr(argument)?.max(0) as u32;
+                }
+            }
+            "textspeed" => {
+                count(&args, 1, 1)?;
+                self.text_delay_ms = Some(self.number_expr(args[0])?);
+            }
+            "textspeeddefault" => {
+                count(&args, 0, 0)?;
+                self.text_delay_ms = Some(-1);
             }
             "autoclick" => {
                 count(&args, 1, 1)?;
@@ -2275,6 +2382,7 @@ impl<'a> Vm<'a> {
             (Background::Image(_), 14) => [x0, y0, x0, y0],
             _ => return Err("invalid geometry for text window surface".into()),
         };
+        self.text_delay_ms = None;
         self.scene.text_window = Some(TextWindow {
             origin: [x, y],
             grid: [cols, rows],

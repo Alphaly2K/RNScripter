@@ -108,6 +108,10 @@ struct Snapshot {
     linepage: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     autoclick_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_delay_ms: Option<i32>,
+    #[serde(default = "default_text_speeds")]
+    default_text_speeds: [u32; 3],
     #[serde(default = "default_saving_allowed")]
     saving_allowed: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -216,6 +220,11 @@ enum SavedPause {
         #[serde(default)]
         text_wait: bool,
     },
+    RevealText {
+        remaining_ms: u64,
+        delay_ms: u32,
+        wait: TextWait,
+    },
     Timer {
         remaining_ms: u64,
         skippable: bool,
@@ -265,6 +274,15 @@ impl SavedPause {
                 remaining_ms: deadline_ms.map(|deadline| deadline.saturating_sub(now_ms)),
                 elapsed_ms: super::elapsed_ms(now_ms, *started_ms),
                 timeout_advances_text: *timeout_advances_text,
+            },
+            Pause::RevealText {
+                next_at_ms,
+                delay_ms,
+                wait,
+            } => Self::RevealText {
+                remaining_ms: next_at_ms.saturating_sub(now_ms),
+                delay_ms: *delay_ms,
+                wait: *wait,
             },
             Pause::Timer {
                 until_ms,
@@ -319,6 +337,15 @@ impl SavedPause {
                 started_ms: i128::from(now_ms) - i128::from(elapsed_ms),
                 timeout_advances_text,
             },
+            Self::RevealText {
+                remaining_ms,
+                delay_ms,
+                wait,
+            } => Pause::RevealText {
+                next_at_ms: now_ms.saturating_add(remaining_ms),
+                delay_ms,
+                wait,
+            },
             Self::Timer {
                 remaining_ms,
                 skippable,
@@ -360,6 +387,8 @@ impl Vm<'_> {
             text_waits: self.text_waits.clone(),
             linepage: self.linepage,
             autoclick_ms: self.autoclick_ms,
+            text_delay_ms: self.text_delay_ms,
+            default_text_speeds: self.default_text_speeds,
             saving_allowed: self.saving_allowed,
             subroutines: self.subroutines.clone(),
             call_arguments: self.call_arguments.clone(),
@@ -431,6 +460,16 @@ impl Vm<'_> {
                 return Err(SaveError::InvalidState("invalid ruby annotation"));
             }
             previous_end = span.end;
+        }
+        let valid_reveal = match (&state.pause, state.scene.visible_text_end) {
+            (Some(SavedPause::RevealText { delay_ms, .. }), Some(end)) => {
+                *delay_ms > 0 && end > 0 && state.scene.text.is_char_boundary(end)
+            }
+            (Some(SavedPause::RevealText { .. }), None) | (_, Some(_)) => false,
+            _ => true,
+        };
+        if !valid_reveal {
+            return Err(SaveError::InvalidState("invalid dialogue reveal"));
         }
         let eof = self.program.ops.len();
         if state.pc > eof || state.calls.iter().any(|&target| target > eof) {
@@ -524,6 +563,8 @@ impl Vm<'_> {
         self.text_waits = state.text_waits;
         self.linepage = state.linepage;
         self.autoclick_ms = state.autoclick_ms;
+        self.text_delay_ms = state.text_delay_ms;
+        self.default_text_speeds = state.default_text_speeds;
         self.saving_allowed = state.saving_allowed;
         self.subroutines = state.subroutines;
         self.call_arguments = state.call_arguments;
