@@ -160,7 +160,7 @@ fn extended_button_hover_changes_other_sprites_without_replaying_audio() {
 
     let program = Program::parse(
         r#"*start
-lsph 1,":s/21,22#888888#FFFFFFPREVIEW",10,20
+lsph 1,":s/21,22,1;#888888#FFFFFFPREVIEW",10,20
 lsph 2,":c/3;preview.bmp",100,120
 lsph 3,":c;badge.bmp",0,0
 exbtn_d "P2,0C3"

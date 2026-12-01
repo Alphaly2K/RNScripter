@@ -113,6 +113,7 @@ impl<'a> TextImageSpec<'a> {
             .find('#')
             .ok_or("text image needs at least one color")?;
         let options = tagged[..first].trim();
+        let options = options.strip_suffix(';').unwrap_or(options).trim_end();
         let (font_size, spacing, antialias) = if options.is_empty() {
             (None, 0, true)
         } else {
