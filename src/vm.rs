@@ -2441,6 +2441,8 @@ impl<'a> Vm<'a> {
         };
         match name {
             "english" | "labellog" => count(&args, 0, 0)?,
+            // The portable ONScripter release ignores these Windows plug-in declarations.
+            "spi" => {}
             "filelog" => {
                 count(&args, 0, 0)?;
                 self.file_log_enabled = true;

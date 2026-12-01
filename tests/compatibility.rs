@@ -3,6 +3,24 @@
 use rnscripter::{Background, Input, Program, Shake, ShakeAxis, SystemRequest, Vm, Yield};
 
 #[test]
+fn legacy_plugin_declarations_and_quoted_dialogue_allow_startup() {
+    let program = Program::parse(
+        r#"*define
+spi "image.dll|jpg"
+spi "sound.dll|bin"soundpressplgin "sound.dll|bin"
+game
+*start
+"Voilà."@
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().visible_text(), "\"Voilà.\"");
+}
+
+#[test]
 fn crossing_matches_both_reference_routes() {
     let program = Program::parse(include_str!("../demos/crossing/0.txt")).unwrap();
     for (choice, background, dialogue) in [

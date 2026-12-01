@@ -270,7 +270,7 @@ impl Program {
                     Some(c)
                         if !c.is_ascii()
                             || c.is_ascii_digit()
-                            || matches!(c, '@' | '\\' | '%' | '$')
+                            || matches!(c, '@' | '\\' | '%' | '$' | '"')
                             || dialogue_timing_prefix(rest).is_some()
                             || (wait_escapes && explicit_wait_escape(rest))
                             || (c == '[' && dialogue_tag_prefix(rest, wide_tags).is_some())
@@ -635,11 +635,12 @@ mod tests {
 
     #[test]
     fn detects_legacy_single_byte_dialogue_and_arguments() {
-        let source = b"*start\nmov $0,\"caf\xe9\"\n`caf\xe9 @\nend\n";
+        let source = b"*start\nmov $0,\"caf\xe9\"\n`caf\xe9 @\n\"Salut\"@\nend\n";
         let packed: Vec<_> = source.iter().map(|byte| byte ^ 0x84).collect();
         let program = Program::from_bytes_auto(&packed, ScriptFormat::NscriptDat).unwrap();
         assert_eq!(program.encoding, ScriptEncoding::Latin1);
-        let expected = Program::parse("*start\nmov $0,\"café\"\n`café @\nend\n").unwrap();
+        let expected =
+            Program::parse("*start\nmov $0,\"café\"\n`café @\n\"Salut\"@\nend\n").unwrap();
         assert_eq!(program.ops, expected.ops);
         assert_eq!(
             program.encoding.encode("café").as_deref(),
