@@ -344,3 +344,45 @@ end
         SystemRequest::Save
     );
 }
+
+#[test]
+fn restored_choices_preserve_numbering_and_subroutine_returns() {
+    let program = Program::parse(
+        r#"*start
+selnum %0,"First",
+           "","Third"
+selgosub "Record",*record
+add %1,10
+end
+*record
+mov %1,5
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(
+        vm.run(0, None, 100).unwrap(),
+        Yield::Choice(&["First".into(), "Third".into()])
+    );
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 100)
+        .unwrap();
+    assert_eq!(
+        restored.run(100, Some(Input::Choose(1)), 100).unwrap(),
+        Yield::Choice(&["Record".into()])
+    );
+    assert_eq!(restored.number(0), 2);
+
+    let mut resumed = Vm::new(&program);
+    resumed
+        .restore_state(&restored.save_state().unwrap(), 200)
+        .unwrap();
+    assert_eq!(
+        resumed.run(200, Some(Input::Choose(0)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(resumed.number(1), 15);
+}

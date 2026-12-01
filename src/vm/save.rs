@@ -154,6 +154,8 @@ enum SavedPause {
     Choice {
         options: Vec<String>,
         targets: Vec<usize>,
+        #[serde(default, skip_serializing_if = "ChoiceMode::is_jump")]
+        mode: ChoiceMode,
     },
     Button {
         slot: u16,
@@ -175,9 +177,14 @@ impl SavedPause {
             Pause::Advance { clear_page } => Self::Advance {
                 clear_page: *clear_page,
             },
-            Pause::Choice { options, targets } => Self::Choice {
+            Pause::Choice {
+                options,
+                targets,
+                mode,
+            } => Self::Choice {
                 options: options.clone(),
                 targets: targets.clone(),
+                mode: *mode,
             },
             Pause::Button {
                 slot,
@@ -203,7 +210,15 @@ impl SavedPause {
     fn restore(self, now_ms: u64) -> Pause {
         match self {
             Self::Advance { clear_page } => Pause::Advance { clear_page },
-            Self::Choice { options, targets } => Pause::Choice { options, targets },
+            Self::Choice {
+                options,
+                targets,
+                mode,
+            } => Pause::Choice {
+                options,
+                targets,
+                mode,
+            },
             Self::Button {
                 slot,
                 preserve,
@@ -316,10 +331,17 @@ impl Vm<'_> {
         {
             return Err(SaveError::InvalidState("invalid for loop continuation"));
         }
-        if let Some(SavedPause::Choice { options, targets }) = &state.pause
+        if let Some(SavedPause::Choice {
+            options,
+            targets,
+            mode,
+        }) = &state.pause
             && (options.is_empty()
                 || options.len() != targets.len()
-                || targets.iter().any(|&target| target > eof))
+                || targets.iter().any(|&target| match mode {
+                    ChoiceMode::Number(_) => target > i32::MAX as usize,
+                    _ => target > eof,
+                }))
         {
             return Err(SaveError::InvalidState("invalid choice targets"));
         }

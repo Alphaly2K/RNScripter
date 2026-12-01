@@ -168,7 +168,10 @@ impl Program {
                         // The choice list can be continued after a comma onto the next line.
                         let mut remaining = remaining;
                         let origin = line;
-                        if name.eq_ignore_ascii_case("select") {
+                        if ["select", "selnum", "selgosub"]
+                            .iter()
+                            .any(|choice| name.eq_ignore_ascii_case(choice))
+                        {
                             while (args.is_empty() || args.ends_with(',')) && remaining.is_empty() {
                                 let Some((next_index, next)) = lines.next() else {
                                     return Err(at(line, "incomplete select choice list"));

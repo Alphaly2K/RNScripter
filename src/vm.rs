@@ -273,6 +273,20 @@ impl fmt::Display for VmError {
 
 impl Error for VmError {}
 
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+enum ChoiceMode {
+    #[default]
+    Jump,
+    Call,
+    Number(u16),
+}
+
+impl ChoiceMode {
+    fn is_jump(&self) -> bool {
+        matches!(self, Self::Jump)
+    }
+}
+
 enum Pause {
     Advance {
         clear_page: bool,
@@ -280,6 +294,7 @@ enum Pause {
     Choice {
         options: Vec<String>,
         targets: Vec<usize>,
+        mode: ChoiceMode,
     },
     Button {
         slot: u16,
@@ -603,11 +618,20 @@ impl<'a> Vm<'a> {
                     self.clear_text();
                 }
             }
-            (Some(Pause::Choice { targets, .. }), Some(Input::Choose(index))) => {
-                let Some(target) = targets.get(index) else {
+            (Some(Pause::Choice { targets, mode, .. }), Some(Input::Choose(index))) => {
+                let Some(&target) = targets.get(index) else {
                     return;
                 };
-                self.pc = *target;
+                match *mode {
+                    ChoiceMode::Jump => self.pc = target,
+                    ChoiceMode::Call => {
+                        self.calls.push(self.pc);
+                        self.pc = target;
+                    }
+                    ChoiceMode::Number(slot) => {
+                        self.numbers.insert(slot, target as i32);
+                    }
+                }
                 self.clear_text();
             }
             (
@@ -911,23 +935,47 @@ impl<'a> Vm<'a> {
                     self.clear_text();
                 }
             }
-            "select" => {
-                if args.is_empty() || !args.len().is_multiple_of(2) {
-                    return Err("select expects text and label pairs".into());
-                }
+            "select" | "selgosub" | "selnum" => {
                 let mut options = Vec::new();
                 let mut targets = Vec::new();
-                for [caption, label] in args.as_chunks::<2>().0 {
-                    let caption = self.string_expr(caption)?;
-                    if !caption.is_empty() {
-                        options.push(caption);
-                        targets.push(self.label(label)?);
+                let mode = if name == "selnum" {
+                    let (destination, captions) = args
+                        .split_first()
+                        .ok_or("selnum expects a destination variable")?;
+                    let slot = self.slot(destination, '%')?;
+                    for (index, caption) in captions.iter().enumerate() {
+                        let caption = self.string_expr(caption)?;
+                        if !caption.is_empty() {
+                            options.push(caption);
+                            targets.push(index);
+                        }
                     }
-                }
+                    ChoiceMode::Number(slot)
+                } else {
+                    if args.is_empty() || !args.len().is_multiple_of(2) {
+                        return Err(format!("{name} expects text and label pairs"));
+                    }
+                    for [caption, label] in args.as_chunks::<2>().0 {
+                        let caption = self.string_expr(caption)?;
+                        if !caption.is_empty() {
+                            options.push(caption);
+                            targets.push(self.label(label)?);
+                        }
+                    }
+                    if name == "selgosub" {
+                        ChoiceMode::Call
+                    } else {
+                        ChoiceMode::Jump
+                    }
+                };
                 if options.is_empty() {
-                    return Err("select has no visible choices".into());
+                    return Err(format!("{name} has no visible choices"));
                 }
-                self.pause = Some(Pause::Choice { options, targets });
+                self.pause = Some(Pause::Choice {
+                    options,
+                    targets,
+                    mode,
+                });
             }
             "btndef" => {
                 count(&args, 1, 1)?;
