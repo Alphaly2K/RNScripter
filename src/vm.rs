@@ -17,7 +17,9 @@ use csv::CsvFile;
 use custom_choices::CustomChoice;
 pub use custom_choices::TextChoiceButton;
 
-pub use menu_bar::{MenuBarAction, MenuBarEntry, MenuSelectColors, MenuWindowStyle, TextSpeed};
+pub use menu_bar::{
+    MenuBarAction, MenuBarEntry, MenuSelectColors, MenuSound, MenuWindowStyle, TextSpeed,
+};
 pub use save::SaveError;
 pub use text_buttons::DialogueLink;
 use text_buttons::TextButtons;
@@ -534,6 +536,7 @@ pub struct Vm<'a> {
     menu_bar: Option<Vec<MenuBarEntry>>,
     menu_window_style: Option<MenuWindowStyle>,
     menu_select_colors: Option<MenuSelectColors>,
+    menu_sounds: [String; 7],
     click_sounds: [String; 2],
     text_sprite_font: Option<TextSpriteFont>,
     lookback_flush_pending: bool,
@@ -626,6 +629,7 @@ impl<'a> Vm<'a> {
             menu_bar: None,
             menu_window_style: None,
             menu_select_colors: None,
+            menu_sounds: Default::default(),
             click_sounds: Default::default(),
             text_sprite_font: None,
             lookback_flush_pending: false,
@@ -1436,6 +1440,10 @@ impl<'a> Vm<'a> {
             "menuselectcolor" => {
                 count(&args, 3, 3)?;
                 self.set_menu_select_colors(&args)?;
+            }
+            "menuselectvoice" => {
+                count(&args, 7, 7)?;
+                self.set_menu_sounds(&args)?;
             }
             "rmenu" => {
                 if args.is_empty() || !args.len().is_multiple_of(2) {

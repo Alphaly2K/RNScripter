@@ -17,7 +17,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use rnscripter::{
-    Input, Program, ScriptEncoding, ScriptFormat, SystemRequest, TextSpeed, Vm, Yield,
+    AudioEvent, Input, MenuSound, Program, ScriptEncoding, ScriptFormat, SystemRequest, TextSpeed,
+    Vm, Yield,
 };
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
@@ -90,6 +91,7 @@ fn run() -> HostResult<()> {
         eprintln!("Could not load global variables: {error}");
     }
     let mut menu: Option<Menu> = None;
+    let mut menu_sound = None;
     let mut wave_volume = 100u8;
     let mut font_families = None;
     let mut history = VecDeque::new();
@@ -229,7 +231,7 @@ fn run() -> HostResult<()> {
             _ => None,
         };
         dirty |= vm.set_button_hover(hover.map(ButtonHit::id));
-        for event in vm.take_audio() {
+        for event in vm.take_audio().into_iter().chain(menu_sound.take()) {
             if let Some(playback) = &mut playback
                 && let Err(error) = playback.handle(event, &assets)
             {
@@ -270,9 +272,7 @@ fn run() -> HostResult<()> {
                 if let Some(body) = &menu.body {
                     draw.history(&mut canvas, body)?;
                 }
-                let colors = vm
-                    .menu_select_colors()
-                    .filter(|_| menu.bar_path.is_none() && menu.back_to_bar.is_none());
+                let colors = vm.menu_select_colors().filter(|_| menu.is_system());
                 draw.choices(&mut canvas, layout, &menu.labels, menu.selected, |index| {
                     colors.map_or([255; 3], |colors| menu.label_color(colors, index))
                 })?;
@@ -299,6 +299,7 @@ fn run() -> HostResult<()> {
         } else {
             events.wait_event_timeout(delay)
         };
+        let mut menu_cue = None;
         for event in initial.into_iter().chain(events.poll_iter()) {
             if matches!(event, Event::Quit { .. }) {
                 return Ok(());
@@ -309,8 +310,12 @@ fn run() -> HostResult<()> {
                     Event::MouseMotion { x, y, .. } => {
                         if let Some(index) =
                             menu_layout.as_ref().and_then(|layout| layout.hit(x, y))
+                            && index != open.selected
                         {
                             open.selected = index;
+                            if open.is_system() {
+                                menu_cue = Some(MenuSound::Hover);
+                            }
                             dirty = true;
                         }
                     }
@@ -343,6 +348,9 @@ fn run() -> HostResult<()> {
                     } => match key {
                         Keycode::Up | Keycode::Down => {
                             open.move_selection(key == Keycode::Up);
+                            if open.is_system() && open.labels.len() > 1 {
+                                menu_cue = Some(MenuSound::Hover);
+                            }
                             dirty = true;
                         }
                         Keycode::Return | Keycode::Space => action = open.action(open.selected),
@@ -424,6 +432,7 @@ fn run() -> HostResult<()> {
                     if let Some(items) = vm.right_menu() {
                         skipping = false;
                         menu = Some(Menu::system(items, vm.saving_allowed()));
+                        menu_cue = Some(MenuSound::Open);
                         vm.set_auto_mode(false, now);
                         dirty = true;
                         break;
@@ -439,6 +448,7 @@ fn run() -> HostResult<()> {
                         if let Some(items) = vm.right_menu() {
                             skipping = false;
                             menu = Some(Menu::system(items, vm.saving_allowed()));
+                            menu_cue = Some(MenuSound::Open);
                             vm.set_auto_mode(false, now);
                             dirty = true;
                             break;
@@ -514,6 +524,16 @@ fn run() -> HostResult<()> {
                 _ => {}
             }
         }
+        if let Some(action) = action {
+            menu_cue = match &menu {
+                Some(open) if open.is_system() => Some(open.activation_sound(action)),
+                _ if matches!(action, Action::System(SystemRequest::Menu)) => Some(MenuSound::Open),
+                _ => None,
+            };
+        }
+        menu_sound = menu_cue
+            .and_then(|cue| vm.menu_sound(cue))
+            .map(|path| AudioEvent::InterfaceSound { path: path.into() });
         if let Some(action) = action {
             dirty = true;
             match action {

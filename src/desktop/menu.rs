@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
 use rnscripter::{
-    MenuBarAction, MenuBarEntry, MenuItem, MenuSelectColors, SystemRequest, TextSpeed,
+    MenuBarAction, MenuBarEntry, MenuItem, MenuSelectColors, MenuSound, SystemRequest, TextSpeed,
 };
 
 use crate::saves::{SLOT_COUNT, Saves};
@@ -186,6 +186,22 @@ impl Menu {
         menu.body = Some(prompt);
         menu.selected = 1;
         menu
+    }
+
+    pub fn is_system(&self) -> bool {
+        self.bar_path.is_none() && self.back_to_bar.is_none()
+    }
+
+    pub fn activation_sound(&self, action: Action) -> MenuSound {
+        match action {
+            Action::Back if matches!(self.actions.first(), Some(Action::Confirmed(_))) => {
+                MenuSound::No
+            }
+            Action::Back => MenuSound::Cancel,
+            Action::Confirmed(_) => MenuSound::Yes,
+            Action::EmptySlot => MenuSound::Unavailable,
+            _ => MenuSound::Choose,
+        }
     }
 
     pub fn label_color(&self, colors: MenuSelectColors, index: usize) -> [u8; 3] {

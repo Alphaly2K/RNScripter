@@ -22,6 +22,18 @@ pub struct MenuSelectColors {
     pub unavailable: [u8; 3],
 }
 
+/// Events with an optional script sound in the in-game system menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuSound {
+    Open,
+    Cancel,
+    Hover,
+    Choose,
+    Unavailable,
+    Yes,
+    No,
+}
+
 /// The player's choice of script-defined character speed.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TextSpeed {
@@ -107,6 +119,20 @@ impl Vm<'_> {
 
     pub fn menu_select_colors(&self) -> Option<MenuSelectColors> {
         self.menu_select_colors
+    }
+
+    pub fn menu_sound(&self, event: MenuSound) -> Option<&str> {
+        let path = self.menu_sounds[event as usize].as_str();
+        (!path.is_empty()).then_some(path)
+    }
+
+    pub(super) fn set_menu_sounds(&mut self, args: &[&str]) -> Exec {
+        let mut sounds: [String; 7] = Default::default();
+        for (sound, arg) in sounds.iter_mut().zip(args) {
+            *sound = self.string_expr(arg)?;
+        }
+        self.menu_sounds = sounds;
+        Ok(())
     }
 
     pub(super) fn set_menu_select_colors(&mut self, args: &[&str]) -> Exec {

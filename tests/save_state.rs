@@ -288,7 +288,7 @@ return
 
 #[test]
 fn script_menu_bar_preserves_nested_order_and_host_actions_on_restore() {
-    use rnscripter::{MenuBarAction, MenuSelectColors, TextSpeed};
+    use rnscripter::{MenuBarAction, MenuSelectColors, MenuSound, TextSpeed};
 
     let program = Program::parse(
         r#"*define
@@ -306,6 +306,7 @@ insertmenu "Legacy action",SOMEACTION,2
 insertmenu "Text",SUB,1
 insertmenu "Fast",TEXTFAST,2
 menuselectcolor #ff0000,#00ff00,#0000ff
+menuselectvoice "open.wav","","hover.wav","choose.wav","warning.wav","yes.wav","no.wav"
 rmenu "Save",save
 game
 *start
@@ -329,6 +330,16 @@ end
             unavailable: [0, 0, 255],
         })
     );
+    assert_eq!(restored.menu_sound(MenuSound::Open), Some("open.wav"));
+    assert_eq!(restored.menu_sound(MenuSound::Cancel), None);
+    assert_eq!(restored.menu_sound(MenuSound::Hover), Some("hover.wav"));
+    assert_eq!(restored.menu_sound(MenuSound::Choose), Some("choose.wav"));
+    assert_eq!(
+        restored.menu_sound(MenuSound::Unavailable),
+        Some("warning.wav")
+    );
+    assert_eq!(restored.menu_sound(MenuSound::Yes), Some("yes.wav"));
+    assert_eq!(restored.menu_sound(MenuSound::No), Some("no.wav"));
     let [options, exit] = restored.menu_bar().unwrap() else {
         panic!("expected the submenu before Exit");
     };
