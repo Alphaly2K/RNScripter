@@ -64,11 +64,14 @@ fn run() -> HostResult<()> {
     };
     let files = GameFiles::open(&options.root)?;
     let (format, script) = host_script::read_script(&options.root)?;
-    let encoding = options.encoding.unwrap_or(match format {
-        ScriptFormat::Plain if std::str::from_utf8(&script).is_ok() => ScriptEncoding::Utf8,
-        _ => ScriptEncoding::ShiftJis,
+    let encoding = options.encoding.or(match format {
+        ScriptFormat::NscriptDat => Some(ScriptEncoding::ShiftJis),
+        ScriptFormat::Plain => None,
     });
-    let program = Program::from_bytes(&script, format, encoding)?;
+    let program = match encoding {
+        Some(encoding) => Program::from_bytes(&script, format, encoding),
+        None => Program::from_bytes_auto(&script, format),
+    }?;
     let mut vm = Vm::with_seed(&program, RandomState::new().hash_one(()));
     if let Some(path) = &options.translation_patch {
         let patch = host_translation::read_patch(path)?;

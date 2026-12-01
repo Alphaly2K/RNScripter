@@ -71,20 +71,38 @@ pub(crate) enum Op {
     },
 }
 
+fn decode_script(bytes: &[u8], format: ScriptFormat) -> Cow<'_, [u8]> {
+    match format {
+        ScriptFormat::Plain => Cow::Borrowed(bytes),
+        ScriptFormat::NscriptDat => Cow::Owned(bytes.iter().map(|byte| byte ^ 0x84).collect()),
+    }
+}
+
 impl Program {
     pub fn from_bytes(
         bytes: &[u8],
         format: ScriptFormat,
         encoding: ScriptEncoding,
     ) -> Result<Self, ScriptError> {
-        let bytes = match format {
-            ScriptFormat::Plain => Cow::Borrowed(bytes),
-            ScriptFormat::NscriptDat => Cow::Owned(bytes.iter().map(|b| b ^ 0x84).collect()),
+        Self::from_decoded_bytes(&decode_script(bytes, format), encoding)
+    }
+
+    /// Use UTF-8 for valid UTF-8 script data and Shift-JIS otherwise.
+    pub fn from_bytes_auto(bytes: &[u8], format: ScriptFormat) -> Result<Self, ScriptError> {
+        let decoded = decode_script(bytes, format);
+        let encoding = if std::str::from_utf8(&decoded).is_ok() {
+            ScriptEncoding::Utf8
+        } else {
+            ScriptEncoding::ShiftJis
         };
+        Self::from_decoded_bytes(&decoded, encoding)
+    }
+
+    fn from_decoded_bytes(bytes: &[u8], encoding: ScriptEncoding) -> Result<Self, ScriptError> {
         let text = match encoding {
-            ScriptEncoding::Utf8 => std::str::from_utf8(&bytes).ok().map(Cow::Borrowed),
+            ScriptEncoding::Utf8 => std::str::from_utf8(bytes).ok().map(Cow::Borrowed),
             ScriptEncoding::ShiftJis => {
-                encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(&bytes)
+                encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(bytes)
             }
         }
         .ok_or_else(|| ScriptError {

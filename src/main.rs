@@ -16,18 +16,18 @@ mod host_clock;
 mod host_script;
 mod host_translation;
 
-const USAGE: &str =
-    "Usage: rnscripter [--shift-jis] [--trace] [--translation-patch PATH] SCRIPT_OR_GAME_DIRECTORY";
+const USAGE: &str = "Usage: rnscripter [--shift-jis|--utf8] [--trace] [--translation-patch PATH] SCRIPT_OR_GAME_DIRECTORY";
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut encoding = ScriptEncoding::Utf8;
+    let mut encoding = None;
     let mut trace = false;
     let mut path = None;
     let mut translation_patch = None;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
-            Some("--shift-jis") => encoding = ScriptEncoding::ShiftJis,
+            Some("--shift-jis") => encoding = Some(ScriptEncoding::ShiftJis),
+            Some("--utf8") => encoding = Some(ScriptEncoding::Utf8),
             Some("--trace") => trace = true,
             Some("--translation-patch") => {
                 translation_patch = Some(PathBuf::from(
@@ -47,7 +47,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let path = path.ok_or(USAGE)?;
     let (format, script) = host_script::read_script(&path)?;
-    let program = Program::from_bytes(&script, format, encoding)?;
+    let program = match encoding {
+        Some(encoding) => Program::from_bytes(&script, format, encoding),
+        None => Program::from_bytes_auto(&script, format),
+    }?;
     let mut vm = Vm::with_seed(&program, RandomState::new().hash_one(()));
     if let Some(path) = translation_patch {
         let patch = host_translation::read_patch(&path)?;

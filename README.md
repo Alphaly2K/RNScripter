@@ -20,11 +20,11 @@ The host looks for `0.txt`, `00.txt`, or `nscript.dat` and reads loose assets an
 cargo run --locked -- --trace demos/crossing/0.txt
 ```
 
-Press Enter to advance and enter `1` or `2` to choose a route. `--trace` prints scene changes and audio requests. The terminal host is intended for script debugging.
+Press Enter to advance and enter `1` or `2` to choose a route. `--trace` prints scene changes and audio requests. The terminal host is intended for script debugging. It uses UTF-8 when the script is valid UTF-8, with Shift-JIS as the fallback. Use `--shift-jis` or `--utf8` to override detection.
 
 ## Translation patches
 
-Both hosts accept `--translation-patch PATH`. The patch is a UTF-8 file keyed by the original dialogue or choice text. Text without a matching entry is displayed as written. Clickable text links can be translated by matching their captions. For dialogue with ruby readings, match the base text without the reading.
+Both hosts accept `--translation-patch PATH`. The patch is a UTF-8 file keyed by the original dialogue or choice text. Text without a matching entry is displayed as written. Clickable text links can be translated by matching their captions. For dialogue with ruby readings, match the base text without the reading. A line with an inline click wait (`@`) needs a separate entry for each side of the wait. Keep the original spacing in each key.
 
 ```sh
 cargo run --locked --features desktop --bin rnscripter-play -- --translation-patch patch.json demos/crossing
