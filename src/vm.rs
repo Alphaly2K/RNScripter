@@ -27,12 +27,15 @@ use text_buttons::TextButtons;
 pub use text_layout::{DialogueGlyph, TextDirection};
 use text_layout::{LineBreakRules, RubySpan, RubyStyle};
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
 use crate::image::{ImageSpec, ImageTransparency, TextImageSpec};
-use crate::script::{Op, Program, TextWait, command, dialogue_assignment_prefix, ruby_prefix};
+use crate::script::{
+    Op, Program, ScriptEncoding, TextWait, command, dialogue_assignment_prefix, ruby_prefix,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1096,18 +1099,10 @@ impl<'a> Vm<'a> {
             }
             let slot = self.slot(&remaining[..len + 1], sigil)?;
             if sigil == '%' {
-                let number = self.number(slot).to_string();
-                if self.program.full_width_numbers {
-                    expanded.extend(number.chars().map(|digit| {
-                        match digit {
-                            '-' => '－',
-                            digit => char::from_u32('０' as u32 + digit as u32 - '0' as u32)
-                                .expect("decimal digit"),
-                        }
-                    }));
-                } else {
-                    expanded.push_str(&number);
-                }
+                expanded.push_str(&format_script_number(
+                    self.number(slot),
+                    self.program.encoding,
+                ));
             } else {
                 expanded.push_str(self.string(slot));
             }
@@ -2005,11 +2000,45 @@ impl<'a> Vm<'a> {
                     }
                 }
             }
-            "itoa" => {
+            "itoa" | "itoa2" => {
                 count(&args, 2, 2)?;
                 let slot = self.slot(args[0], '$')?;
-                self.strings
-                    .insert(slot, self.number_expr(args[1])?.to_string());
+                let value = self.number_expr(args[1])?;
+                let text = if name == "itoa2" {
+                    format_script_number(value, self.program.encoding)
+                } else {
+                    value.to_string()
+                };
+                self.strings.insert(slot, text);
+            }
+            "atoi" | "len" => {
+                count(&args, 2, 2)?;
+                let destination = self.number_target(args[0])?;
+                let text = self.string_expr(args[1])?;
+                let value = if name == "atoi" {
+                    decimal_prefix(&text)
+                } else {
+                    i32::try_from(script_bytes(&text, self.program.encoding)?.len())
+                        .unwrap_or(i32::MAX)
+                };
+                self.write_number(destination, value);
+            }
+            "mid" => {
+                count(&args, 4, 4)?;
+                let destination = self.slot(args[0], '$')?;
+                let text = self.string_expr(args[1])?;
+                let start = usize::try_from(self.number_expr(args[2])?).unwrap_or(usize::MAX);
+                let length = usize::try_from(self.number_expr(args[3])?).unwrap_or(usize::MAX);
+                let bytes = script_bytes(&text, self.program.encoding)?;
+                let end = start.saturating_add(length).min(bytes.len());
+                let part = bytes.get(start..end).unwrap_or_default();
+                let part = match self.program.encoding {
+                    ScriptEncoding::ShiftJis => {
+                        encoding_rs::SHIFT_JIS.decode_without_bom_handling(part).0
+                    }
+                    ScriptEncoding::Utf8 => String::from_utf8_lossy(part),
+                };
+                self.strings.insert(destination, part.into_owned());
             }
             "add" | "sub" | "mul" | "div" | "mod" | "inc" | "dec" => {
                 self.arithmetic(name, &args)?
@@ -3325,6 +3354,53 @@ impl<'a> Vm<'a> {
             }
         }
     }
+}
+
+fn script_bytes(text: &str, encoding: ScriptEncoding) -> Exec<Cow<'_, [u8]>> {
+    match encoding {
+        ScriptEncoding::ShiftJis => {
+            let (bytes, _, errors) = encoding_rs::SHIFT_JIS.encode(text);
+            if errors {
+                return Err("string contains characters outside Shift-JIS".into());
+            }
+            Ok(bytes)
+        }
+        ScriptEncoding::Utf8 => Ok(Cow::Borrowed(text.as_bytes())),
+    }
+}
+
+fn format_script_number(value: i32, encoding: ScriptEncoding) -> String {
+    let text = value.to_string();
+    if encoding == ScriptEncoding::Utf8 {
+        return text;
+    }
+    text.bytes()
+        .map(|byte| match byte {
+            b'-' => '－',
+            digit => char::from_u32('０' as u32 + u32::from(digit - b'0')).expect("decimal digit"),
+        })
+        .collect()
+}
+
+fn decimal_prefix(text: &str) -> i32 {
+    let text = text.trim_start_matches(|character: char| character.is_ascii_whitespace());
+    let (negative, digits) = if let Some(digits) = text.strip_prefix('-') {
+        (true, digits)
+    } else {
+        (false, text.strip_prefix('+').unwrap_or(text))
+    };
+    digits
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .fold(0i32, |value, digit| {
+            let digit = i32::from(digit - b'0');
+            let value = value.saturating_mul(10);
+            if negative {
+                value.saturating_sub(digit)
+            } else {
+                value.saturating_add(digit)
+            }
+        })
 }
 
 fn bgm_path(raw: &str) -> (&str, u32) {

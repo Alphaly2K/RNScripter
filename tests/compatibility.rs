@@ -419,3 +419,45 @@ end
     assert_eq!(order(&restored), [Right, Left, Center]);
     assert_eq!(restored.scene().standing_baseline(Center), Some(140));
 }
+
+#[test]
+fn string_commands_follow_the_scripts_byte_encoding() {
+    use rnscripter::{ScriptEncoding, ScriptFormat};
+
+    for (encoding, byte_length, second_start, formatted) in [
+        (ScriptEncoding::ShiftJis, 4, 2, "－４２"),
+        (ScriptEncoding::Utf8, 7, 3, "-42"),
+    ] {
+        let script = format!(
+            r#"*start
+mov $0,"日Aｶ"
+len %0,$0
+mid $1,$0,0,{second_start}
+mid $2,$0,{second_start},-1
+mid $3,$0,-1,2
+itoa2 $4,-42
+atoi %1,"  -17px"
+atoi %2,"+8ms"
+atoi %3,"-2147483648"
+atoi %4,"x12"
+end
+"#,
+        );
+        let bytes = match encoding {
+            ScriptEncoding::Utf8 => script.as_bytes().to_vec(),
+            ScriptEncoding::ShiftJis => encoding_rs::SHIFT_JIS.encode(&script).0.into_owned(),
+        };
+        let program = Program::from_bytes(&bytes, ScriptFormat::Plain, encoding).unwrap();
+        let mut vm = Vm::new(&program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
+        assert_eq!(vm.number(0), byte_length);
+        assert_eq!(
+            [vm.string(1), vm.string(2), vm.string(3), vm.string(4)],
+            ["日", "Aｶ", "", formatted]
+        );
+        assert_eq!(
+            [vm.number(1), vm.number(2), vm.number(3), vm.number(4)],
+            [-17, 8, i32::MIN, 0]
+        );
+    }
+}

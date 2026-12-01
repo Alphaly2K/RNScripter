@@ -32,5 +32,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `dwaveload` decodes an idle channel before `dwaveplay` or `dwaveplayloop`. Saves restore idle preloads and restart loops. A native audio check removed the source after preloading and verified playback from memory.
 - `savetime` queries the host’s local modification time for a save slot. Native verification covered timezone conversion across midnight, a leap day, and an empty slot.
 - `date` and `time` use the host’s local calendar and clock while VM timers use the supplied monotonic clock. The desktop and terminal hosts verified both commands with a configured timezone.
+- `len`, `mid`, and `itoa2` follow the script’s Shift-JIS or UTF-8 mode. `atoi` reads a decimal prefix. Tests cover mixed Japanese text and signed values in both encodings.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

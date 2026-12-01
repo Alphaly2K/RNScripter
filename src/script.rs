@@ -48,7 +48,7 @@ pub struct Program {
     screen_size: (u32, u32),
     pub(crate) digest: [u8; 32],
     pub(crate) global_start: u16,
-    pub(crate) full_width_numbers: bool,
+    pub(crate) encoding: ScriptEncoding,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,7 +91,7 @@ impl Program {
             message: format!("script contains invalid {encoding:?} bytes"),
         })?;
         let mut program = Self::parse(&text)?;
-        program.full_width_numbers = encoding == ScriptEncoding::ShiftJis;
+        program.encoding = encoding;
         Ok(program)
     }
 
@@ -134,7 +134,7 @@ impl Program {
             screen_size,
             digest,
             global_start,
-            full_width_numbers: false,
+            encoding: ScriptEncoding::Utf8,
         };
         let mut lines = source.lines().enumerate();
         while let Some((index, raw)) = lines.next() {

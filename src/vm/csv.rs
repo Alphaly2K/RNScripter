@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::script::ScriptEncoding;
+
 use super::{Exec, Pause, Vm, VmError, count};
 
 pub(super) const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -67,7 +69,7 @@ impl Vm<'_> {
         if bytes.len() > MAX_BYTES {
             return Err(error("CSV exceeds its size limit"));
         }
-        let text = if self.program.full_width_numbers {
+        let text = if self.program.encoding == ScriptEncoding::ShiftJis {
             encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(bytes)
         } else {
             std::str::from_utf8(bytes)
@@ -163,7 +165,7 @@ impl Vm<'_> {
     pub(super) fn csv_close(&mut self, args: &[&str]) -> Exec {
         count(args, 0, 0)?;
         if let Some(CsvFile::Write { path, data }) = &self.csv {
-            let bytes = if self.program.full_width_numbers {
+            let bytes = if self.program.encoding == ScriptEncoding::ShiftJis {
                 let (bytes, _, errors) = encoding_rs::SHIFT_JIS.encode(data);
                 if errors {
                     return Err("CSV contains characters outside Shift-JIS".into());
