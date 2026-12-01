@@ -62,6 +62,9 @@ pub struct DialogueGlyph<'a> {
 pub(super) struct LineBreakRules {
     pub enabled: bool,
     custom: Option<[String; 2]>,
+    // Changes affect future wraps, so retain their offsets when redrawing the page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    indents: Vec<(usize, i32)>,
 }
 
 impl Default for LineBreakRules {
@@ -69,6 +72,7 @@ impl Default for LineBreakRules {
         Self {
             enabled: true,
             custom: None,
+            indents: Vec::new(),
         }
     }
 }
@@ -87,6 +91,47 @@ impl LineBreakRules {
         } else {
             self.custom = Some(rules);
         }
+    }
+
+    pub fn indent(&mut self, index: usize, cells: i32) {
+        if self
+            .indents
+            .last()
+            .is_some_and(|&(offset, _)| offset == index)
+        {
+            self.indents.pop();
+        }
+        if self.indents.last().map_or(0, |&(_, cells)| cells) != cells {
+            self.indents.push((index, cells));
+        }
+    }
+
+    pub fn clear_page(&mut self) {
+        let cells = self.indents.last().map_or(0, |&(_, cells)| cells);
+        self.reset_indent();
+        self.indent(0, cells);
+    }
+
+    pub fn reset_indent(&mut self) {
+        self.indents.clear();
+    }
+
+    pub fn valid_indents(&self, text: &str) -> bool {
+        self.indents
+            .iter()
+            .all(|&(index, cells)| cells >= 0 && text.is_char_boundary(index))
+            && self.indents.windows(2).all(|pair| pair[0].0 < pair[1].0)
+    }
+
+    fn for_translation(&self, text: &TranslatedText<'_>) -> Cow<'_, Self> {
+        if self.indents.is_empty() {
+            return Cow::Borrowed(self);
+        }
+        let mut translated = self.clone();
+        for (index, _) in &mut translated.indents {
+            *index = text.display_offset(*index);
+        }
+        Cow::Owned(translated)
     }
 
     fn keeps_together(&self, previous: char, following: char) -> bool {
@@ -166,7 +211,7 @@ impl Scene {
                 self.text_cursor,
                 self.text_direction,
                 &ruby_spans,
-                &self.line_break_rules,
+                &self.line_break_rules.for_translation(&text),
                 |index, mut glyph, _| {
                     if index >= display_end {
                         return Ok(());
@@ -273,9 +318,18 @@ impl TextWindow {
         });
         // Half pixels preserve half-width advances at odd pitches.
         let mut cursor = [0, 1].map(|axis| i64::from(initial_cursor[axis]) * pitch[axis] * 2);
-        let limit = i64::from(self.grid[inline].max(1)) * pitch[inline] * 2;
-        let next_line = |cursor: &mut [i64; 2]| {
-            cursor[inline] = 0;
+        let cells = self.grid[inline].max(1);
+        let limit = i64::from(cells) * pitch[inline] * 2;
+        let mut indents = rules.indents.iter().peekable();
+        let mut indent = 0;
+        let mut indent_at = |index| {
+            while let Some(&(_, count)) = indents.next_if(|&&(offset, _)| offset <= index) {
+                indent = i64::from(count.min(cells - 1)) * pitch[inline] * 2;
+            }
+            indent
+        };
+        let next_line = |cursor: &mut [i64; 2], indent| {
+            cursor[inline] = indent;
             let step = if direction == TextDirection::Vertical {
                 -2
             } else {
@@ -328,6 +382,7 @@ impl TextWindow {
             })
         });
         let mut protected_until = 0;
+        let mut line_start = 0;
         while let Some(TextRun {
             index,
             base,
@@ -335,18 +390,21 @@ impl TextWindow {
             ruby,
         }) = runs.next()
         {
+            let indent = indent_at(index);
             if base == "\n" {
-                next_line(&mut cursor);
+                next_line(&mut cursor, 0);
+                line_start = 0;
                 continue;
             }
             if index >= protected_until {
                 let mut group_width = run_width;
                 if rules.enabled {
+                    let available = limit - indent.min(cursor[inline].max(0));
                     let mut last = base.chars().next_back().expect("nonempty text run");
                     for next in runs.clone() {
                         let first = next.base.chars().next().expect("nonempty text run");
                         let total = group_width.saturating_add(next.advance);
-                        if total > limit || !rules.keeps_together(last, first) {
+                        if total > available || !rules.keeps_together(last, first) {
                             break;
                         }
                         group_width = total;
@@ -354,8 +412,11 @@ impl TextWindow {
                         protected_until = next.index + next.base.len();
                     }
                 }
-                if cursor[inline] != 0 && cursor[inline].saturating_add(group_width) > limit {
-                    next_line(&mut cursor);
+                if cursor[inline] != line_start
+                    && cursor[inline].saturating_add(group_width) > limit
+                {
+                    next_line(&mut cursor, indent);
+                    line_start = indent;
                 }
             }
             let Some((span, ruby_size)) = ruby else {
@@ -429,15 +490,15 @@ impl TextWindow {
             }
             cursor[inline] = cursor[inline].saturating_add(run_width);
         }
-        let mut line_start = cursor;
-        next_line(&mut line_start);
+        let mut following_line = cursor;
+        next_line(&mut following_line, 0);
+        if cursor[inline] >= limit {
+            cursor = following_line;
+            cursor[inline] = indent_at(text.len());
+        }
         Ok(TextPositions {
-            cursor: position(if cursor[inline] >= limit {
-                line_start
-            } else {
-                cursor
-            }),
-            next_line: position(line_start),
+            cursor: position(cursor),
+            next_line: position(following_line),
         })
     }
 }

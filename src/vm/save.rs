@@ -855,6 +855,13 @@ impl Vm<'_> {
         }) {
             return Err(SaveError::InvalidState("invalid save checkpoint"));
         }
+        if !state
+            .scene
+            .line_break_rules
+            .valid_indents(&state.scene.text)
+        {
+            return Err(SaveError::InvalidState("invalid dialogue indentation"));
+        }
         let mut previous_end = 0;
         for span in &state.scene.ruby_spans {
             if span.start < previous_end

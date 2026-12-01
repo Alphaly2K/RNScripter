@@ -141,3 +141,51 @@ end
     );
     assert_eq!(restored.number(1), 2);
 }
+
+#[test]
+fn indent_only_changes_future_automatic_wraps_even_after_restoring_translated_text() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,3,6,16,16,0,2,0,0,0,#ffffff,0,0,319,239
+indent 1
+甲乙丙丁戊
+己@/
+indent 0
+庚辛壬癸@/
+getcursorpos %0,%1
+end
+"#,
+    )
+    .unwrap();
+    let lookup = |source: &str| (source == "甲乙丙丁戊").then(|| "ABCDEFGH".to_owned());
+    let mut vm = Vm::new(&program);
+    vm.set_text_translator(lookup);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+
+    let mut restored = Vm::new(&program);
+    restored.set_text_translator(lookup);
+    restored
+        .restore_state(&vm.save_state_at(1).unwrap(), 100)
+        .unwrap();
+    let mut positions = BTreeMap::new();
+    restored
+        .scene()
+        .position_dialogue(|glyph| {
+            positions.insert(glyph.character, glyph.origin);
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap();
+    assert_eq!(positions[&'A'], [10, 20]);
+    assert_eq!(positions[&'G'], [26, 38]);
+    assert_eq!(positions[&'己'], [10, 56]);
+    assert_eq!(positions[&'壬'], [10, 74]);
+    assert_eq!(
+        restored.run(101, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!([restored.number(0), restored.number(1)], [42, 74]);
+}

@@ -1791,6 +1791,7 @@ impl<'a> Vm<'a> {
         self.dialogue_log.tag = None;
         self.dialogue_continued = false;
         self.scene.text.clear();
+        self.scene.line_break_rules.clear_page();
         self.scene.translation_spans.clear();
         self.dialogue_characters = 0;
         self.scene.visible_text_end = None;
@@ -1839,6 +1840,7 @@ impl<'a> Vm<'a> {
         self.dialogue_characters = 0;
         self.loops.clear();
         self.scene.line_break_rules.enabled = true;
+        self.scene.line_break_rules.reset_indent();
         self.scene = Scene {
             line_break_rules: std::mem::take(&mut self.scene.line_break_rules),
             dialogue_font: self.scene.dialogue_font.take(),
@@ -2862,6 +2864,13 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.scene.ruby_style = None;
             }
+            "indent" => {
+                count(&args, 1, 1)?;
+                let cells = self.number_expr(args[0])?.max(0);
+                self.scene
+                    .line_break_rules
+                    .indent(self.scene.text.len(), cells);
+            }
             "kinsoku" => {
                 count(&args, 1, 1)?;
                 self.scene.line_break_rules.enabled = match args[0] {
@@ -3672,6 +3681,7 @@ impl<'a> Vm<'a> {
             bounds,
             bounds_image: None,
         });
+        self.scene.line_break_rules.reset_indent();
         self.clear_text();
         Ok(())
     }
