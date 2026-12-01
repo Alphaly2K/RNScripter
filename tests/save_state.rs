@@ -167,6 +167,61 @@ reset
 }
 
 #[test]
+fn label_visits_follow_execution_and_survive_reset_and_slot_rollback() {
+    let program = Program::parse(
+        r#"*define
+labellog
+game
+*start
+mov $0,"*FERRY"
+if lchk $0 mov %0,1
+select "Ferry",*ferry,"Shore",*shore
+*shore
+end
+*skipped
+*ferry
+if lchk "*ferry" & %0=0 mov %1,1
+*fallthrough
+if lchk *fallthrough mov %2,1
+if lchk *skipped mov %3,1
+if lchk *shore mov %4,1
+end
+"#,
+    )
+    .unwrap();
+    let mut live = Vm::new(&program);
+    assert!(matches!(live.run(0, None, 100).unwrap(), Yield::Choice(_)));
+    let before_choice = live.save_state().unwrap();
+    assert_eq!(
+        live.run(1, Some(Input::Choose(0)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(
+        [
+            live.number(1),
+            live.number(2),
+            live.number(3),
+            live.number(4)
+        ],
+        [1, 1, 0, 0]
+    );
+    live.restore_state(&before_choice, 10).unwrap();
+    live.reset_game().unwrap();
+    assert!(matches!(live.run(11, None, 100).unwrap(), Yield::Choice(_)));
+    assert_eq!(live.number(0), 1);
+
+    let mut reopened = Vm::new(&program);
+    reopened
+        .restore_label_log(&live.save_label_log().unwrap())
+        .unwrap();
+    assert!(matches!(
+        reopened.run(0, None, 100).unwrap(),
+        Yield::Choice(_)
+    ));
+    assert_eq!(reopened.number(0), 1);
+}
+
+#[test]
 fn loading_a_save_from_systemcall_resumes_the_script() {
     let program = Program::parse("*start\nsystemcall save\nlookbackflush\nclick\nend\n").unwrap();
     let mut original = Vm::new(&program);

@@ -4,6 +4,7 @@ use super::*;
 
 const MAGIC: &[u8] = b"RNS\0";
 const GLOBAL_MAGIC: &[u8] = b"RNG\0";
+const LABEL_LOG_MAGIC: &[u8] = b"RNL\0";
 const VERSION: u8 = 1;
 
 #[derive(Debug)]
@@ -310,6 +311,12 @@ struct Globals {
     script: [u8; 32],
     numbers: BTreeMap<u16, i32>,
     strings: BTreeMap<u16, String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct LabelLog {
+    script: [u8; 32],
+    labels: BTreeSet<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1224,6 +1231,34 @@ impl Vm<'_> {
         self.strings.split_off(&start);
         self.numbers.append(&mut globals.numbers);
         self.strings.append(&mut globals.strings);
+        Ok(())
+    }
+
+    /// Serialize label visits separately from individual save slots.
+    pub fn save_label_log(&self) -> Result<Vec<u8>, SaveError> {
+        encode(
+            LABEL_LOG_MAGIC,
+            &LabelLog {
+                script: self.program.digest,
+                labels: self.visited_labels.clone(),
+            },
+        )
+    }
+
+    /// Import label visits for the same script without clearing live progress.
+    pub fn restore_label_log(&mut self, data: &[u8]) -> Result<(), SaveError> {
+        let log: LabelLog = decode(LABEL_LOG_MAGIC, data)?;
+        if log.script != self.program.digest {
+            return Err(SaveError::WrongScript);
+        }
+        if log
+            .labels
+            .iter()
+            .any(|label| !self.program.labels.contains_key(label))
+        {
+            return Err(SaveError::InvalidState("unknown label in label log"));
+        }
+        self.visited_labels.extend(log.labels);
         Ok(())
     }
 }

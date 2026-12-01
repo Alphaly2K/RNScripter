@@ -12,10 +12,12 @@ use sha2::{Digest, Sha256};
 use crate::assets::{HostResult, write_atomic};
 
 const GLOBALS: &str = "globals.rns";
+const LABEL_LOG: &str = "labels.rns";
 
 pub struct Saves {
     directory: PathBuf,
     last_globals: Vec<u8>,
+    last_label_count: usize,
 }
 
 impl Saves {
@@ -32,6 +34,7 @@ impl Saves {
         Ok(Self {
             directory,
             last_globals: Vec::new(),
+            last_label_count: 0,
         })
     }
 
@@ -93,6 +96,25 @@ impl Saves {
                 self.last_globals = data;
                 self.write(GLOBALS, &self.last_globals)?;
             }
+        }
+        Ok(())
+    }
+
+    pub fn restore_label_log(&mut self, vm: &mut Vm<'_>) -> HostResult<()> {
+        match self.read(LABEL_LOG) {
+            Ok(data) => vm.restore_label_log(&data)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.last_label_count = vm.visited_label_count();
+        Ok(())
+    }
+
+    pub fn persist_label_log(&mut self, vm: &Vm<'_>) -> HostResult<()> {
+        let count = vm.visited_label_count();
+        if count != self.last_label_count {
+            self.write(LABEL_LOG, &vm.save_label_log()?)?;
+            self.last_label_count = count;
         }
         Ok(())
     }

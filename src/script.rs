@@ -59,6 +59,7 @@ pub(crate) struct Located {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Op {
+    Label(String),
     Command {
         name: String,
         args: String,
@@ -156,6 +157,7 @@ impl Program {
             encoding: ScriptEncoding::Utf8,
         };
         let mut in_define = false;
+        let mut label_log = false;
         let mut english = false;
         let mut wide_tags = false;
         let mut lines = source.lines().enumerate();
@@ -210,6 +212,14 @@ impl Program {
                                 ));
                             }
                             english = true;
+                        } else if name.eq_ignore_ascii_case("labellog") {
+                            if !in_define || !args.is_empty() {
+                                return Err(at(
+                                    line,
+                                    "labellog takes no arguments and requires *define",
+                                ));
+                            }
+                            label_log = true;
                         } else if name.eq_ignore_ascii_case("zenkakko") {
                             if !in_define || !args.is_empty() {
                                 return Err(at(
@@ -251,6 +261,19 @@ impl Program {
                 }
             }
         }
+        // Older saves store instruction offsets in scripts without label logging.
+        if !label_log {
+            let mut address = 0;
+            program.ops.retain(|located| {
+                if let Op::Label(name) = &located.op {
+                    program.labels.insert(name.clone(), address);
+                    false
+                } else {
+                    address += 1;
+                    true
+                }
+            });
+        }
         Ok(program)
     }
 
@@ -264,13 +287,14 @@ impl Program {
         }
         let name = &rest[1..1 + name_len];
         let next_op = self.ops.len();
-        if self
-            .labels
-            .insert(name.to_ascii_lowercase(), next_op)
-            .is_some()
-        {
+        let key = name.to_ascii_lowercase();
+        if self.labels.insert(key.clone(), next_op).is_some() {
             return Err(at(line, format!("duplicate label '*{name}'")));
         }
+        self.ops.push(Located {
+            line,
+            op: Op::Label(key),
+        });
         let remaining = rest[1 + name_len..].trim_start_matches([' ', '\t']);
         if !remaining.is_empty() && !remaining.starts_with([':', ';']) {
             return Err(at(line, "expected ':' after label"));

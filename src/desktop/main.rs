@@ -102,6 +102,9 @@ fn run() -> HostResult<()> {
     if let Err(error) = saves.restore_globals(&mut vm) {
         eprintln!("Could not load global variables: {error}");
     }
+    if let Err(error) = saves.restore_label_log(&mut vm) {
+        eprintln!("Could not load the label log: {error}");
+    }
     let mut menu: Option<Menu> = None;
     let mut menu_sound = None;
     let mut wave_volume = 100u8;
@@ -282,6 +285,9 @@ fn run() -> HostResult<()> {
             }
             if let Err(error) = saves.persist_globals(&vm) {
                 eprintln!("Could not store global variables: {error}");
+            }
+            if let Err(error) = saves.persist_label_log(&vm) {
+                eprintln!("Could not store the label log: {error}");
             }
             if matches!(current, State::End) {
                 return Ok(());

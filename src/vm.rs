@@ -696,6 +696,7 @@ pub struct Vm<'a> {
     archive_enabled: bool,
     sar_paths: Vec<String>,
     globals_enabled: bool,
+    visited_labels: BTreeSet<String>,
     right_menu_enabled: bool,
     keep_text_during_effects: bool,
     keep_text_during_buttons: bool,
@@ -812,6 +813,7 @@ impl<'a> Vm<'a> {
             archive_enabled: false,
             sar_paths: Vec::new(),
             globals_enabled: false,
+            visited_labels: BTreeSet::new(),
             right_menu_enabled: true,
             keep_text_during_effects: false,
             keep_text_during_buttons: false,
@@ -883,6 +885,11 @@ impl<'a> Vm<'a> {
 
     pub fn globals_enabled(&self) -> bool {
         self.globals_enabled
+    }
+
+    /// Number of labels visited. Hosts can compare it with the last stored log.
+    pub fn visited_label_count(&self) -> usize {
+        self.visited_labels.len()
     }
 
     /// Available right-click actions, if the script allows a right-click menu.
@@ -966,6 +973,12 @@ impl<'a> Vm<'a> {
             };
             self.pc += 1;
             let result = match &located.op {
+                Op::Label(name) => {
+                    if !self.visited_labels.contains(name) {
+                        self.visited_labels.insert(name.clone());
+                    }
+                    Ok(())
+                }
                 Op::Command { name, args } => self.execute(name, args, located.line, now_ms),
                 Op::Text {
                     text,
@@ -1894,7 +1907,7 @@ impl<'a> Vm<'a> {
         }
         let args = arguments(raw)?;
         match name {
-            "english" => count(&args, 0, 0)?,
+            "english" | "labellog" => count(&args, 0, 0)?,
             "game" => {
                 count(&args, 0, 0)?;
                 self.pc = self.label("*start")?;
@@ -2529,7 +2542,15 @@ impl<'a> Vm<'a> {
                 let next = self.calls.last().and_then(|&address| {
                     self.program.ops[address..].iter().find(|located| {
                         // The parser emits an empty text operation for the newline after `@`.
-                        !matches!(&located.op, Op::Text { text, wait: TextWait::None, .. } if text.is_empty())
+                        match &located.op {
+                            Op::Label(_) => false,
+                            Op::Text {
+                                text,
+                                wait: TextWait::None,
+                                ..
+                            } if text.is_empty() => false,
+                            _ => true,
+                        }
                     })
                 });
                 let is_choice = matches!(next, Some(located) if matches!(&located.op, Op::Command { name, .. } if name == "csel"));
@@ -3425,6 +3446,16 @@ impl<'a> Vm<'a> {
     fn comparison<'b>(&self, input: &'b str) -> Exec<(bool, &'b str)> {
         use std::cmp::Ordering::{Equal, Greater, Less};
         let input = input.trim_start();
+        let (command, operand) = command(input);
+        if command.eq_ignore_ascii_case("lchk") {
+            let prefix = usize::from(operand.starts_with('*'));
+            let end = prefix + string_end(&operand[prefix..])?;
+            let name = self.label_name(&operand[..end])?;
+            return Ok((
+                self.visited_labels.contains(&name),
+                operand[end..].trim_start(),
+            ));
+        }
         let is_string = matches!(input.as_bytes().first(), Some(b'"' | b'$'));
         let left_end = if is_string {
             string_end(input)?
@@ -3459,7 +3490,7 @@ impl<'a> Vm<'a> {
         Ok((matched, rhs[consumed..].trim_start()))
     }
 
-    fn label(&self, name: &str) -> Exec<usize> {
+    fn label_name(&self, name: &str) -> Exec<String> {
         let label_value;
         let name = if name.starts_with(['$', '"']) {
             label_value = self.string_expr(name)?;
@@ -3467,10 +3498,17 @@ impl<'a> Vm<'a> {
         } else {
             name
         };
-        let name = name.strip_prefix('*').ok_or("expected *label")?;
+        Ok(name
+            .strip_prefix('*')
+            .ok_or("expected *label")?
+            .to_ascii_lowercase())
+    }
+
+    fn label(&self, name: &str) -> Exec<usize> {
+        let name = self.label_name(name)?;
         self.program
             .labels
-            .get(&name.to_ascii_lowercase())
+            .get(&name)
             .copied()
             .ok_or_else(|| format!("unknown label *{name}"))
     }
