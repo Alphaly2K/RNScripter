@@ -297,6 +297,10 @@ pub enum AudioEvent {
         bus: AudioBus,
         percent: u8,
     },
+    /// Play a one-shot interface sound independently of the script wave channels.
+    InterfaceSound {
+        path: String,
+    },
     ChannelVolume {
         channel: u16,
         percent: u8,
@@ -350,6 +354,8 @@ pub struct MenuItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
     Advance,
+    /// Advance for fast-forward without playing the configured click sound.
+    AdvanceSilently,
     FileExists(bool),
     /// Zero-based index into the current choice list.
     Choose(usize),
@@ -528,6 +534,7 @@ pub struct Vm<'a> {
     menu_bar: Option<Vec<MenuBarEntry>>,
     menu_window_style: Option<MenuWindowStyle>,
     menu_select_colors: Option<MenuSelectColors>,
+    click_sounds: [String; 2],
     text_sprite_font: Option<TextSpriteFont>,
     lookback_flush_pending: bool,
     stop_skip_pending: bool,
@@ -619,6 +626,7 @@ impl<'a> Vm<'a> {
             menu_bar: None,
             menu_window_style: None,
             menu_select_colors: None,
+            click_sounds: Default::default(),
             text_sprite_font: None,
             lookback_flush_pending: false,
             stop_skip_pending: false,
@@ -1078,6 +1086,12 @@ impl<'a> Vm<'a> {
     }
 
     fn resume(&mut self, now_ms: u64, input: Option<Input>) {
+        let silent_advance = input == Some(Input::AdvanceSilently);
+        let input = if silent_advance {
+            Some(Input::Advance)
+        } else {
+            input
+        };
         if let Some(Pause::RevealText {
             next_at_ms,
             delay_ms,
@@ -1093,6 +1107,7 @@ impl<'a> Vm<'a> {
             return;
         }
         let deadline_reached = self.input_wait_deadline().is_some_and(|at| now_ms >= at);
+        let mut click_sound = None;
         match (&self.pause, input) {
             (Some(Pause::FileExists { destination, .. }), Some(Input::FileExists(exists))) => {
                 self.write_number(*destination, i32::from(exists));
@@ -1110,6 +1125,9 @@ impl<'a> Vm<'a> {
                 }),
                 input,
             ) if input == Some(Input::Advance) || deadline_reached => {
+                if !silent_advance && input == Some(Input::Advance) {
+                    click_sound = Some(usize::from(*clear_page));
+                }
                 if *dialogue {
                     self.dialogue_characters = 0;
                 }
@@ -1189,6 +1207,13 @@ impl<'a> Vm<'a> {
                 self.last_button_wait_ms = elapsed_ms(now_ms, *started_ms);
                 if *text_wait {
                     self.dialogue_characters = 0;
+                    if !deadline_reached && !silent_advance && id == 0 {
+                        let page = self
+                            .text_waits
+                            .last_key_value()
+                            .is_some_and(|(_, page)| *page);
+                        click_sound = Some(usize::from(page));
+                    }
                 }
                 if id > 0 {
                     self.set_button_hover(Some(id));
@@ -1220,6 +1245,12 @@ impl<'a> Vm<'a> {
                 self.scene.effect = None;
             }
             _ => return,
+        }
+        if let Some(index) = click_sound {
+            let path = &self.click_sounds[index];
+            if !path.is_empty() {
+                self.queue_audio(AudioEvent::InterfaceSound { path: path.clone() });
+            }
         }
         self.pause = None;
     }
@@ -1651,6 +1682,10 @@ impl<'a> Vm<'a> {
                 self.autoclick_ms = u32::try_from(self.number_expr(args[0])?)
                     .ok()
                     .filter(|&delay| delay > 0);
+            }
+            "clickvoice" => {
+                count(&args, 2, 2)?;
+                self.click_sounds = [self.string_expr(args[0])?, self.string_expr(args[1])?];
             }
             "click" => {
                 count(&args, 0, 0)?;

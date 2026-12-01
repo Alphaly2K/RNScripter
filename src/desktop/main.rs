@@ -125,10 +125,10 @@ fn run() -> HostResult<()> {
             && now >= advance_at
             && !hide_text
         {
-            input = Some(Input::Advance);
+            input = Some(Input::AdvanceSilently);
         }
         if skipping && menu.is_none() && vm.is_revealing_text() {
-            input = Some(Input::Advance);
+            input = Some(Input::AdvanceSilently);
         }
         vm.set_voice_playing(playback.as_mut().is_some_and(Playback::voice_playing));
         let input_deadline = vm.input_wait_deadline();

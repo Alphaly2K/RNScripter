@@ -52,6 +52,7 @@ impl Playback {
                 mixer.bgm = None;
                 mixer.loop_bgm = None;
                 mixer.waves.clear();
+                mixer.interface_sound = None;
                 #[cfg(target_os = "macos")]
                 {
                     self.midi = None;
@@ -101,6 +102,10 @@ impl Playback {
                 {
                     player.set_volume(gain)?;
                 }
+            }
+            AudioEvent::InterfaceSound { path } => {
+                let clip = self.load(assets.read(&path)?, &path, false)?;
+                self.device.lock().interface_sound = Some(clip);
             }
             AudioEvent::ChannelVolume { channel, percent } => {
                 if let Some(clip) = self.device.lock().waves.get_mut(&channel) {
@@ -271,6 +276,7 @@ struct Mixer {
     bgm: Option<Clip>,
     loop_bgm: Option<IntroLoop>,
     waves: BTreeMap<u16, Clip>,
+    interface_sound: Option<Clip>,
     volumes: [f32; 3],
     wave_muted: bool,
     wave_gain: f32,
@@ -282,6 +288,7 @@ impl Default for Mixer {
             bgm: None,
             loop_bgm: None,
             waves: BTreeMap::new(),
+            interface_sound: None,
             volumes: [1.0; 3],
             wave_muted: false,
             wave_gain: 1.0,
@@ -309,6 +316,16 @@ impl AudioCallback for Mixer {
         }
         if let Some(track) = &mut self.loop_bgm {
             track.mix(output, self.volumes[AudioBus::Effects.index()]);
+        }
+        if let Some(clip) = &mut self.interface_sound {
+            let gain = if self.wave_muted {
+                0.0
+            } else {
+                self.wave_gain * self.volumes[AudioBus::Effects.index()]
+            };
+            if !clip.mix(output, gain) {
+                self.interface_sound = None;
+            }
         }
         self.waves.retain(|channel, clip| {
             let gain = if self.wave_muted {
@@ -670,6 +687,14 @@ mod tests {
         mixer.callback(&mut output);
         assert_eq!(output, [0.4375]);
         mixer.wave_gain = 0.5;
+        mixer.interface_sound = Some(Clip {
+            repeat: false,
+            ..clip(None)
+        });
+        mixer.callback(&mut output);
+        assert_eq!(output, [0.34375]);
+        assert!(mixer.interface_sound.is_none());
+        assert!(mixer.waves.contains_key(&0));
         mixer.callback(&mut output);
         assert_eq!(output, [0.28125]);
         mixer.wave_muted = true;

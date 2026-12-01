@@ -944,3 +944,61 @@ end
     assert!(sprites[&2].text_font.is_none());
     assert_eq!(sprites[&2].text_font_size, Some([24, 24]));
 }
+
+#[test]
+fn clickvoice_distinguishes_waits_and_does_not_play_on_automatic_advance() {
+    let program = Program::parse(
+        r#"*define
+clickvoice "click.wav","page.wav"
+autoclick 120
+game
+*start
+`Click@
+`Page\
+`Skip@
+`Timeout\
+click
+end
+"#,
+    )
+    .unwrap();
+    let click = AudioEvent::InterfaceSound {
+        path: "click.wav".into(),
+    };
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.take_audio().as_slice(), std::slice::from_ref(&click));
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state_at(1).unwrap(), 100)
+        .unwrap();
+    assert_eq!(restored.take_audio(), [AudioEvent::StopAll]);
+    assert_eq!(
+        restored.run(101, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(
+        restored.take_audio(),
+        [AudioEvent::InterfaceSound {
+            path: "page.wav".into()
+        }]
+    );
+    assert_eq!(
+        restored
+            .run(102, Some(Input::AdvanceSilently), 100)
+            .unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.run(222, None, 100).unwrap(), Yield::Advance);
+    assert!(restored.take_audio().is_empty());
+    assert_eq!(
+        restored.run(223, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(restored.take_audio(), [click]);
+}

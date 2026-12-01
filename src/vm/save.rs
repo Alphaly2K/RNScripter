@@ -50,7 +50,9 @@ impl LoopingAudio {
     pub(super) fn update(&mut self, event: &AudioEvent) {
         match event {
             AudioEvent::StopAll => *self = Self::default(),
-            AudioEvent::Volume { .. } | AudioEvent::ChannelVolume { .. } => {}
+            AudioEvent::Volume { .. }
+            | AudioEvent::ChannelVolume { .. }
+            | AudioEvent::InterfaceSound { .. } => {}
             AudioEvent::Bgm { path, repeat } => self.bgm = repeat.then(|| path.clone()),
             AudioEvent::StopBgm => self.bgm = None,
             AudioEvent::LoopBgm { intro, body } => {
@@ -173,6 +175,8 @@ struct Snapshot {
     menu_window_style: Option<MenuWindowStyle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     menu_select_colors: Option<MenuSelectColors>,
+    #[serde(default)]
+    click_sounds: [String; 2],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_sprite_font: Option<TextSpriteFont>,
     looping_audio: LoopingAudio,
@@ -457,6 +461,7 @@ impl Vm<'_> {
             menu_bar: self.menu_bar.clone(),
             menu_window_style: self.menu_window_style,
             menu_select_colors: self.menu_select_colors,
+            click_sounds: self.click_sounds.clone(),
             text_sprite_font: self.text_sprite_font.clone(),
             looping_audio: self.looping_audio.clone(),
             script_elapsed_ms: self.script_elapsed_ms(now_ms),
@@ -652,6 +657,7 @@ impl Vm<'_> {
         self.menu_bar = state.menu_bar;
         self.menu_window_style = state.menu_window_style;
         self.menu_select_colors = state.menu_select_colors;
+        self.click_sounds = state.click_sounds;
         self.text_sprite_font = state.text_sprite_font;
         self.stop_skip_pending = false;
         self.lookback_flush_pending = true;
