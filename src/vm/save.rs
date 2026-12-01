@@ -147,6 +147,14 @@ impl LoopingAudio {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub(super) struct LoadReturn {
+    depth: usize,
+    pause: Option<SavedPause>,
+    effect: Option<Effect>,
+    shake: Option<Shake>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Snapshot {
     script: [u8; 32],
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -155,6 +163,10 @@ pub(super) struct Snapshot {
     calls: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_hook: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    load_hook: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    load_return: Option<LoadReturn>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     text_waits: BTreeMap<usize, bool>,
     #[serde(default)]
@@ -372,6 +384,85 @@ enum SavedPause {
 }
 
 impl SavedPause {
+    fn validate(
+        &self,
+        arrays: &BTreeMap<u16, NumericArray>,
+        staged_sprites: &BTreeMap<u16, Sprite>,
+        eof: usize,
+        csv_open: bool,
+    ) -> Result<(), SaveError> {
+        if csv_open && matches!(self, Self::ReadCsv(_) | Self::WriteCsv { .. }) {
+            return Err(SaveError::InvalidState("invalid CSV state"));
+        }
+        if matches!(self, Self::WriteCsv { bytes, .. } if bytes.len() > csv::MAX_BYTES) {
+            return Err(SaveError::InvalidState("CSV output exceeds its size limit"));
+        }
+        let pending_targets = match self {
+            SavedPause::Choice {
+                mode: ChoiceMode::Number(target),
+                ..
+            } => [Some(*target), None, None, None],
+            SavedPause::Button { slot, .. } => [Some(*slot), None, None, None],
+            SavedPause::FileExists { destination, .. } => [Some(*destination), None, None, None],
+            SavedPause::SaveSlot { slot: 0, .. }
+            | SavedPause::SaveSlotCaption { slot: 0, .. }
+            | SavedPause::SaveSlotTime { slot: 0, .. } => {
+                return Err(SaveError::InvalidState("invalid save slot request"));
+            }
+            SavedPause::SaveSlotTime { fields, .. } => fields.map(Some),
+            SavedPause::LocalClock { fields, .. } => {
+                let [first, second, third] = fields.map(Some);
+                [first, second, third, None]
+            }
+            SavedPause::SaveSlotExists { slot, destination } => {
+                if *slot == 0 {
+                    return Err(SaveError::InvalidState("invalid save slot request"));
+                }
+                [Some(*destination), None, None, None]
+            }
+            SavedPause::SpriteSize {
+                sprite,
+                width,
+                height,
+                cells,
+            } => {
+                if staged_sprites
+                    .get(sprite)
+                    .is_none_or(|info| info.cell_count().is_err())
+                {
+                    return Err(SaveError::InvalidState("invalid sprite size request"));
+                }
+                [Some(*width), Some(*height), *cells, None]
+            }
+            _ => [None; 4],
+        };
+        if pending_targets.into_iter().flatten().any(|target| {
+            let NumberTarget::Array { slot, index } = target else {
+                return false;
+            };
+            !arrays
+                .get(&slot)
+                .is_some_and(|array| array.contains_offset(index))
+        }) {
+            return Err(SaveError::InvalidState("invalid array destination"));
+        }
+        if let SavedPause::Choice {
+            options,
+            targets,
+            mode,
+        } = self
+            && (options.is_empty()
+                || options.len() != targets.len()
+                || targets.iter().any(|&target| match mode {
+                    ChoiceMode::Number(_) => target > i32::MAX as usize,
+                    _ => target > eof,
+                }))
+        {
+            return Err(SaveError::InvalidState("invalid choice targets"));
+        }
+        Ok(())
+    }
+
     fn capture(pause: &Pause, now_ms: u64) -> Self {
         match pause {
             Pause::Advance {
@@ -627,6 +718,8 @@ impl Vm<'_> {
             pc: self.pc,
             calls: self.calls.clone(),
             text_hook: self.text_hook,
+            load_hook: self.load_hook,
+            load_return: self.load_return.clone(),
             text_waits: self.text_waits.clone(),
             linepage: self.linepage,
             autoclick_ms: self.autoclick_ms,
@@ -758,6 +851,9 @@ impl Vm<'_> {
         if state.pc > eof || state.calls.iter().any(|&target| target > eof) {
             return Err(SaveError::InvalidState("instruction address out of range"));
         }
+        if state.load_hook.is_some_and(|target| target > eof) {
+            return Err(SaveError::InvalidState("invalid load callback target"));
+        }
         if state.text_hook.is_some_and(|target| target > eof)
             || state
                 .text_waits
@@ -782,18 +878,8 @@ impl Vm<'_> {
         {
             return Err(SaveError::InvalidState("invalid for loop continuation"));
         }
-        if let Some(csv) = &state.csv
-            && (!csv.valid()
-                || matches!(
-                    &state.pause,
-                    Some(SavedPause::ReadCsv(_) | SavedPause::WriteCsv { .. })
-                ))
-        {
+        if state.csv.as_ref().is_some_and(|csv| !csv.valid()) {
             return Err(SaveError::InvalidState("invalid CSV state"));
-        }
-        if matches!(&state.pause, Some(SavedPause::WriteCsv { bytes, .. }) if bytes.len() > csv::MAX_BYTES)
-        {
-            return Err(SaveError::InvalidState("CSV output exceeds its size limit"));
         }
         if state.numeric_limits.values().any(|[min, max]| min > max) {
             return Err(SaveError::InvalidState("invalid numeric limits"));
@@ -804,74 +890,31 @@ impl Vm<'_> {
         if state.save_menu.slots > 20 {
             return Err(SaveError::InvalidState("invalid save slot count"));
         }
-        let pending_targets = match &state.pause {
-            Some(SavedPause::Choice {
-                mode: ChoiceMode::Number(target),
-                ..
-            }) => [Some(*target), None, None, None],
-            Some(SavedPause::Button { slot, .. }) => [Some(*slot), None, None, None],
-            Some(SavedPause::FileExists { destination, .. }) => {
-                [Some(*destination), None, None, None]
-            }
-            Some(
-                SavedPause::SaveSlot { slot: 0, .. }
-                | SavedPause::SaveSlotCaption { slot: 0, .. }
-                | SavedPause::SaveSlotTime { slot: 0, .. },
-            ) => {
-                return Err(SaveError::InvalidState("invalid save slot request"));
-            }
-            Some(SavedPause::SaveSlotTime { fields, .. }) => fields.map(Some),
-            Some(SavedPause::LocalClock { fields, .. }) => {
-                let [first, second, third] = fields.map(Some);
-                [first, second, third, None]
-            }
-            Some(SavedPause::SaveSlotExists { slot, destination }) => {
-                if *slot == 0 {
-                    return Err(SaveError::InvalidState("invalid save slot request"));
-                }
-                [Some(*destination), None, None, None]
-            }
-            Some(SavedPause::SpriteSize {
-                sprite,
-                width,
-                height,
-                cells,
-            }) => {
-                if state
-                    .staged_sprites
-                    .get(sprite)
-                    .is_none_or(|info| info.cell_count().is_err())
-                {
-                    return Err(SaveError::InvalidState("invalid sprite size request"));
-                }
-                [Some(*width), Some(*height), *cells, None]
-            }
-            _ => [None; 4],
-        };
-        if pending_targets.into_iter().flatten().any(|target| {
-            let NumberTarget::Array { slot, index } = target else {
-                return false;
-            };
-            !state
-                .arrays
-                .get(&slot)
-                .is_some_and(|array| array.contains_offset(index))
-        }) {
-            return Err(SaveError::InvalidState("invalid array destination"));
+        if let Some(pause) = &state.pause {
+            pause.validate(
+                &state.arrays,
+                &state.staged_sprites,
+                eof,
+                state.csv.is_some(),
+            )?;
         }
-        if let Some(SavedPause::Choice {
-            options,
-            targets,
-            mode,
-        }) = &state.pause
-            && (options.is_empty()
-                || options.len() != targets.len()
-                || targets.iter().any(|&target| match mode {
-                    ChoiceMode::Number(_) => target > i32::MAX as usize,
-                    _ => target > eof,
-                }))
-        {
-            return Err(SaveError::InvalidState("invalid choice targets"));
+        if let Some(continuation) = &state.load_return {
+            if continuation.depth == 0
+                || continuation.depth > state.calls.len()
+                || matches!(continuation.pause, Some(SavedPause::RevealText { .. }))
+            {
+                return Err(SaveError::InvalidState(
+                    "invalid load callback continuation",
+                ));
+            }
+            if let Some(pause) = &continuation.pause {
+                pause.validate(
+                    &state.arrays,
+                    &state.staged_sprites,
+                    eof,
+                    state.csv.is_some(),
+                )?;
+            }
         }
         if state
             .custom_choices
@@ -919,6 +962,8 @@ impl Vm<'_> {
         self.pc = state.pc;
         self.calls = state.calls;
         self.text_hook = state.text_hook;
+        self.load_hook = state.load_hook;
+        self.load_return = state.load_return;
         self.text_waits = state.text_waits;
         self.linepage = state.linepage;
         self.autoclick_ms = state.autoclick_ms;
@@ -989,6 +1034,61 @@ impl Vm<'_> {
         self.random_state = state.random_state;
         self.pause = state.pause.map(|pause| pause.restore(now_ms));
         self.fault = None;
+        Ok(())
+    }
+
+    /// Load a game slot and run its `loadgosub` callback before resuming play.
+    /// A save made inside the callback continues the existing invocation.
+    pub fn load_game_at(&mut self, data: &[u8], now_ms: u64) -> Result<(), SaveError> {
+        self.restore_state(data, now_ms)?;
+        if let Some(target) = self.load_hook
+            && self.load_return.is_none()
+        {
+            // Finish the reveal before the callback can replace the dialogue.
+            if let Some(Pause::RevealText { wait, .. }) = self.pause {
+                self.pause = None;
+                self.finish_text(wait, now_ms);
+            }
+            self.calls.push(self.pc);
+            self.load_return = Some(LoadReturn {
+                depth: self.calls.len(),
+                pause: self
+                    .pause
+                    .take()
+                    .as_ref()
+                    .map(|pause| SavedPause::capture(pause, now_ms)),
+                effect: self.scene.effect.take(),
+                shake: self.scene.shake.take(),
+            });
+            self.pc = target;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_load_return(&mut self, depth: usize, resume: bool, now_ms: u64) -> Exec {
+        if self
+            .load_return
+            .as_ref()
+            .is_none_or(|continuation| continuation.depth != depth)
+        {
+            return Ok(());
+        }
+        let continuation = self.load_return.take().unwrap();
+        if resume {
+            if let Some(pause) = &continuation.pause {
+                pause
+                    .validate(
+                        &self.arrays,
+                        &self.staged_sprites,
+                        self.program.ops.len(),
+                        self.csv.is_some(),
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
+            self.pause = continuation.pause.map(|pause| pause.restore(now_ms));
+            self.scene.effect = continuation.effect;
+            self.scene.shake = continuation.shake;
+        }
         Ok(())
     }
 

@@ -788,7 +788,7 @@ fn run() -> HostResult<()> {
                     let result = saves
                         .load_slot(slot)
                         .map_err(Into::into)
-                        .and_then(|data| vm.restore_state(&data, now).map_err(Into::into));
+                        .and_then(|data| vm.load_game_at(&data, now).map_err(Into::into));
                     if report(result, canvas.window()) {
                         current = State::Budget;
                         menu = None;

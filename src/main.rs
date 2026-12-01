@@ -143,7 +143,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     let restored = std::fs::read(path)
                         .map_err(|error| -> Box<dyn Error> { Box::new(error) })
                         .and_then(|data| {
-                            vm.restore_state(&data, start.elapsed().as_millis() as u64)
+                            vm.load_game_at(&data, start.elapsed().as_millis() as u64)
                                 .map_err(|error| error.into())
                         });
                     if let Err(error) = restored {

@@ -21,7 +21,7 @@ pub use menu_bar::{
     MenuBarAction, MenuBarEntry, MenuSelectColors, MenuSound, MenuWindowStyle, SaveMenu, TextSpeed,
 };
 pub use save::SaveError;
-use save::Snapshot;
+use save::{LoadReturn, Snapshot};
 pub use text_buttons::DialogueLink;
 use text_buttons::TextButtons;
 pub use text_layout::{DialogueGlyph, TextDirection};
@@ -608,6 +608,8 @@ pub struct Vm<'a> {
     pc: usize,
     calls: Vec<usize>,
     text_hook: Option<usize>,
+    load_hook: Option<usize>,
+    load_return: Option<LoadReturn>,
     text_waits: BTreeMap<usize, bool>,
     linepage: bool,
     autoclick_ms: Option<u32>,
@@ -713,6 +715,8 @@ impl<'a> Vm<'a> {
                 .unwrap_or(0),
             calls: Vec::new(),
             text_hook: None,
+            load_hook: None,
+            load_return: None,
             text_waits: BTreeMap::new(),
             linepage: false,
             autoclick_ms: None,
@@ -1590,6 +1594,7 @@ impl<'a> Vm<'a> {
         self.pc = start;
         self.calls.clear();
         self.text_waits.clear();
+        self.load_return = None;
         self.saving_allowed = true;
         self.save_checkpoint = None;
         self.call_arguments.clear();
@@ -1767,6 +1772,10 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.globals_enabled = true;
             }
+            "loadgosub" => {
+                count(&args, 1, 1)?;
+                self.load_hook = Some(self.label(args[0])?);
+            }
             "textgosub" => {
                 count(&args, 1, 1)?;
                 self.text_hook = Some(self.label(args[0])?);
@@ -1913,13 +1922,15 @@ impl<'a> Vm<'a> {
                 if self.current_loop().is_some() {
                     return Err("return inside an unfinished for loop".into());
                 }
-                self.call_arguments.remove(&self.calls.len());
-                self.text_waits.remove(&self.calls.len());
+                let depth = self.calls.len();
+                self.call_arguments.remove(&depth);
+                self.text_waits.remove(&depth);
                 let saved = self.calls.pop().ok_or("return without gosub")?;
                 self.pc = match args.first() {
                     Some(label) => self.label(label)?,
                     None => saved,
                 };
+                self.finish_load_return(depth, args.is_empty(), now_ms)?;
             }
             "next" => {
                 count(&args, 0, 0)?;

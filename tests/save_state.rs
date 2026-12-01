@@ -1153,6 +1153,91 @@ end
 }
 
 #[test]
+fn loading_a_slot_runs_the_hook_once_and_rebases_the_suspended_wait() {
+    let program = Program::parse(
+        r#"*define
+loadgosub *loaded
+game
+*start
+wait 50
+add %0,1
+end
+*loaded
+add %1,1
+gosub *nested
+return
+*nested
+savegame 4
+wait 100
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(
+        vm.run(100, None, 100).unwrap(),
+        Yield::Timer { until_ms: 150 }
+    );
+    let slot = vm.save_state_at(120).unwrap();
+
+    vm.restore_state(&slot, 500).unwrap();
+    assert_eq!(
+        vm.run(500, None, 100).unwrap(),
+        Yield::Timer { until_ms: 530 }
+    );
+    assert_eq!(vm.number(1), 0);
+
+    vm.load_game_at(&slot, 1000).unwrap();
+    assert_eq!(
+        vm.run(1000, None, 100).unwrap(),
+        Yield::SaveSlot {
+            slot: 4,
+            write: true
+        }
+    );
+    let inside_hook = vm.save_game_at(1000).unwrap();
+    vm.load_game_at(&inside_hook, 2000).unwrap();
+    assert_eq!(
+        vm.run(2000, None, 100).unwrap(),
+        Yield::Timer { until_ms: 2100 }
+    );
+    assert_eq!(
+        vm.run(2100, None, 100).unwrap(),
+        Yield::Timer { until_ms: 2130 }
+    );
+    assert_eq!(vm.run(2130, None, 100).unwrap(), Yield::End);
+    assert_eq!([vm.number(0), vm.number(1)], [1, 1]);
+}
+
+#[test]
+fn loading_during_dialogue_reveal_preserves_the_click_after_the_hook() {
+    let program = Program::parse(
+        r#"*define
+loadgosub *loaded
+game
+*start
+setwindow 12,12,20,4,16,16,0,0,25,0,0,#000000,0,0,319,79
+`Before the click@
+add %0,1
+end
+*loaded
+add %1,1
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 25 });
+    let slot = vm.save_state_at(10).unwrap();
+
+    vm.load_game_at(&slot, 100).unwrap();
+    assert_eq!(vm.run(100, None, 100).unwrap(), Yield::Advance);
+    assert_eq!([vm.number(0), vm.number(1)], [0, 1]);
+    assert_eq!(vm.run(100, Some(Input::Advance), 100).unwrap(), Yield::End);
+    assert_eq!(vm.number(0), 1);
+}
+
+#[test]
 fn save_caption_reads_preserve_the_live_state_and_handle_unlabeled_slots() {
     let program = Program::parse(
         r#"*start
