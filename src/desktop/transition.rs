@@ -3,7 +3,8 @@
 use std::io::Cursor;
 
 use image::{ImageReader, Limits};
-use rnscripter::{Effect, Shake, ShakeAxis};
+use rnscripter::host_effects::{shake_offset, transition_progress};
+use rnscripter::{Effect, Shake};
 use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::rect::Rect;
 use sdl2::render::{BlendMode, Canvas, Texture, TextureCreator};
@@ -24,7 +25,7 @@ pub struct Transitions<'a> {
 
 struct Active {
     effect: u16,
-    duration: u64,
+    duration_ms: u32,
     until: u64,
     mask: Option<Vec<u8>>,
     pixels: Option<Vec<u8>>,
@@ -100,7 +101,7 @@ impl<'a> Transitions<'a> {
         std::mem::swap(&mut self.from, &mut self.to);
         self.active = Some(Active {
             effect: kind,
-            duration: u64::from(effect.duration_ms),
+            duration_ms: effect.duration_ms,
             until,
             mask,
             pixels,
@@ -169,18 +170,14 @@ impl<'a> Transitions<'a> {
         canvas.set_draw_color(Color::BLACK);
         canvas.clear();
         if let Some((shake, until)) = self.shake {
-            let elapsed = u64::from(shake.duration_ms).saturating_sub(until - now);
-            let (x, y) = shake_offset(shake, elapsed, self.size);
+            let [x, y] = shake_offset(shake, until, now, [w, h]);
             return copy_shifted(canvas, &self.to, area, x, y);
         }
         let Some(effect) = &self.active else {
             canvas.copy(&self.to, None, area)?;
             return Ok(());
         };
-        let elapsed = effect
-            .duration
-            .saturating_sub(effect.until.saturating_sub(now));
-        let progress = elapsed as f32 / effect.duration as f32;
+        let progress = transition_progress(effect.duration_ms, effect.until, now);
         match effect.effect {
             kind @ (2..=9 | 11..=14) => {
                 // Scale the finished frame once so adjacent regions share the same pixel edge.
@@ -361,23 +358,6 @@ fn copy_shifted(
         canvas.copy(texture, source, destination)?;
     }
     Ok(())
-}
-
-fn shake_offset(shake: Shake, elapsed: u64, size: (u32, u32)) -> (i32, i32) {
-    // Hold each sample across frames so the offsets do not depend on the renderer's frame rate.
-    let tick = (elapsed / 16) as u32;
-    let amplitude = shake.amplitude.min(size.0.max(size.1)) as i32;
-    let sample = |seed: u32| {
-        let mut value = tick.wrapping_add(seed);
-        value = (value ^ (value >> 16)).wrapping_mul(0x7feb_352d);
-        value = (value ^ (value >> 15)).wrapping_mul(0x846c_a68b);
-        ((value ^ (value >> 16)) % (2 * amplitude as u32 + 1)) as i32 - amplitude
-    };
-    match shake.axis {
-        ShakeAxis::Horizontal => (sample(1), 0),
-        ShakeAxis::Vertical => (0, sample(2)),
-        ShakeAxis::Both => (sample(1), sample(2)),
-    }
 }
 
 fn read_mask(assets: &Assets, path: &str, size: (u32, u32)) -> HostResult<Vec<u8>> {

@@ -7,6 +7,7 @@
 
 #[cfg(feature = "image-decoding")]
 mod decode_image;
+pub mod host_effects;
 #[cfg(feature = "desktop-io")]
 extern crate self as rnscripter;
 #[cfg(feature = "desktop-io")]
