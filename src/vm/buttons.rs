@@ -4,6 +4,41 @@ use serde::{Deserialize, Serialize};
 
 use super::{AudioEvent, Exec, Pause, Sprite, Vm};
 
+/// Keys a script can request as results from a button wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ButtonKey {
+    Enter,
+    Tab,
+    Function(u8),
+    Up,
+    Right,
+    Down,
+    Left,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+pub(super) struct ButtonKeys {
+    pub(super) enter: bool,
+    pub(super) tab: bool,
+    pub(super) function: bool,
+    pub(super) cursor: bool,
+}
+
+impl ButtonKeys {
+    pub(super) fn result(self, key: ButtonKey) -> Option<i32> {
+        match key {
+            ButtonKey::Enter if self.enter => Some(-19),
+            ButtonKey::Tab if self.tab => Some(-20),
+            ButtonKey::Function(n @ 1..=12) if self.function => Some(-20 - i32::from(n)),
+            ButtonKey::Up if self.cursor => Some(-40),
+            ButtonKey::Right if self.cursor => Some(-41),
+            ButtonKey::Down if self.cursor => Some(-42),
+            ButtonKey::Left if self.cursor => Some(-43),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) enum SpriteControl {
     Hide(u16, u16),

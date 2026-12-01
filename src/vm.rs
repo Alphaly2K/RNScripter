@@ -12,7 +12,8 @@ mod text_layout;
 
 use animation::{Animation, StandingAnimation};
 use arrays::{NumberTarget, NumericArray};
-use buttons::SpriteControl;
+pub use buttons::ButtonKey;
+use buttons::{ButtonKeys, SpriteControl};
 use csv::CsvFile;
 use custom_choices::CustomChoice;
 pub use custom_choices::TextChoiceButton;
@@ -432,6 +433,8 @@ pub enum Input {
     Choose(usize),
     /// Script button ID, zero for a click outside, or negative one for cancel.
     Button(i32),
+    /// A key captured for this wait by a script input command.
+    ButtonKey(ButtonKey),
     /// Vertical mouse wheel direction during a button wait.
     Wheel {
         up: bool,
@@ -651,6 +654,7 @@ pub struct Vm<'a> {
     button_timeout_waits_for_voice: bool,
     button_hover_range: Option<[i32; 2]>,
     button_on_press: bool,
+    button_keys: ButtonKeys,
     button_wheel_enabled: bool,
     effects: BTreeMap<u16, Effect>,
     title: Option<String>,
@@ -758,6 +762,7 @@ impl<'a> Vm<'a> {
             button_timeout_waits_for_voice: false,
             button_hover_range: None,
             button_on_press: false,
+            button_keys: ButtonKeys::default(),
             button_wheel_enabled: false,
             effects: BTreeMap::new(),
             title: None,
@@ -1123,6 +1128,11 @@ impl<'a> Vm<'a> {
         matches!(self.pause, Some(Pause::Button { .. })) && self.button_on_press
     }
 
+    /// Whether this key should be routed to the current button wait.
+    pub fn captures_button_key(&self, key: ButtonKey) -> bool {
+        matches!(self.pause, Some(Pause::Button { .. })) && self.button_keys.result(key).is_some()
+    }
+
     /// Button IDs that should complete the current wait when the pointer moves over them.
     pub fn hover_activation_range(&self) -> Option<std::ops::RangeInclusive<i32>> {
         if !matches!(self.pause, Some(Pause::Button { .. })) {
@@ -1438,6 +1448,12 @@ impl<'a> Vm<'a> {
                 } else {
                     match input {
                         Some(Input::Button(id @ -1..)) => id,
+                        Some(Input::ButtonKey(key)) => {
+                            let Some(id) = self.button_keys.result(key) else {
+                                return;
+                            };
+                            id
+                        }
                         Some(Input::Advance) if *text_wait => 0,
                         Some(Input::Wheel { up }) if self.button_wheel_enabled => {
                             if up {
@@ -1471,6 +1487,7 @@ impl<'a> Vm<'a> {
                 self.last_button_wait_ms = elapsed_ms(now_ms, *started_ms);
                 self.button_hover_range = None;
                 self.button_on_press = false;
+                self.button_keys = ButtonKeys::default();
                 if *text_wait {
                     self.dialogue_characters = 0;
                     if !deadline_reached && !silent_advance && id == 0 {
@@ -1629,6 +1646,7 @@ impl<'a> Vm<'a> {
         self.button_timeout_waits_for_voice = false;
         self.button_hover_range = None;
         self.button_on_press = false;
+        self.button_keys = ButtonKeys::default();
         self.last_button_wait_ms = 0;
         self.return_value = 0;
         self.lookback_flush_pending = true;
@@ -2269,6 +2287,7 @@ impl<'a> Vm<'a> {
                 self.button_timeout_waits_for_voice = false;
                 self.button_hover_range = None;
                 self.button_on_press = false;
+                self.button_keys = ButtonKeys::default();
                 self.scene.buttons.clear();
                 self.scene.sprite_buttons.clear();
                 self.scene.choice_buttons.clear();
@@ -2329,6 +2348,15 @@ impl<'a> Vm<'a> {
             "bdown" => {
                 count(&args, 0, 0)?;
                 self.button_on_press = true;
+            }
+            "getenter" | "gettab" | "getfunction" | "getcursor" | "bcursor" => {
+                count(&args, 0, 0)?;
+                match name {
+                    "getenter" => self.button_keys.enter = true,
+                    "gettab" => self.button_keys.tab = true,
+                    "getfunction" => self.button_keys.function = true,
+                    _ => self.button_keys.cursor = true,
+                }
             }
             "getmouseover" => {
                 count(&args, 2, 2)?;

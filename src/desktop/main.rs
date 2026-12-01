@@ -19,8 +19,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use rnscripter::{
-    AudioEvent, Input, MenuSound, Program, ScriptEncoding, ScriptFormat, SystemRequest, TextSpeed,
-    Vm, Yield,
+    AudioEvent, ButtonKey, Input, MenuSound, Program, ScriptEncoding, ScriptFormat, SystemRequest,
+    TextSpeed, Vm, Yield,
 };
 use sdl2::event::Event;
 use sdl2::keyboard::Keycode;
@@ -457,7 +457,7 @@ fn run() -> HostResult<()> {
             }
             if input.is_none()
                 && matches!(current, State::Button)
-                && let Some((control, pressed)) = WaitControl::from_event(&event)
+                && let Some((control, pressed)) = WaitControl::from_event(&event, &vm)
             {
                 let activate = if vm.button_activates_on_press() {
                     pressed
@@ -476,8 +476,9 @@ fn run() -> HostResult<()> {
                             ))
                         }
                         WaitControl::Mouse(MouseButton::Right)
-                        | WaitControl::Key(Keycode::Escape) => Some(Input::Button(-1)),
-                        WaitControl::Key(_) => {
+                        | WaitControl::Key(Keycode::Escape, _) => Some(Input::Button(-1)),
+                        WaitControl::Key(_, Some(key)) => Some(Input::ButtonKey(key)),
+                        WaitControl::Key(_, None) => {
                             let button = if let Some((x, y)) = pointer {
                                 draw.hit_button(scene, x, y)?
                             } else {
@@ -838,11 +839,11 @@ fn report(result: HostResult<()>, window: &sdl2::video::Window) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum WaitControl {
     Mouse(MouseButton),
-    Key(Keycode),
+    Key(Keycode, Option<ButtonKey>),
 }
 
 impl WaitControl {
-    fn from_event(event: &Event) -> Option<(Self, bool)> {
+    fn from_event(event: &Event, vm: &Vm<'_>) -> Option<(Self, bool)> {
         match *event {
             Event::MouseButtonDown {
                 mouse_btn: button @ (MouseButton::Left | MouseButton::Right),
@@ -856,17 +857,55 @@ impl WaitControl {
                 matches!(event, Event::MouseButtonDown { .. }),
             )),
             Event::KeyDown {
-                keycode: Some(key @ (Keycode::Escape | Keycode::Return | Keycode::Space)),
+                keycode: Some(key),
                 repeat: false,
                 ..
             }
             | Event::KeyUp {
-                keycode: Some(key @ (Keycode::Escape | Keycode::Return | Keycode::Space)),
-                ..
-            } => Some((Self::Key(key), matches!(event, Event::KeyDown { .. }))),
+                keycode: Some(key), ..
+            } => {
+                let shortcut = button_key(key).filter(|&key| vm.captures_button_key(key));
+                if shortcut.is_some()
+                    || matches!(
+                        key,
+                        Keycode::Escape | Keycode::Return | Keycode::KpEnter | Keycode::Space
+                    )
+                {
+                    Some((
+                        Self::Key(key, shortcut),
+                        matches!(event, Event::KeyDown { .. }),
+                    ))
+                } else {
+                    None
+                }
+            }
             _ => None,
         }
     }
+}
+
+fn button_key(key: Keycode) -> Option<ButtonKey> {
+    Some(match key {
+        Keycode::Return | Keycode::KpEnter => ButtonKey::Enter,
+        Keycode::Tab => ButtonKey::Tab,
+        Keycode::Up => ButtonKey::Up,
+        Keycode::Right => ButtonKey::Right,
+        Keycode::Down => ButtonKey::Down,
+        Keycode::Left => ButtonKey::Left,
+        Keycode::F1 => ButtonKey::Function(1),
+        Keycode::F2 => ButtonKey::Function(2),
+        Keycode::F3 => ButtonKey::Function(3),
+        Keycode::F4 => ButtonKey::Function(4),
+        Keycode::F5 => ButtonKey::Function(5),
+        Keycode::F6 => ButtonKey::Function(6),
+        Keycode::F7 => ButtonKey::Function(7),
+        Keycode::F8 => ButtonKey::Function(8),
+        Keycode::F9 => ButtonKey::Function(9),
+        Keycode::F10 => ButtonKey::Function(10),
+        Keycode::F11 => ButtonKey::Function(11),
+        Keycode::F12 => ButtonKey::Function(12),
+        _ => return None,
+    })
 }
 
 enum State {

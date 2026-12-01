@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use rnscripter::{Input, Program, Vm, Yield};
+use rnscripter::{ButtonKey, Input, Program, Vm, Yield};
 
 #[test]
 fn button_wait_modes_write_results_and_clear_definitions_only_after_a_hit() {
@@ -559,4 +559,59 @@ end
     assert_eq!(restored.button_wait_deadline(), Some(1141));
     assert_eq!(restored.run(1141, None, 100).unwrap(), Yield::End);
     assert_eq!(restored.number(2), -2);
+}
+
+#[test]
+fn requested_keys_take_precedence_for_one_button_wait_and_survive_a_save() {
+    let program = Program::parse(
+        r#"*start
+btndef clear
+getenter
+gettab
+getfunction
+getcursor
+btnwait2 %0
+btnwait2 %1
+getcursor
+btndef clear
+btnwait2 %2
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    let saved = vm.save_state().unwrap();
+    for (key, code) in [
+        (ButtonKey::Enter, -19),
+        (ButtonKey::Tab, -20),
+        (ButtonKey::Function(1), -21),
+        (ButtonKey::Function(12), -32),
+        (ButtonKey::Up, -40),
+        (ButtonKey::Right, -41),
+        (ButtonKey::Down, -42),
+        (ButtonKey::Left, -43),
+    ] {
+        vm.restore_state(&saved, 100).unwrap();
+        assert!(vm.captures_button_key(key));
+        assert_eq!(
+            vm.run(100, Some(Input::ButtonKey(key)), 100).unwrap(),
+            Yield::Button
+        );
+        assert_eq!(vm.number(0), code);
+        assert!(!vm.captures_button_key(key));
+        assert_eq!(
+            vm.run(100, Some(Input::ButtonKey(key)), 100).unwrap(),
+            Yield::Button
+        );
+        assert_eq!(
+            vm.run(100, Some(Input::Button(0)), 100).unwrap(),
+            Yield::Button
+        );
+        assert!(!vm.captures_button_key(ButtonKey::Left));
+        assert_eq!(
+            vm.run(100, Some(Input::Button(0)), 100).unwrap(),
+            Yield::End
+        );
+    }
 }

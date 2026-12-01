@@ -237,6 +237,8 @@ pub(super) struct Snapshot {
     #[serde(default)]
     button_on_press: bool,
     #[serde(default)]
+    button_keys: ButtonKeys,
+    #[serde(default)]
     button_wheel_enabled: bool,
     effects: BTreeMap<u16, Effect>,
     title: Option<String>,
@@ -759,6 +761,7 @@ impl Vm<'_> {
             button_timeout_waits_for_voice: self.button_timeout_waits_for_voice,
             button_hover_range: self.button_hover_range,
             button_on_press: self.button_on_press,
+            button_keys: self.button_keys,
             button_wheel_enabled: self.button_wheel_enabled,
             effects: self.effects.clone(),
             title: self.title.clone(),
@@ -1003,6 +1006,7 @@ impl Vm<'_> {
         self.button_timeout_waits_for_voice = state.button_timeout_waits_for_voice;
         self.button_hover_range = state.button_hover_range;
         self.button_on_press = state.button_on_press;
+        self.button_keys = state.button_keys;
         self.button_wheel_enabled = state.button_wheel_enabled;
         self.effects = state.effects;
         self.title = state.title;
