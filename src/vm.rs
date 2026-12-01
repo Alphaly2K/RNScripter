@@ -860,8 +860,8 @@ impl<'a> Vm<'a> {
     }
 
     /// Dialogue pages in newest-first order, including the visible part of the current page.
-    pub fn lookback_pages(&self) -> impl Iterator<Item = &str> {
-        let current = self.scene.visible_text();
+    pub fn lookback_pages(&self) -> impl Iterator<Item = Cow<'_, str>> {
+        let current = self.scene.presentation_text();
         (!current.trim().is_empty())
             .then_some(current)
             .into_iter()
@@ -1059,12 +1059,13 @@ impl<'a> Vm<'a> {
 
     /// Re-read translation results after the Host updates its cache.
     pub fn refresh_text_translations(&mut self) {
-        for span in &mut self.scene.translation_spans {
-            span.replacement = translate(
-                self.translator.as_ref(),
-                &self.scene.text[span.source.clone()],
-            );
-        }
+        translation::refresh(
+            &self.scene.text,
+            &mut self.scene.translation_spans,
+            self.translator.as_ref(),
+        );
+        self.dialogue_log
+            .refresh_translations(self.translator.as_ref());
         if let Some(Pause::Choice { options, .. }) = &self.pause {
             let translated = self.translate_options(options);
             if let Some(Pause::Choice {
@@ -1775,8 +1776,10 @@ impl<'a> Vm<'a> {
     }
 
     fn advance_page(&mut self) {
-        self.dialogue_log
-            .advance(std::mem::take(&mut self.scene.text));
+        self.dialogue_log.advance(
+            std::mem::take(&mut self.scene.text),
+            std::mem::take(&mut self.scene.translation_spans),
+        );
         self.clear_text();
     }
 

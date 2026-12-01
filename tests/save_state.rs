@@ -316,7 +316,7 @@ end
     assert_eq!(
         restored
             .lookback_pages()
-            .map(str::trim_end)
+            .map(|page| page.trim_end().to_owned())
             .collect::<Vec<_>>(),
         ["現在", "その次\n同じ頁"]
     );

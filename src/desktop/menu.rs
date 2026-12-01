@@ -142,7 +142,10 @@ impl Menu {
         menu
     }
 
-    pub fn history<'a>(pages: impl Iterator<Item = &'a str>, index: usize) -> Self {
+    pub fn history<'a>(
+        pages: impl Iterator<Item = std::borrow::Cow<'a, str>>,
+        index: usize,
+    ) -> Self {
         let mut pages = pages.skip(index);
         let page = pages.next();
         let mut items = Vec::new();
@@ -153,7 +156,10 @@ impl Menu {
             items.push(("Later".into(), Action::History(index - 1)));
         }
         let mut panel = Self::new(items, "Back");
-        panel.body = Some(page.map_or("No dialogue yet", str::trim_end).to_owned());
+        panel.body = Some(page.map_or_else(
+            || "No dialogue yet".into(),
+            |text| text.trim_end().to_owned(),
+        ));
         panel
     }
 

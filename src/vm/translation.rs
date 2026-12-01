@@ -14,6 +14,31 @@ pub(super) struct TranslationSpan {
     pub replacement: Option<String>,
 }
 
+pub(super) fn valid_spans(source: &str, spans: &[TranslationSpan]) -> bool {
+    let mut previous_end = 0;
+    for span in spans {
+        let range = &span.source;
+        if range.start < previous_end
+            || range.start >= range.end
+            || source.get(range.clone()).is_none()
+        {
+            return false;
+        }
+        previous_end = range.end;
+    }
+    true
+}
+
+pub(super) fn refresh(
+    source: &str,
+    spans: &mut [TranslationSpan],
+    translator: Option<&Translator<'_>>,
+) {
+    for span in spans {
+        span.replacement = translate(translator, &source[span.source.clone()]);
+    }
+}
+
 pub(super) fn translate(translator: Option<&Translator<'_>>, source: &str) -> Option<String> {
     if source.trim().is_empty() {
         return None;

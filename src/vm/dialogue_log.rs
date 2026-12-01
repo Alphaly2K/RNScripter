@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
+use super::translation::{self, TranslatedText, TranslationSpan, Translator};
+
 #[derive(Clone, Serialize, Deserialize)]
 struct DialoguePage {
     text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    translations: Vec<TranslationSpan>,
     tag: Option<String>,
 }
 
@@ -40,7 +45,7 @@ impl DialogueLog {
         }
     }
 
-    pub fn advance(&mut self, text: String) {
+    pub fn advance(&mut self, text: String, translations: Vec<TranslationSpan>) {
         let tag = self.tag.take();
         if self.limit == 0 || text.is_empty() {
             return;
@@ -48,7 +53,11 @@ impl DialogueLog {
         if self.pages.len() >= self.limit {
             self.pages.pop_front();
         }
-        self.pages.push_back(DialoguePage { text, tag });
+        self.pages.push_back(DialoguePage {
+            text,
+            translations,
+            tag,
+        });
     }
 
     pub fn clear(&mut self) {
@@ -60,8 +69,23 @@ impl DialogueLog {
         previous <= self.pages.len()
     }
 
-    pub fn pages(&self) -> impl Iterator<Item = &str> {
-        self.pages.iter().rev().map(|page| page.text.as_str())
+    pub fn pages(&self) -> impl Iterator<Item = Cow<'_, str>> {
+        self.pages
+            .iter()
+            .rev()
+            .map(|page| TranslatedText::new(&page.text, &page.translations).text(page.text.len()))
+    }
+
+    pub fn valid_translation_spans(&self) -> bool {
+        self.pages
+            .iter()
+            .all(|page| translation::valid_spans(&page.text, &page.translations))
+    }
+
+    pub fn refresh_translations(&mut self, translator: Option<&Translator<'_>>) {
+        for page in &mut self.pages {
+            translation::refresh(&page.text, &mut page.translations, translator);
+        }
     }
 
     fn previous(&self, index: usize) -> Option<&DialoguePage> {

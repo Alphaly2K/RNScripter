@@ -880,18 +880,12 @@ impl Vm<'_> {
         if !valid_reveal {
             return Err(SaveError::InvalidState("invalid dialogue reveal"));
         }
-        let mut previous_end = 0;
-        for span in &state.scene.translation_spans {
-            let range = &span.source;
-            if range.start < previous_end
-                || range.start >= range.end
-                || state.scene.text.get(range.clone()).is_none()
-            {
-                return Err(SaveError::InvalidState(
-                    "invalid dialogue translation range",
-                ));
-            }
-            previous_end = range.end;
+        if !translation::valid_spans(&state.scene.text, &state.scene.translation_spans)
+            || !state.dialogue_log.valid_translation_spans()
+        {
+            return Err(SaveError::InvalidState(
+                "invalid dialogue translation range",
+            ));
         }
         let eof = self.program.ops.len();
         if state.pc > eof || state.calls.iter().any(|&target| target > eof) {

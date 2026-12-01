@@ -59,7 +59,8 @@ end
 fn loading_a_translated_choice_uses_current_host_settings_and_the_original_target() {
     let program = Program::parse(
         r#"*start
-説明@
+説明\
+getlog $0,1
 selnum %1,"戻る","","進む"
 end
 "#,
@@ -89,6 +90,8 @@ end
     restored.restore_state(&dialogue, 2).unwrap();
     assert_eq!(restored.scene().presentation_text(), "说明");
     restored.restore_state(&choice, 2).unwrap();
+    assert_eq!(restored.lookback_pages().next().as_deref(), Some("说明"));
+    assert_eq!(restored.string(0), "説明");
     assert_eq!(
         restored.run(2, None, 100).unwrap(),
         Yield::Choice(&["戻る".into(), "继续".into()])
