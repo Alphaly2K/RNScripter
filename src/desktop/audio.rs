@@ -54,6 +54,7 @@ impl Playback {
                 mixer.waves.clear();
                 mixer.preloaded_waves.clear();
                 mixer.interface_sound = None;
+                mixer.legacy_wave = None;
                 #[cfg(target_os = "macos")]
                 {
                     self.midi = None;
@@ -90,6 +91,12 @@ impl Playback {
                 let clip = self.load(assets.read(&path)?, &path, false)?;
                 self.device.lock().interface_sound = Some(clip);
             }
+            AudioEvent::LegacyWave { path, repeat } => {
+                self.device.lock().legacy_wave = None;
+                let clip = self.load(assets.read(&path)?, &path, repeat)?;
+                self.device.lock().legacy_wave = Some(clip);
+            }
+            AudioEvent::StopLegacyWave => self.device.lock().legacy_wave = None,
             AudioEvent::ChannelVolume { channel, percent } => {
                 let mut mixer = self.device.lock();
                 let volume = Some(f32::from(percent) / 100.0);
@@ -303,6 +310,7 @@ struct Mixer {
     waves: BTreeMap<u16, Clip>,
     preloaded_waves: BTreeMap<u16, Clip>,
     interface_sound: Option<Clip>,
+    legacy_wave: Option<Clip>,
     volumes: [f32; 3],
     wave_muted: bool,
     wave_gain: f32,
@@ -316,6 +324,7 @@ impl Default for Mixer {
             waves: BTreeMap::new(),
             preloaded_waves: BTreeMap::new(),
             interface_sound: None,
+            legacy_wave: None,
             volumes: [1.0; 3],
             wave_muted: false,
             wave_gain: 1.0,
@@ -369,14 +378,17 @@ impl AudioCallback for Mixer {
         if let Some(track) = &mut self.loop_bgm {
             track.mix(output, self.volumes[AudioBus::Effects.index()]);
         }
-        if let Some(clip) = &mut self.interface_sound {
-            let gain = if self.wave_muted {
-                0.0
-            } else {
-                self.wave_gain * self.volumes[AudioBus::Effects.index()]
-            };
-            if !clip.mix(output, gain) {
-                self.interface_sound = None;
+        let effect_gain = if self.wave_muted {
+            0.0
+        } else {
+            self.wave_gain * self.volumes[AudioBus::Effects.index()]
+        };
+        for slot in [&mut self.interface_sound, &mut self.legacy_wave] {
+            if slot
+                .as_mut()
+                .is_some_and(|clip| !clip.mix(output, effect_gain))
+            {
+                *slot = None;
             }
         }
         self.waves.retain(|channel, clip| {

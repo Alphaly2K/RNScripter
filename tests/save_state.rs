@@ -1673,6 +1673,92 @@ fn bgm_loop_point_is_restored_and_empty_path_clears_it() {
 }
 
 #[test]
+fn legacy_wave_loop_restores_and_stops_independently() {
+    let script = Program::parse(
+        r#"*start
+bgm "music.ogg"
+dwaveloop 0,"voice.wav"
+waveloop "ambience.wav"
+click
+wavestop
+click
+waveloop "ambience.wav"
+wave "cue.wav"
+click
+waveloop "ambience.wav"
+stop
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&script);
+    let mut restored = Vm::new(&script);
+    let bgm = AudioEvent::Bgm {
+        path: "music.ogg".into(),
+        repeat: true,
+    };
+    let voice = AudioEvent::Wave {
+        channel: 0,
+        path: "voice.wav".into(),
+        repeat: true,
+    };
+    let wave = AudioEvent::LegacyWave {
+        path: "ambience.wav".into(),
+        repeat: true,
+    };
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.take_audio(), [bgm.clone(), voice.clone(), wave.clone()]);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(
+        restored.take_audio(),
+        [
+            AudioEvent::StopAll,
+            bgm.clone(),
+            wave.clone(),
+            voice.clone()
+        ]
+    );
+    for (time, expected, replay) in [
+        (
+            11,
+            vec![AudioEvent::StopLegacyWave],
+            vec![bgm.clone(), voice.clone()],
+        ),
+        (
+            12,
+            vec![
+                wave.clone(),
+                AudioEvent::LegacyWave {
+                    path: "cue.wav".into(),
+                    repeat: false,
+                },
+            ],
+            vec![bgm, voice.clone()],
+        ),
+        (
+            13,
+            vec![wave, AudioEvent::StopBgm, AudioEvent::StopLegacyWave],
+            vec![voice],
+        ),
+    ] {
+        assert_eq!(
+            restored.run(time, Some(Input::Advance), 100).unwrap(),
+            Yield::Advance
+        );
+        assert_eq!(restored.take_audio(), expected);
+        vm.restore_state(&restored.save_state().unwrap(), time)
+            .unwrap();
+        assert_eq!(
+            vm.take_audio(),
+            [vec![AudioEvent::StopAll], replay].concat()
+        );
+    }
+}
+
+#[test]
 fn preloaded_wave_restores_silently_and_only_restarts_once_looping() {
     let program = Program::parse(
         r#"*start

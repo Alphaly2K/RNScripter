@@ -47,6 +47,8 @@ pub(super) struct LoopingAudio {
     bgm_loop_offset_ms: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loop_bgm: Option<[String; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    legacy_wave: Option<String>,
     waves: BTreeMap<u16, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     preloaded_waves: BTreeMap<u16, String>,
@@ -75,6 +77,10 @@ impl LoopingAudio {
                 self.loop_bgm = Some([intro.clone(), body.clone()]);
             }
             AudioEvent::StopLoopBgm => self.loop_bgm = None,
+            AudioEvent::LegacyWave { path, repeat } => {
+                self.legacy_wave = repeat.then(|| path.clone());
+            }
+            AudioEvent::StopLegacyWave => self.legacy_wave = None,
             AudioEvent::Wave {
                 channel,
                 path,
@@ -127,6 +133,10 @@ impl LoopingAudio {
                 intro: intro.clone(),
                 body: body.clone(),
             });
+        let legacy_wave = self.legacy_wave.iter().map(|path| AudioEvent::LegacyWave {
+            path: path.clone(),
+            repeat: true,
+        });
         let preloaded_waves =
             self.preloaded_waves
                 .iter()
@@ -142,6 +152,7 @@ impl LoopingAudio {
         std::iter::once(AudioEvent::StopAll)
             .chain(bgm)
             .chain(loop_bgm)
+            .chain(legacy_wave)
             .chain(preloaded_waves)
             .chain(waves)
             .collect()

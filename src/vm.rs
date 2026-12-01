@@ -387,6 +387,12 @@ pub enum AudioEvent {
     InterfaceSound {
         path: String,
     },
+    /// Play on the dedicated channel used by `wave` and `waveloop`.
+    LegacyWave {
+        path: String,
+        repeat: bool,
+    },
+    StopLegacyWave,
     ChannelVolume {
         channel: u16,
         percent: u8,
@@ -3735,6 +3741,25 @@ impl<'a> Vm<'a> {
             "bgmstop" | "mp3stop" | "playstop" | "stop" => {
                 count(&args, 0, 0)?;
                 self.queue_audio(AudioEvent::StopBgm);
+                if name == "stop" {
+                    self.queue_audio(AudioEvent::StopLegacyWave);
+                }
+            }
+            "wave" | "waveloop" => {
+                count(&args, 1, 1)?;
+                let path = self.string_expr(args[0])?;
+                self.queue_audio(if path.is_empty() {
+                    AudioEvent::StopLegacyWave
+                } else {
+                    AudioEvent::LegacyWave {
+                        path,
+                        repeat: name == "waveloop",
+                    }
+                });
+            }
+            "wavestop" => {
+                count(&args, 0, 0)?;
+                self.queue_audio(AudioEvent::StopLegacyWave);
             }
             "loopbgm" => {
                 count(&args, 2, 2)?;
