@@ -162,6 +162,7 @@ fn run() -> HostResult<()> {
             hovered_at = None;
             vm.set_pointer_position(last_pointer_position);
             vm.set_fast_forwarding(skipping);
+            vm.set_fullscreen(canvas.window().fullscreen_state() != FullscreenType::Off);
             current = match vm.run(now, input.take(), 8192)? {
                 Yield::End => State::End,
                 Yield::Advance => State::Advance,

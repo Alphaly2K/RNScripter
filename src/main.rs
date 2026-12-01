@@ -206,6 +206,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 input = Some(Input::Advance);
                 continue;
             }
+            Yield::System(SystemRequest::Fullscreen(enabled)) => {
+                vm.set_fullscreen(enabled);
+                input = Some(Input::Advance);
+                continue;
+            }
             Yield::System(SystemRequest::End) => break,
             Yield::System(_) => {
                 input = Some(Input::Advance);

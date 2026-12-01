@@ -220,6 +220,9 @@ pub struct Scene {
     /// Separate extended sprite slots, drawn above the ordinary sprites.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extended_sprites: BTreeMap<u16, Sprite>,
+    /// Published script bars in ascending draw order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bars: BTreeMap<u16, Bar>,
     /// Temporarily mask ordinary sprites and standing portraits during presentation.
     #[serde(default)]
     pub sprites_hidden: bool,
@@ -281,6 +284,14 @@ pub struct Scene {
     pub selected_button: Option<Button>,
 }
 
+/// A filled rectangle in logical script coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bar {
+    /// Position and size, in `[x, y, width, height]` order.
+    pub rect: [i32; 4],
+    pub color: [u8; 3],
+}
+
 impl Scene {
     /// Text color for a choice label in its highlighted or normal state.
     pub fn choice_color(&self, highlighted: bool) -> [u8; 3] {
@@ -321,6 +332,7 @@ impl Default for Scene {
             background: Background::Color([0, 0, 0]),
             sprites: BTreeMap::new(),
             extended_sprites: BTreeMap::new(),
+            bars: BTreeMap::new(),
             sprites_hidden: false,
             extended_sprites_hidden: false,
             standing: BTreeMap::new(),
@@ -805,6 +817,8 @@ pub struct Vm<'a> {
     staged_background: Background,
     staged_sprites: BTreeMap<u16, Sprite>,
     staged_extended_sprites: BTreeMap<u16, Sprite>,
+    staged_bars: BTreeMap<u16, Bar>,
+    fullscreen: bool,
     staged_standing: BTreeMap<StandingPosition, String>,
     staged_standing_animations: BTreeMap<StandingPosition, StandingAnimation>,
     staged_standing_baselines: BTreeMap<StandingPosition, i32>,
@@ -962,6 +976,8 @@ impl<'a> Vm<'a> {
             staged_background: Background::Color([0; 3]),
             staged_sprites: BTreeMap::new(),
             staged_extended_sprites: BTreeMap::new(),
+            staged_bars: BTreeMap::new(),
+            fullscreen: false,
             staged_standing: BTreeMap::new(),
             staged_standing_animations: BTreeMap::new(),
             staged_standing_baselines: BTreeMap::new(),
@@ -1043,6 +1059,11 @@ impl<'a> Vm<'a> {
     ) {
         self.translator = Some(Box::new(translator));
         self.refresh_text_translations();
+    }
+
+    /// Supply the actual fullscreen state before running script window queries.
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        self.fullscreen = fullscreen;
     }
 
     pub fn scene(&self) -> &Scene {
@@ -2388,6 +2409,7 @@ impl<'a> Vm<'a> {
         self.staged_background = Background::Color([0; 3]);
         self.staged_sprites.clear();
         self.staged_extended_sprites.clear();
+        self.staged_bars.clear();
         self.clear_staged_standing();
         self.staged_standing_order = default_standing_order();
         self.buttons.clear();
@@ -3107,6 +3129,11 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.auto_mode_menu = true;
             }
+            "isfull" => {
+                count(&args, 1, 1)?;
+                let destination = self.number_target(args[0])?;
+                self.write_number(destination, i32::from(self.fullscreen));
+            }
             "menu_full" | "menu_window" => {
                 count(&args, 0, 0)?;
                 self.pause = Some(Pause::System(SystemRequest::Fullscreen(
@@ -3797,6 +3824,39 @@ impl<'a> Vm<'a> {
                     .get(&slot)
                     .is_some_and(|sprite| sprite.visible);
                 self.write_number(output, i32::from(visible));
+            }
+            "bar" => {
+                count(&args, 8, 8)?;
+                let id = self.sprite_slot(args[0])?;
+                let mut numbers = [0; 6];
+                for (number, argument) in numbers.iter_mut().zip(&args[1..]) {
+                    *number = self.number_expr(argument)?;
+                }
+                let [value, x, y, max_width, height, max_value] = numbers;
+                let Background::Color(color) = self.background(args[7])? else {
+                    return Err("bar expects a color".into());
+                };
+                if max_width > 0 && height > 0 && value > 0 && max_value > 0 {
+                    let width = i64::from(max_width) * i64::from(value) / i64::from(max_value);
+                    let width = width.min(i64::from(i32::MAX)) as i32;
+                    if width > 0 {
+                        self.staged_bars.insert(
+                            id,
+                            Bar {
+                                rect: [x, y, width, height],
+                                color,
+                            },
+                        );
+                    } else {
+                        self.staged_bars.remove(&id);
+                    }
+                } else {
+                    self.staged_bars.remove(&id);
+                }
+            }
+            "barclear" => {
+                count(&args, 0, 0)?;
+                self.staged_bars.clear();
             }
             "getspsize" => {
                 count(&args, 3, 4)?;
@@ -4700,6 +4760,7 @@ impl<'a> Vm<'a> {
         self.scene
             .extended_sprites
             .clone_from(&self.staged_extended_sprites);
+        self.scene.bars.clone_from(&self.staged_bars);
         self.scene.standing.clone_from(&self.staged_standing);
         self.scene
             .standing_animations

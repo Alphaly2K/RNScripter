@@ -27,7 +27,7 @@ pub use nsa::{Ns2Archive, NsaArchive, NsaError, SarArchive};
 pub use script::{Program, ScriptEncoding, ScriptError, ScriptFormat, TextWait};
 pub use script_bundle::{ScriptBundleError, read_script_bundle};
 pub use vm::{
-    AudioBus, AudioEvent, Background, Button, ButtonKey, DialogueGlyph, DialogueLink, Effect,
+    AudioBus, AudioEvent, Background, Bar, Button, ButtonKey, DialogueGlyph, DialogueLink, Effect,
     Input, MenuBarAction, MenuBarEntry, MenuItem, MenuSelectColors, MenuSound, MenuWindowStyle,
     MultilineTextStyle, SaveError, SaveMenu, Scene, Shake, ShakeAxis, Sprite, SpriteButton,
     SpriteTransform, StandingPosition, SystemRequest, TextChoiceButton, TextDirection, TextSpeed,

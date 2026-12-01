@@ -223,9 +223,17 @@ impl<'a> Draw<'a> {
         }
         if !scene.window_behind_sprites {
             self.extended_sprites(canvas, scene)?;
-            if draw_dialogue {
-                self.text_window(canvas, scene)?;
+        }
+        for bar in scene.bars.values() {
+            let [x, y, width, height] = bar.rect;
+            if width > 0 && height > 0 {
+                let [r, g, b] = bar.color;
+                canvas.set_draw_color(Color::RGB(r, g, b));
+                canvas.fill_rect(Rect::new(x, y, width as u32, height as u32))?;
             }
+        }
+        if !scene.window_behind_sprites && draw_dialogue {
+            self.text_window(canvas, scene)?;
         }
         if !hide_text {
             for button in scene.choice_buttons.values() {

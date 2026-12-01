@@ -220,6 +220,45 @@ end
 }
 
 #[test]
+fn settings_bars_publish_and_restore_with_the_game_window_state() {
+    use rnscripter::Bar;
+
+    let program = Program::parse(
+        r#"*start
+isfull %0
+bar 2,35,10,20,200,6,100,#4488FF
+click
+print 1
+click
+barclear
+print 1
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    vm.set_fullscreen(true);
+    assert_eq!(vm.run(1, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.number(0), 1);
+    assert!(vm.scene().bars.is_empty());
+    let staged = vm.save_state().unwrap();
+    vm.restore_state(&staged, 100).unwrap();
+    assert_eq!(
+        vm.run(101, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(
+        vm.scene().bars[&2],
+        Bar {
+            rect: [10, 20, 70, 6],
+            color: [68, 136, 255]
+        }
+    );
+    assert_eq!(vm.run(102, Some(Input::Advance), 100).unwrap(), Yield::End);
+    assert!(vm.scene().bars.is_empty());
+}
+
+#[test]
 fn game_window_requests_wait_for_host_acknowledgement() {
     let program =
         Program::parse("*define\nmode_ext\ngame\n*start\nmenu_full\nmenu_window\nend").unwrap();
