@@ -1574,6 +1574,14 @@ impl<'a> Vm<'a> {
         Ok(expanded)
     }
 
+    /// Zero-based index of the highlighted choice during a standard choice wait.
+    pub fn choice_hover(&self) -> Option<usize> {
+        match self.pause {
+            Some(Pause::Choice { .. }) => self.choice_hover,
+            _ => None,
+        }
+    }
+
     /// Report a change in the highlighted standard choice, by zero-based index.
     pub fn set_choice_hover(&mut self, choice: Option<usize>) -> bool {
         let Some(Pause::Choice { options, .. }) = &self.pause else {

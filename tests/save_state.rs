@@ -681,17 +681,21 @@ end
             .collect::<Vec<_>>()
     };
     assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Choice(&options));
+    assert_eq!(vm.choice_hover(), Some(0));
     assert_eq!(sounds(&mut vm), ["open.wav"]);
     assert!(!vm.set_choice_hover(Some(0)));
     assert!(vm.set_choice_hover(Some(1)));
     assert!(!vm.set_choice_hover(Some(1)));
     assert!(!vm.set_choice_hover(Some(2)));
+    assert_eq!(vm.choice_hover(), Some(1));
     assert!(vm.set_choice_hover(None));
+    assert_eq!(vm.choice_hover(), None);
     assert_eq!(sounds(&mut vm), ["hover.wav"]);
 
     let saved = vm.save_state().unwrap();
     let mut vm = Vm::new(&program);
     vm.restore_state(&saved, 100).unwrap();
+    assert_eq!(vm.choice_hover(), Some(0));
     assert_eq!(vm.scene().choice_color(true), [0x12, 0x34, 0x56]);
     assert_eq!(vm.scene().choice_color(false), [0xab, 0xcd, 0xef]);
     assert_eq!(
@@ -707,6 +711,7 @@ end
     );
     assert_eq!(sounds(&mut vm), ["hover.wav", "confirm.wav"]);
     assert_eq!(vm.number(0), 1);
+    assert_eq!(vm.choice_hover(), None);
 }
 
 #[test]
