@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use rnscripter::{AudioEvent, Input, Program, SaveError, SystemRequest, Vm, Yield};
+use rnscripter::{AudioBus, AudioEvent, Input, Program, SaveError, SystemRequest, Vm, Yield};
 
 const SCRIPT: &str = r#"*define
 nsa
@@ -560,4 +560,57 @@ end
     );
     assert_eq!(vm.run(55, None, 100).unwrap(), Yield::End);
     assert_eq!([vm.number(2), vm.number(3), vm.number(4)], [-2, 90, 290]);
+}
+
+#[test]
+fn loading_a_slot_keeps_the_active_session_volume() {
+    let program = Program::parse(
+        r#"*start
+mp3vol 60
+click
+getmp3vol %0
+mp3vol 30
+chvol 5,33
+voicevol 120
+getvoicevol %1
+end
+"#,
+    )
+    .unwrap();
+    let saved = Vm::new(&program).save_state().unwrap();
+    let mut vm = Vm::new(&program);
+    vm.restore_state(&saved, 0).unwrap();
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(
+        vm.take_audio(),
+        [
+            AudioEvent::StopAll,
+            AudioEvent::Volume {
+                bus: AudioBus::Music,
+                percent: 60
+            }
+        ]
+    );
+    let slot = vm.save_state().unwrap();
+    assert_eq!(vm.run(1, Some(Input::Advance), 100).unwrap(), Yield::End);
+    assert_eq!(
+        vm.take_audio(),
+        [
+            AudioEvent::Volume {
+                bus: AudioBus::Music,
+                percent: 30
+            },
+            AudioEvent::ChannelVolume {
+                channel: 5,
+                percent: 33
+            },
+            AudioEvent::Volume {
+                bus: AudioBus::Voice,
+                percent: 100
+            }
+        ]
+    );
+    vm.restore_state(&slot, 2).unwrap();
+    assert_eq!(vm.run(2, Some(Input::Advance), 100).unwrap(), Yield::End);
+    assert_eq!([vm.number(0), vm.number(1)], [30, 100]);
 }

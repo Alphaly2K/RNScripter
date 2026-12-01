@@ -50,6 +50,7 @@ impl LoopingAudio {
     pub(super) fn update(&mut self, event: &AudioEvent) {
         match event {
             AudioEvent::StopAll => *self = Self::default(),
+            AudioEvent::Volume { .. } | AudioEvent::ChannelVolume { .. } => {}
             AudioEvent::Bgm { path, repeat } => self.bgm = repeat.then(|| path.clone()),
             AudioEvent::StopBgm => self.bgm = None,
             AudioEvent::LoopBgm { intro, body } => {
@@ -496,7 +497,9 @@ impl Vm<'_> {
         self.menu_window_style = state.menu_window_style;
         self.stop_skip_pending = false;
         self.lookback_flush_pending = true;
-        self.audio = state.looping_audio.restart();
+        self.audio
+            .retain(|event| matches!(event, AudioEvent::Volume { .. }));
+        self.audio.extend(state.looping_audio.restart());
         self.looping_audio = state.looping_audio;
         self.last_now_ms = now_ms;
         self.script_timer_origin_ms =

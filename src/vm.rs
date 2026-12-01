@@ -231,6 +231,19 @@ impl Default for Scene {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioBus {
+    Music,
+    Voice,
+    Effects,
+}
+
+impl AudioBus {
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioEvent {
     /// Stop every channel before starting a restored or reset session.
@@ -246,6 +259,14 @@ pub enum AudioEvent {
         body: String,
     },
     StopLoopBgm,
+    Volume {
+        bus: AudioBus,
+        percent: u8,
+    },
+    ChannelVolume {
+        channel: u16,
+        percent: u8,
+    },
     Wave {
         channel: u16,
         path: String,
@@ -437,6 +458,7 @@ pub struct Vm<'a> {
     lookback_flush_pending: bool,
     stop_skip_pending: bool,
     audio: Vec<AudioEvent>,
+    volumes: [u8; 3],
     looping_audio: save::LoopingAudio,
     last_now_ms: u64,
     script_timer_origin_ms: Option<i128>,
@@ -499,6 +521,7 @@ impl<'a> Vm<'a> {
             lookback_flush_pending: false,
             stop_skip_pending: false,
             audio: Vec::new(),
+            volumes: [100; 3],
             looping_audio: save::LoopingAudio::default(),
             last_now_ms: 0,
             script_timer_origin_ms: None,
@@ -989,7 +1012,8 @@ impl<'a> Vm<'a> {
         self.button_timeout_ms = None;
         self.last_button_wait_ms = 0;
         self.lookback_flush_pending = true;
-        self.audio.clear();
+        self.audio
+            .retain(|event| matches!(event, AudioEvent::Volume { .. }));
         self.queue_audio(AudioEvent::StopAll);
         self.pause = None;
         self.fault = None;
@@ -1683,6 +1707,32 @@ impl<'a> Vm<'a> {
                         skippable: name == "delay",
                     });
                 }
+            }
+            "mp3vol" | "bgmvol" | "defmp3vol" | "getmp3vol" | "getbgmvol" | "voicevol"
+            | "defvoicevol" | "getvoicevol" | "sevol" | "defsevol" | "getsevol" => {
+                count(&args, 1, 1)?;
+                let bus = if name.ends_with("voicevol") {
+                    AudioBus::Voice
+                } else if name.ends_with("sevol") {
+                    AudioBus::Effects
+                } else {
+                    AudioBus::Music
+                };
+                if name.starts_with("get") {
+                    let slot = self.slot(args[0], '%')?;
+                    self.numbers
+                        .insert(slot, i32::from(self.volumes[bus.index()]));
+                } else {
+                    let percent = self.number_expr(args[0])?.clamp(0, 100) as u8;
+                    self.volumes[bus.index()] = percent;
+                    self.queue_audio(AudioEvent::Volume { bus, percent });
+                }
+            }
+            "chvol" => {
+                count(&args, 2, 2)?;
+                let channel = self.sprite_slot(args[0])?;
+                let percent = self.number_expr(args[1])?.clamp(0, 100) as u8;
+                self.queue_audio(AudioEvent::ChannelVolume { channel, percent });
             }
             "bgm" | "bgmonce" | "mp3" | "mp3loop" | "play" | "playonce" => {
                 count(&args, 1, 1)?;

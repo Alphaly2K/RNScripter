@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
-use rnscripter::AudioEvent;
+use rnscripter::{AudioBus, AudioEvent};
 use sdl2::Sdl;
 use sdl2::audio::{
     AudioCVT, AudioCallback, AudioDevice, AudioFormat, AudioSpecDesired, AudioSpecWAV,
@@ -63,7 +63,8 @@ impl Playback {
                 if bytes.starts_with(b"MThd") {
                     #[cfg(target_os = "macos")]
                     {
-                        self.midi = Some(midi::Player::start(&bytes, repeat)?);
+                        let volume = self.device.lock().volumes[AudioBus::Music.index()];
+                        self.midi = Some(midi::Player::start(&bytes, repeat, volume)?);
                     }
                     #[cfg(not(target_os = "macos"))]
                     return Err(
@@ -84,6 +85,28 @@ impl Playback {
                 });
             }
             AudioEvent::StopLoopBgm => self.device.lock().loop_bgm = None,
+            AudioEvent::Volume { bus, percent } => {
+                let gain = f32::from(percent) / 100.0;
+                let mut mixer = self.device.lock();
+                mixer.volumes[bus.index()] = gain;
+                for (&channel, clip) in &mut mixer.waves {
+                    if wave_bus(channel) == bus {
+                        clip.volume = None;
+                    }
+                }
+                drop(mixer);
+                #[cfg(target_os = "macos")]
+                if bus == AudioBus::Music
+                    && let Some(player) = &self.midi
+                {
+                    player.set_volume(gain)?;
+                }
+            }
+            AudioEvent::ChannelVolume { channel, percent } => {
+                if let Some(clip) = self.device.lock().waves.get_mut(&channel) {
+                    clip.volume = Some(f32::from(percent) / 100.0);
+                }
+            }
 
             AudioEvent::Wave {
                 channel,
@@ -162,6 +185,7 @@ fn decode_clip(bytes: Cow<'_, [u8]>, rate: i32, channels: u8, repeat: bool) -> H
     Ok(Clip {
         samples,
         cursor: 0,
+        volume: None,
         repeat,
     })
 }
@@ -235,12 +259,32 @@ fn convert_pcm(converter: AudioCVT, input: Cow<'_, [u8]>, limit: usize) -> HostR
         .collect())
 }
 
-#[derive(Default)]
 struct Mixer {
     bgm: Option<Clip>,
     loop_bgm: Option<IntroLoop>,
     waves: BTreeMap<u16, Clip>,
+    volumes: [f32; 3],
     wave_muted: bool,
+}
+
+impl Default for Mixer {
+    fn default() -> Self {
+        Self {
+            bgm: None,
+            loop_bgm: None,
+            waves: BTreeMap::new(),
+            volumes: [1.0; 3],
+            wave_muted: false,
+        }
+    }
+}
+
+fn wave_bus(channel: u16) -> AudioBus {
+    if channel == 0 {
+        AudioBus::Voice
+    } else {
+        AudioBus::Effects
+    }
 }
 
 impl AudioCallback for Mixer {
@@ -249,15 +293,22 @@ impl AudioCallback for Mixer {
     fn callback(&mut self, output: &mut [f32]) {
         output.fill(0.0);
         if let Some(clip) = &mut self.bgm
-            && !clip.mix(output, false)
+            && !clip.mix(output, self.volumes[AudioBus::Music.index()])
         {
             self.bgm = None;
         }
         if let Some(track) = &mut self.loop_bgm {
-            track.mix(output);
+            track.mix(output, self.volumes[AudioBus::Effects.index()]);
         }
-        let wave_muted = self.wave_muted;
-        self.waves.retain(|_, clip| clip.mix(output, wave_muted));
+        self.waves.retain(|channel, clip| {
+            let gain = if self.wave_muted {
+                0.0
+            } else {
+                clip.volume
+                    .unwrap_or(self.volumes[wave_bus(*channel).index()])
+            };
+            clip.mix(output, gain)
+        });
         for sample in output {
             *sample = sample.clamp(-1.0, 1.0);
         }
@@ -270,27 +321,28 @@ struct IntroLoop {
 }
 
 impl IntroLoop {
-    fn mix(&mut self, output: &mut [f32]) {
+    fn mix(&mut self, output: &mut [f32], gain: f32) {
         let mut filled = 0;
         if let Some(intro) = &mut self.intro {
             filled = output.len().min(intro.samples.len() - intro.cursor);
-            if !intro.mix(&mut output[..filled], false) {
+            if !intro.mix(&mut output[..filled], gain) {
                 self.intro = None;
             }
         }
-        self.body.mix(&mut output[filled..], false);
+        self.body.mix(&mut output[filled..], gain);
     }
 }
 
 struct Clip {
     samples: Vec<f32>,
     cursor: usize,
+    volume: Option<f32>,
     repeat: bool,
 }
 
 impl Clip {
     /// Return whether the clip has further samples after filling this buffer.
-    fn mix(&mut self, mut output: &mut [f32], muted: bool) -> bool {
+    fn mix(&mut self, mut output: &mut [f32], gain: f32) -> bool {
         while !output.is_empty() {
             if self.cursor == self.samples.len() {
                 if !self.repeat {
@@ -299,13 +351,13 @@ impl Clip {
                 self.cursor = 0;
             }
             let length = output.len().min(self.samples.len() - self.cursor);
-            if !muted {
+            if gain != 0.0 {
                 for (target, source) in output[..length]
                     .iter_mut()
                     .zip(&self.samples[self.cursor..self.cursor + length])
                 {
                     if source.is_finite() {
-                        *target += source;
+                        *target += source * gain;
                     }
                 }
             }
@@ -330,6 +382,16 @@ mod midi {
         fn CFRelease(value: *const c_void);
     }
 
+    #[repr(C)]
+    #[derive(Default)]
+    struct AudioComponentDescription {
+        component_type: u32,
+        subtype: u32,
+        manufacturer: u32,
+        flags: u32,
+        flags_mask: u32,
+    }
+
     #[link(name = "AudioToolbox", kind = "framework")]
     unsafe extern "C" {
         fn NewMusicSequence(sequence: *mut *mut c_void) -> i32;
@@ -339,6 +401,23 @@ mod midi {
             data: *const c_void,
             file_type: u32,
             flags: u32,
+        ) -> i32;
+        fn MusicSequenceGetAUGraph(sequence: *mut c_void, graph: *mut *mut c_void) -> i32;
+        fn AUGraphGetNodeCount(graph: *mut c_void, count: *mut u32) -> i32;
+        fn AUGraphGetIndNode(graph: *mut c_void, index: u32, node: *mut i32) -> i32;
+        fn AUGraphNodeInfo(
+            graph: *mut c_void,
+            node: i32,
+            description: *mut AudioComponentDescription,
+            unit: *mut *mut c_void,
+        ) -> i32;
+        fn AudioUnitSetParameter(
+            unit: *mut c_void,
+            parameter: u32,
+            scope: u32,
+            element: u32,
+            value: f32,
+            buffer_offset: u32,
         ) -> i32;
         fn MusicSequenceGetTrackCount(sequence: *mut c_void, count: *mut u32) -> i32;
         fn MusicSequenceGetIndTrack(
@@ -364,6 +443,8 @@ mod midi {
 
     const MIDI_FILE_TYPE: u32 = u32::from_be_bytes(*b"midi");
     const TRACK_LENGTH: u32 = 5;
+    const DLS_MUSIC_DEVICE: u32 = u32::from_be_bytes(*b"dls ");
+    const DLS_VOLUME: u32 = 1;
 
     pub(super) struct Player {
         sequence: *mut c_void,
@@ -373,7 +454,7 @@ mod midi {
     }
 
     impl Player {
-        pub(super) fn start(bytes: &[u8], repeat: bool) -> HostResult<Self> {
+        pub(super) fn start(bytes: &[u8], repeat: bool, gain: f32) -> HostResult<Self> {
             if bytes.len() > MAX_AUDIO_FILE_BYTES {
                 return Err("MIDI exceeds audio size limit".into());
             }
@@ -400,9 +481,52 @@ mod midi {
                     "attach sequence",
                 )?;
                 check(MusicPlayerPreroll(playback.player), "prepare playback")?;
-                check(MusicPlayerStart(playback.player), "start playback")?;
             }
+            if gain != 1.0 {
+                playback.set_volume(gain)?;
+            }
+            unsafe { check(MusicPlayerStart(playback.player), "start playback")? };
             Ok(playback)
+        }
+
+        pub(super) fn set_volume(&self, gain: f32) -> HostResult<()> {
+            // The sequence owns the graph and its DLS synthesizer.
+            unsafe {
+                let mut graph = null_mut();
+                check(
+                    MusicSequenceGetAUGraph(self.sequence, &mut graph),
+                    "get MIDI audio graph",
+                )?;
+                if graph.is_null() {
+                    return Err("MIDI has no audio graph".into());
+                }
+                let mut count = 0;
+                check(
+                    AUGraphGetNodeCount(graph, &mut count),
+                    "count MIDI audio nodes",
+                )?;
+                for index in 0..count {
+                    let mut node = 0;
+                    check(
+                        AUGraphGetIndNode(graph, index, &mut node),
+                        "read MIDI audio node",
+                    )?;
+                    let mut description = AudioComponentDescription::default();
+                    let mut unit = null_mut();
+                    check(
+                        AUGraphNodeInfo(graph, node, &mut description, &mut unit),
+                        "read MIDI audio unit",
+                    )?;
+                    if description.subtype == DLS_MUSIC_DEVICE && !unit.is_null() {
+                        let decibels = 20.0 * gain.max(0.000_001).log10();
+                        return check(
+                            AudioUnitSetParameter(unit, DLS_VOLUME, 0, 0, decibels, 0),
+                            "set MIDI volume",
+                        );
+                    }
+                }
+            }
+            Err("the MIDI audio graph has no DLS synthesizer".into())
         }
 
         pub(super) fn tick(&self) -> HostResult<bool> {
@@ -491,11 +615,13 @@ mod tests {
                 intro: Some(Clip {
                     samples: vec![0.1, 0.2, 0.3],
                     cursor: 0,
+                    volume: None,
                     repeat: false,
                 }),
                 body: Clip {
                     samples: vec![0.4, 0.5],
                     cursor: 0,
+                    volume: None,
                     repeat: true,
                 },
             }),
@@ -510,5 +636,31 @@ mod tests {
         assert_eq!(first, [0.1, 0.2]);
         assert_eq!(second, [0.3, 0.4, 0.5, 0.4, 0.5]);
         assert_eq!(third, [0.4, 0.5]);
+    }
+
+    #[test]
+    fn mixer_applies_each_bus_and_channel_gain_independently() {
+        let clip = |volume| Clip {
+            samples: vec![0.25],
+            cursor: 0,
+            volume,
+            repeat: true,
+        };
+        let mut mixer = Mixer {
+            bgm: Some(clip(None)),
+            loop_bgm: Some(IntroLoop {
+                intro: None,
+                body: clip(None),
+            }),
+            waves: BTreeMap::from([(0, clip(None)), (1, clip(Some(0.25)))]),
+            volumes: [0.0, 1.0, 0.5],
+            ..Mixer::default()
+        };
+        let mut output = [0.0];
+        mixer.callback(&mut output);
+        assert_eq!(output, [0.4375]);
+        mixer.wave_muted = true;
+        mixer.callback(&mut output);
+        assert_eq!(output, [0.125]);
     }
 }
