@@ -403,6 +403,7 @@ pub enum Input {
     /// Advance for fast-forward without playing the configured click sound.
     AdvanceSilently,
     FileExists(bool),
+    SpriteSize([u32; 2]),
     /// Zero-based index into the current choice list.
     Choose(usize),
     /// Script button ID, zero for a click outside, or negative one for cancel.
@@ -423,6 +424,8 @@ pub enum Yield<'a> {
     System(SystemRequest),
     /// Check a game resource and return the result with `Input::FileExists`.
     FileExists(&'a str),
+    /// Measure one sprite cell in script pixels and return it with `Input::SpriteSize`.
+    SpriteSize(&'a Sprite),
     /// Read game resource bytes, then call `Vm::provide_csv`.
     ReadCsv(&'a str),
     /// Save CSV bytes, then resume with `Input::Advance`.
@@ -507,6 +510,12 @@ enum Pause {
     FileExists {
         path: String,
         destination: NumberTarget,
+    },
+    SpriteSize {
+        sprite: u16,
+        width: NumberTarget,
+        height: NumberTarget,
+        cells: Option<NumberTarget>,
     },
     Message {
         title: String,
@@ -823,6 +832,9 @@ impl<'a> Vm<'a> {
             Some(Pause::Button { .. }) => Yield::Button,
             Some(Pause::System(request)) => Yield::System(*request),
             Some(Pause::FileExists { path, .. }) => Yield::FileExists(path),
+            Some(Pause::SpriteSize { sprite, .. }) => {
+                Yield::SpriteSize(&self.staged_sprites[sprite])
+            }
             Some(Pause::ReadCsv(path)) => Yield::ReadCsv(path),
             Some(Pause::WriteCsv { path, bytes }) => Yield::WriteCsv { path, bytes },
             Some(Pause::Message { title, text }) => Yield::Message { title, text },
@@ -1181,6 +1193,23 @@ impl<'a> Vm<'a> {
                 self.write_number(*destination, i32::from(exists));
             }
 
+            (
+                Some(Pause::SpriteSize {
+                    sprite,
+                    width,
+                    height,
+                    cells,
+                }),
+                Some(Input::SpriteSize([px_width, px_height])),
+            ) => {
+                let (width, height, cells) = (*width, *height, *cells);
+                let cell_count = self.staged_sprites[sprite].cell_count().unwrap_or(0);
+                self.write_number(width, i32::try_from(px_width).unwrap_or(i32::MAX));
+                self.write_number(height, i32::try_from(px_height).unwrap_or(i32::MAX));
+                if let Some(cells) = cells {
+                    self.write_number(cells, i32::from(cell_count));
+                }
+            }
             (
                 Some(Pause::System(_) | Pause::Message { .. } | Pause::WriteCsv { .. }),
                 Some(Input::Advance),
@@ -2146,6 +2175,50 @@ impl<'a> Vm<'a> {
                     self.scene.text_window_visible = false;
                 }
                 self.publish(effect, now_ms);
+            }
+            "getsppos" => {
+                count(&args, 3, 3)?;
+                let slot = self.sprite_slot(args[0])?;
+                let x_out = self.number_target(args[1])?;
+                let y_out = self.number_target(args[2])?;
+                let (x, y) = self
+                    .staged_sprites
+                    .get(&slot)
+                    .map_or((0, 0), |sprite| (sprite.x, sprite.y));
+                self.write_number(x_out, x);
+                self.write_number(y_out, y);
+            }
+            "getspmode" => {
+                count(&args, 2, 2)?;
+                let output = self.number_target(args[0])?;
+                let slot = self.sprite_slot(args[1])?;
+                let visible = self
+                    .staged_sprites
+                    .get(&slot)
+                    .is_some_and(|sprite| sprite.visible);
+                self.write_number(output, i32::from(visible));
+            }
+            "getspsize" => {
+                count(&args, 3, 4)?;
+                let sprite = self.sprite_slot(args[0])?;
+                let width = self.number_target(args[1])?;
+                let height = self.number_target(args[2])?;
+                let cells = args.get(3).map(|arg| self.number_target(arg)).transpose()?;
+                if let Some(info) = self.staged_sprites.get(&sprite) {
+                    info.cell_count()?;
+                    self.pause = Some(Pause::SpriteSize {
+                        sprite,
+                        width,
+                        height,
+                        cells,
+                    });
+                } else {
+                    self.write_number(width, 0);
+                    self.write_number(height, 0);
+                    if let Some(cells) = cells {
+                        self.write_number(cells, 0);
+                    }
+                }
             }
             "strsp" | "strsph" => self.add_multiline_text_sprite(&args, name == "strsp")?,
             "lsp" | "lsph" | "lsp2" | "lsph2" => {

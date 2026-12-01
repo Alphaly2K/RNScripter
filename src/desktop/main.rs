@@ -121,6 +121,7 @@ fn run() -> HostResult<()> {
         let now = clock.elapsed().as_millis() as u64;
         let mut action = None;
         let mut asset_request = None;
+        let mut sprite_to_measure = None;
         if skipping
             && menu.is_none()
             && (matches!(current, State::Advance) || vm.is_text_button_wait())
@@ -152,6 +153,10 @@ fn run() -> HostResult<()> {
                     asset_request = assets::AssetRequest::from_yield(request);
                     State::Budget
                 }
+                Yield::SpriteSize(sprite) => {
+                    sprite_to_measure = Some(sprite.clone());
+                    State::Budget
+                }
                 Yield::Message { title, text } => {
                     if let Err(error) = show_simple_message_box(
                         MessageBoxFlag::INFORMATION,
@@ -178,6 +183,9 @@ fn run() -> HostResult<()> {
             }
             if let Some(request) = asset_request {
                 input = assets.complete(request, &mut vm)?;
+            }
+            if let Some(sprite) = sprite_to_measure {
+                input = Some(Input::SpriteSize(draw.sprite_size(vm.scene(), &sprite)?));
             }
             if vm.take_stop_skip_request() {
                 skipping = false;

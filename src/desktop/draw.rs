@@ -701,6 +701,12 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         }
     }
 
+    pub fn sprite_size(&mut self, scene: &Scene, sprite: &Sprite) -> HostResult<[u32; 2]> {
+        self.sync_text_style(scene);
+        let (_, rect, _) = self.sprite_image(sprite)?;
+        Ok([rect.width(), rect.height()])
+    }
+
     fn sprite_image(&mut self, sprite: &Sprite) -> HostResult<(&mut Texture<'a>, Rect, [u8; 3])> {
         let font = sprite
             .text_font

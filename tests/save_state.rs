@@ -1013,3 +1013,52 @@ end
     );
     assert_eq!(restored.take_audio(), [click]);
 }
+
+#[test]
+fn hidden_sprite_size_request_survives_save_and_returns_cell_count() {
+    let program = Program::parse(
+        r#"*start
+dim ?0[1]
+lsph 2,":c/3,10,3;sheet.png",-4,9
+getsppos 2,%0,%1
+getspmode %2,2
+getspsize 2,?0[0],?0[1],%3
+mov %4,?0[0]
+mov %5,?0[1]
+vsp 2,1
+getspmode %6,2
+getspsize 99,%7,%8,%9
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    let Yield::SpriteSize(sprite) = vm.run(0, None, 100).unwrap() else {
+        panic!("expected host measurement of the hidden sprite");
+    };
+    assert_eq!(sprite.image, ":c/3,10,3;sheet.png");
+    assert!(!sprite.visible);
+    assert_eq!([vm.number(0), vm.number(1), vm.number(2)], [-4, 9, 0]);
+    assert!(vm.scene().sprites.is_empty());
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert!(matches!(
+        restored.run(10, None, 100).unwrap(),
+        Yield::SpriteSize(_)
+    ));
+    assert_eq!(
+        restored
+            .run(10, Some(Input::SpriteSize([20, 30])), 100)
+            .unwrap(),
+        Yield::End
+    );
+    assert_eq!(
+        (3..=9)
+            .map(|slot| restored.number(slot))
+            .collect::<Vec<_>>(),
+        [3, 20, 30, 1, 0, 0, 0]
+    );
+}

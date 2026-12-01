@@ -267,6 +267,12 @@ enum SavedPause {
         path: String,
         destination: NumberTarget,
     },
+    SpriteSize {
+        sprite: u16,
+        width: NumberTarget,
+        height: NumberTarget,
+        cells: Option<NumberTarget>,
+    },
     Message {
         title: String,
         text: String,
@@ -336,6 +342,17 @@ impl SavedPause {
                 path: path.clone(),
                 destination: *destination,
             },
+            Pause::SpriteSize {
+                sprite,
+                width,
+                height,
+                cells,
+            } => Self::SpriteSize {
+                sprite: *sprite,
+                width: *width,
+                height: *height,
+                cells: *cells,
+            },
             Pause::Message { title, text } => Self::Message {
                 title: title.clone(),
                 text: text.clone(),
@@ -399,6 +416,17 @@ impl SavedPause {
             Self::ReadCsv(path) => Pause::ReadCsv(path),
             Self::WriteCsv { path, bytes } => Pause::WriteCsv { path, bytes },
             Self::FileExists { path, destination } => Pause::FileExists { path, destination },
+            Self::SpriteSize {
+                sprite,
+                width,
+                height,
+                cells,
+            } => Pause::SpriteSize {
+                sprite,
+                width,
+                height,
+                cells,
+            },
             Self::Message { title, text } => Pause::Message { title, text },
             Self::End => Pause::End,
         }
@@ -579,21 +607,39 @@ impl Vm<'_> {
         if state.arrays.values().any(|array| !array.valid()) {
             return Err(SaveError::InvalidState("invalid numeric array"));
         }
-        let pending_target = match &state.pause {
+        let pending_targets = match &state.pause {
             Some(SavedPause::Choice {
                 mode: ChoiceMode::Number(target),
                 ..
-            }) => Some(*target),
-            Some(SavedPause::Button { slot, .. }) => Some(*slot),
-            Some(SavedPause::FileExists { destination, .. }) => Some(*destination),
-            _ => None,
+            }) => [Some(*target), None, None],
+            Some(SavedPause::Button { slot, .. }) => [Some(*slot), None, None],
+            Some(SavedPause::FileExists { destination, .. }) => [Some(*destination), None, None],
+            Some(SavedPause::SpriteSize {
+                sprite,
+                width,
+                height,
+                cells,
+            }) => {
+                if state
+                    .staged_sprites
+                    .get(sprite)
+                    .is_none_or(|info| info.cell_count().is_err())
+                {
+                    return Err(SaveError::InvalidState("invalid sprite size request"));
+                }
+                [Some(*width), Some(*height), *cells]
+            }
+            _ => [None; 3],
         };
-        if let Some(NumberTarget::Array { slot, index }) = pending_target
-            && !state
+        if pending_targets.into_iter().flatten().any(|target| {
+            let NumberTarget::Array { slot, index } = target else {
+                return false;
+            };
+            !state
                 .arrays
                 .get(&slot)
                 .is_some_and(|array| array.contains_offset(index))
-        {
+        }) {
             return Err(SaveError::InvalidState("invalid array destination"));
         }
         if let Some(SavedPause::Choice {
