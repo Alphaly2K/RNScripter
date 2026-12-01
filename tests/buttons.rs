@@ -294,6 +294,7 @@ fn custom_choices_keep_script_positions_and_targets_across_save() {
         r##"*start
 setwindow 10,20,16,5,16,18,0,2,0,0,0,#ffffff,0,0,319,239
 `Select a route.
+selectvoice "","","confirm.wav"
 csel "First",*first,
      "#ff0000 Second",*second
 *customsel
@@ -302,6 +303,7 @@ getcselnum %2
 getcselstr $3,1
 getcursorpos %4,%5
 cselbtn 0,10,%4,%5
+selectcolor #ff0000,#005599
 add %5,20
 cselbtn 1,11,%4,%5
 selectbtnwait %6
@@ -324,6 +326,10 @@ end
     assert!(vm.scene().text_window_visible);
     assert_eq!(vm.scene().choice_buttons[&10].position, [10, 40]);
     assert_eq!(vm.scene().choice_buttons[&11].position, [10, 60]);
+    assert_eq!(vm.scene().choice_buttons[&10].label_color(), [204; 3]);
+    assert_eq!(vm.scene().choice_buttons[&11].label_color(), [0, 85, 153]);
+    assert!(vm.set_button_hover(Some(10)));
+    assert_eq!(vm.scene().choice_buttons[&10].label_color(), [255; 3]);
     assert!(vm.set_button_hover(Some(11)));
     assert!(vm.scene().choice_buttons[&11].hovered);
     let mut restored = Vm::new(&program);
@@ -332,12 +338,19 @@ end
         .unwrap();
     assert_eq!(restored.scene().choice_buttons, vm.scene().choice_buttons);
     assert_eq!(
+        restored.scene().choice_buttons[&11].label_color(),
+        [255, 0, 0]
+    );
+    assert_eq!(
         restored.run(100, Some(Input::Button(11)), 100).unwrap(),
         Yield::End
     );
     assert_eq!(restored.number(0), 2);
     assert_eq!(restored.number(6), 11);
     assert!(restored.scene().choice_buttons.is_empty());
+    assert!(!restored.take_audio().iter().any(|event| {
+        matches!(event, rnscripter::AudioEvent::InterfaceSound { path } if path == "confirm.wav")
+    }));
 }
 
 #[test]

@@ -13,11 +13,19 @@ pub struct TextChoiceButton {
     pub position: [i32; 2],
     pub font_size: [u16; 2],
     pub hovered: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    colors: Option<[[u8; 3]; 2]>,
     #[serde(default)]
     pub direction: TextDirection,
 }
 
 impl TextChoiceButton {
+    /// Text color for the button's current hover state.
+    pub fn label_color(&self) -> [u8; 3] {
+        let colors = self.colors.unwrap_or([[255; 3], [204; 3]]);
+        colors[usize::from(!self.hovered)]
+    }
+
     pub fn presentation_caption(&self) -> &str {
         self.translation.as_deref().unwrap_or(&self.caption)
     }
@@ -75,6 +83,7 @@ impl Vm<'_> {
             position: [self.number_expr(args[2])?, self.number_expr(args[3])?],
             font_size: self.text_font_size(),
             hovered: false,
+            colors: self.scene.choice_colors,
             direction: self.scene.text_direction,
         };
         self.choice_buttons.insert(id, button);

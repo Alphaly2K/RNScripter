@@ -236,8 +236,8 @@ impl<'a> Draw<'a> {
                     true,
                     button.direction,
                 )?;
-                let color = if button.hovered { 255 } else { 204 };
-                texture.set_color_mod(color, color, color);
+                let [r, g, b] = button.label_color();
+                texture.set_color_mod(r, g, b);
                 let [x, y] = button.position;
                 let result = canvas.copy(
                     texture,
