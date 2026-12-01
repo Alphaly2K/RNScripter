@@ -48,7 +48,9 @@ impl Playback {
     pub fn handle(&mut self, event: AudioEvent, assets: &Assets<'_>) -> HostResult<()> {
         match event {
             AudioEvent::StopAll => {
-                *self.device.lock() = Mixer::default();
+                let mut mixer = self.device.lock();
+                mixer.bgm = None;
+                mixer.waves.clear();
                 #[cfg(target_os = "macos")]
                 {
                     self.midi = None;
@@ -86,6 +88,10 @@ impl Playback {
             }
         }
         Ok(())
+    }
+
+    pub fn set_wave_enabled(&mut self, enabled: bool) {
+        self.device.lock().wave_muted = !enabled;
     }
 
     pub fn tick(&mut self) -> HostResult<()> {
@@ -222,6 +228,7 @@ fn convert_pcm(converter: AudioCVT, input: Cow<'_, [u8]>, limit: usize) -> HostR
 struct Mixer {
     bgm: Option<Clip>,
     waves: BTreeMap<u16, Clip>,
+    wave_muted: bool,
 }
 
 impl AudioCallback for Mixer {
@@ -230,11 +237,12 @@ impl AudioCallback for Mixer {
     fn callback(&mut self, output: &mut [f32]) {
         output.fill(0.0);
         if let Some(clip) = &mut self.bgm
-            && !clip.mix(output)
+            && !clip.mix(output, false)
         {
             self.bgm = None;
         }
-        self.waves.retain(|_, clip| clip.mix(output));
+        let wave_muted = self.wave_muted;
+        self.waves.retain(|_, clip| clip.mix(output, wave_muted));
         for sample in output {
             *sample = sample.clamp(-1.0, 1.0);
         }
@@ -249,7 +257,7 @@ struct Clip {
 
 impl Clip {
     /// Return whether the clip has further samples after filling this buffer.
-    fn mix(&mut self, mut output: &mut [f32]) -> bool {
+    fn mix(&mut self, mut output: &mut [f32], muted: bool) -> bool {
         while !output.is_empty() {
             if self.cursor == self.samples.len() {
                 if !self.repeat {
@@ -258,12 +266,14 @@ impl Clip {
                 self.cursor = 0;
             }
             let length = output.len().min(self.samples.len() - self.cursor);
-            for (target, source) in output[..length]
-                .iter_mut()
-                .zip(&self.samples[self.cursor..self.cursor + length])
-            {
-                if source.is_finite() {
-                    *target += source;
+            if !muted {
+                for (target, source) in output[..length]
+                    .iter_mut()
+                    .zip(&self.samples[self.cursor..self.cursor + length])
+                {
+                    if source.is_finite() {
+                        *target += source;
+                    }
                 }
             }
             self.cursor += length;

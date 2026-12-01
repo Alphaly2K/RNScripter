@@ -19,6 +19,7 @@ use sdl2::messagebox::{MessageBoxFlag, show_simple_message_box};
 use sdl2::mouse::MouseButton;
 use sdl2::pixels::Color;
 use sdl2::render::BlendMode;
+use sdl2::video::FullscreenType;
 
 use assets::{GameFiles, HostResult};
 use audio::Playback;
@@ -387,6 +388,14 @@ fn run() -> HostResult<()> {
                             input = Some(Input::Button(-1));
                         }
                     }
+                    (State::Advance | State::Choice(_) | State::Button, Keycode::F10) => {
+                        if let Some(entries) = vm.menu_bar() {
+                            auto_interval = None;
+                            menu = Menu::bar(entries, Vec::new());
+                            dirty = true;
+                            break;
+                        }
+                    }
                     (
                         State::Advance | State::Choice(_) | State::Button,
                         Keycode::F5 | Keycode::F9,
@@ -454,6 +463,37 @@ fn run() -> HostResult<()> {
                         input = Some(Input::Advance);
                     }
                 }
+                Action::MenuBranch(index) => {
+                    if let Some(mut path) = menu.as_ref().and_then(|menu| menu.bar_path.clone()) {
+                        path.push(index);
+                        menu = vm.menu_bar().and_then(|entries| Menu::bar(entries, path));
+                    }
+                }
+                Action::Fullscreen(enabled) => {
+                    let mode = if enabled {
+                        FullscreenType::Desktop
+                    } else {
+                        FullscreenType::Off
+                    };
+                    let result = canvas.window_mut().set_fullscreen(mode).map_err(Into::into);
+                    report(result, canvas.window());
+                }
+                Action::WaveEnabled(enabled) => {
+                    if let Some(playback) = &mut playback {
+                        playback.set_wave_enabled(enabled);
+                    }
+                }
+                Action::Version => {
+                    let result = show_simple_message_box(
+                        MessageBoxFlag::INFORMATION,
+                        "RNScripter",
+                        concat!("RNScripter ", env!("CARGO_PKG_VERSION")),
+                        canvas.window(),
+                    );
+                    if let Err(error) = result {
+                        eprintln!("{error}");
+                    }
+                }
                 Action::History(index) => menu = Some(Menu::history(&history, index)),
                 Action::SaveSlot(slot) => {
                     let result = vm
@@ -480,6 +520,12 @@ fn run() -> HostResult<()> {
                 }
                 Action::LoadSlot(_) => {}
                 Action::Back => {
+                    if let Some(mut path) = menu.as_ref().and_then(|menu| menu.bar_path.clone())
+                        && path.pop().is_some()
+                    {
+                        menu = vm.menu_bar().and_then(|entries| Menu::bar(entries, path));
+                        continue;
+                    }
                     if matches!(current, State::System) {
                         input = Some(Input::Advance);
                     }

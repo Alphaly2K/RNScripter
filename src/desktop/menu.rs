@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use rnscripter::{MenuItem, SystemRequest};
+use rnscripter::{MenuBarAction, MenuBarEntry, MenuItem, SystemRequest};
 
 use crate::saves::{SLOT_COUNT, Saves};
 
@@ -10,6 +10,10 @@ pub enum Action {
     LoadSlot(usize),
     System(SystemRequest),
     History(usize),
+    MenuBranch(usize),
+    Fullscreen(bool),
+    WaveEnabled(bool),
+    Version,
     Back,
 }
 
@@ -18,6 +22,7 @@ pub struct Menu {
     actions: Vec<Action>,
     pub selected: usize,
     pub body: Option<String>,
+    pub bar_path: Option<Vec<usize>>,
 }
 
 impl Menu {
@@ -31,6 +36,7 @@ impl Menu {
             actions,
             selected: 0,
             body: None,
+            bar_path: None,
         }
     }
 
@@ -54,6 +60,31 @@ impl Menu {
                 .map(|item| (item.caption.clone(), Action::System(item.action))),
             "Resume",
         )
+    }
+
+    pub fn bar(mut entries: &[MenuBarEntry], path: Vec<usize>) -> Option<Self> {
+        for &index in &path {
+            let MenuBarAction::Submenu(children) = &entries.get(index)?.action else {
+                return None;
+            };
+            entries = children;
+        }
+        let items = entries.iter().enumerate().filter_map(|(index, entry)| {
+            let action = match &entry.action {
+                MenuBarAction::Submenu(children) if has_supported_action(children) => {
+                    Action::MenuBranch(index)
+                }
+                MenuBarAction::System(request) => Action::System(*request),
+                MenuBarAction::Fullscreen(enabled) => Action::Fullscreen(*enabled),
+                MenuBarAction::WaveEnabled(enabled) => Action::WaveEnabled(*enabled),
+                MenuBarAction::Version => Action::Version,
+                MenuBarAction::Submenu(_) | MenuBarAction::Other(_) => return None,
+            };
+            Some((entry.caption.clone(), action))
+        });
+        let mut menu = Self::new(items, if path.is_empty() { "Resume" } else { "Back" });
+        menu.bar_path = Some(path);
+        Some(menu)
     }
 
     pub fn history(pages: &std::collections::VecDeque<String>, index: usize) -> Self {
@@ -106,4 +137,12 @@ impl Menu {
     pub fn action(&self, index: usize) -> Option<Action> {
         self.actions.get(index).copied()
     }
+}
+
+fn has_supported_action(entries: &[MenuBarEntry]) -> bool {
+    entries.iter().any(|entry| match &entry.action {
+        MenuBarAction::Submenu(children) => has_supported_action(children),
+        MenuBarAction::Other(_) => false,
+        _ => true,
+    })
 }

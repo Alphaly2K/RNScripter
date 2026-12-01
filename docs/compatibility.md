@@ -25,6 +25,8 @@ The official button demo returns the chosen button number to the script and disp
 
 The `defsub` sample in the same archive was run through both the left and right click branches. The terminal trace verified that the custom commands returned the click result through an indirect variable, selected the standing portrait, and queued background music.
 
+The official extended button demo in the same archive was run with the macOS Metal renderer. It opens three text buttons and changes the caption and image cell under the pointer. The check covered all three previews, the selected button value, the final dialogue, and the order of the supported script menu entries. F10 opens the script menu in the SDL desktop host.
+
 Desktop audio was verified on macOS with generated Ogg Vorbis, MP3, and WAV tones played by a regular script. The check covered loose files and an MP3 stored in an NSA archive, continuous BGM and sound loops, one-shot playback, and stopping both types of channels. After restarting and selecting the saved slot, both looping tracks resumed from the beginning. The one-shot sound stayed silent. The script also exercised `mp3`, `mp3loop`, and `mp3stop`.
 
 The supported subset includes basic variables and control flow, dialogue, choices, atlas and sprite buttons, backgrounds, and sprites with movement, affine transforms, timed cells, and text images, scene transitions and shake, system menus, save slots, global variables, and uncompressed, SPB, and LZSS entries in NSA. RNScripter uses its own save format. Animated standing portraits, advanced text commands, and MIDI outside macOS remain compatibility gaps. Timing and pixel accuracy across the full NScripter effect set have yet to be compared with the reference.

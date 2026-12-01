@@ -2,11 +2,13 @@
 
 mod animation;
 mod buttons;
+mod menu_bar;
 mod save;
 
 use animation::Animation;
 use buttons::SpriteControl;
 
+pub use menu_bar::{MenuBarAction, MenuBarEntry};
 pub use save::SaveError;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -330,6 +332,7 @@ pub struct Vm<'a> {
     keep_text_during_effects: bool,
     keep_text_during_buttons: bool,
     right_menu: Vec<MenuItem>,
+    menu_bar: Option<Vec<MenuBarEntry>>,
     lookback_flush_pending: bool,
     audio: Vec<AudioEvent>,
     looping_audio: save::LoopingAudio,
@@ -375,6 +378,7 @@ impl<'a> Vm<'a> {
             keep_text_during_effects: false,
             keep_text_during_buttons: false,
             right_menu: Vec::new(),
+            menu_bar: None,
             lookback_flush_pending: false,
             audio: Vec::new(),
             looping_audio: save::LoopingAudio::default(),
@@ -718,6 +722,14 @@ impl<'a> Vm<'a> {
                 }
                 let effect = self.effect_parameters(&args[1..])?;
                 self.effects.insert(tag, effect);
+            }
+            "resetmenu" => {
+                count(&args, 0, 0)?;
+                self.menu_bar = Some(Vec::new());
+            }
+            "insertmenu" => {
+                count(&args, 2, 3)?;
+                self.insert_menu_bar_entry(&args)?;
             }
             "rmenu" => {
                 if args.is_empty() || !args.len().is_multiple_of(2) {

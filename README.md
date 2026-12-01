@@ -10,7 +10,7 @@ Install SDL2 development files and `pkg-config`, then run the SDL2 host with a g
 cargo run --locked --features desktop --bin rnscripter-play -- demos/crossing
 ```
 
-Use the mouse or arrow keys and Enter to select an option. Click or press Enter to advance. Escape and right click open the game menu when the script allows it. F5 and F9 open the save and load menus. Saves and unlocked progress use the platform's application data directory by default. `--save-dir DIRECTORY` selects a different directory.
+Use the mouse or arrow keys and Enter to select an option. Click or press Enter to advance. Escape and right click open the game menu when the script allows it. F5 and F9 open the save and load menus. F10 opens the script-defined menu bar when the game supplies one. Saves and unlocked progress use the platform's application data directory by default. `--save-dir DIRECTORY` selects a different directory.
 
 The host looks for `0.txt`, `00.txt`, or `nscript.dat` and reads loose assets and NSA archives. Use `--font FONT` to supply a font with the game's character set. `--shift-jis` and `--utf8` override the script encoding. Desktop sound supports WAV, Ogg Vorbis, and MP3. MIDI playback is available on macOS.
 
