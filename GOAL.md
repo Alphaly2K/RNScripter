@@ -53,5 +53,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `indent` offsets automatically wrapped dialogue in both writing directions. Indentation changes apply to future wraps. Explicit line breaks and new pages start at the window margin. Saves preserve indentation, and translated text wraps at the corresponding offsets.
 - `labellog` records visited labels and `lchk` checks them in script conditions. The desktop log is stored per game, separately from save slots. A native relaunch took the branch for a previously visited route.
 - `filelog` and `if` or `notif fchk` track image resources the Host has read. Conditions see the result immediately after the image command. The desktop stores this history outside save slots. Native checks covered loose and NS2 images, misses, and restarting with saved history.
+- `transmode` sets the default transparency for sprites and standing portraits. Explicit image tags take precedence. Save slots retain the default, and native SDL readback verified color keys, copy, and legacy alpha masks.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

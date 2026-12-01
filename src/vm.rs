@@ -702,6 +702,7 @@ pub struct Vm<'a> {
     globals_enabled: bool,
     visited_labels: BTreeSet<String>,
     file_log_enabled: bool,
+    image_transparency: ImageTransparency,
     accessed_images: BTreeSet<String>,
     pending_image_reads: VecDeque<String>,
     right_menu_enabled: bool,
@@ -822,6 +823,7 @@ impl<'a> Vm<'a> {
             globals_enabled: false,
             visited_labels: BTreeSet::new(),
             file_log_enabled: false,
+            image_transparency: ImageTransparency::default(),
             accessed_images: BTreeSet::new(),
             pending_image_reads: VecDeque::new(),
             right_menu_enabled: true,
@@ -1955,6 +1957,16 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.file_log_enabled = true;
             }
+            "transmode" => {
+                count(&args, 1, 1)?;
+                self.image_transparency = match args[0].to_ascii_lowercase().as_str() {
+                    "leftup" => ImageTransparency::KeyTopLeft,
+                    "copy" => ImageTransparency::Copy,
+                    "alpha" => ImageTransparency::Alpha,
+                    "righttup" => ImageTransparency::KeyTopRight,
+                    _ => return Err("unknown transmode transparency mode".into()),
+                };
+            }
             "game" => {
                 count(&args, 0, 0)?;
                 self.pc = self.label("*start")?;
@@ -2986,7 +2998,9 @@ impl<'a> Vm<'a> {
             "ld" => {
                 count(&args, 3, 5)?;
                 let position = standing_position(args[0])?;
-                let image = self.string_expr(args[1])?;
+                let image = self
+                    .image_transparency
+                    .resolve_default(self.string_expr(args[1])?);
                 let effect = self.effect(&args[2..])?;
                 if let Some(animation) = Animation::start(&image, now_ms)? {
                     self.staged_standing_animations
@@ -3077,7 +3091,9 @@ impl<'a> Vm<'a> {
                 } else {
                     None
                 };
-                let image = self.string_expr(args[1])?;
+                let image = self
+                    .image_transparency
+                    .resolve_default(self.string_expr(args[1])?);
                 let mut text_font = None;
                 let text_font_size = if TextImageSpec::is_tagged(&image) {
                     let spec = TextImageSpec::parse(&image)?;

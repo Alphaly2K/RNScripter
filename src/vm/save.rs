@@ -259,6 +259,8 @@ pub(super) struct Snapshot {
     archive_enabled: bool,
     #[serde(default)]
     file_log_enabled: bool,
+    #[serde(default)]
+    image_transparency: ImageTransparency,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     pending_image_reads: VecDeque<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -815,6 +817,7 @@ impl Vm<'_> {
             title: self.title.clone(),
             archive_enabled: self.archive_enabled,
             file_log_enabled: self.file_log_enabled,
+            image_transparency: self.image_transparency,
             pending_image_reads: self.pending_image_reads.clone(),
             sar_paths: self.sar_paths.clone(),
             globals_enabled: self.globals_enabled,
@@ -1096,6 +1099,7 @@ impl Vm<'_> {
         self.title = state.title;
         self.archive_enabled = state.archive_enabled;
         self.file_log_enabled = state.file_log_enabled;
+        self.image_transparency = state.image_transparency;
         self.pending_image_reads = state.pending_image_reads;
         self.sar_paths = state.sar_paths;
         self.globals_enabled = state.globals_enabled;

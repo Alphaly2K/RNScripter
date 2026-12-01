@@ -1,11 +1,38 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ImageTransparency {
     Copy,
+    #[default]
     KeyTopLeft,
     KeyTopRight,
     Alpha,
+}
+
+impl ImageTransparency {
+    pub(crate) fn resolve_default(self, image: String) -> String {
+        if image.is_empty() {
+            return image;
+        }
+        let tag = match self {
+            // The published sprite and portrait contract already defaults to left-up.
+            Self::KeyTopLeft => return image,
+            Self::Copy => 'c',
+            Self::KeyTopRight => 'r',
+            Self::Alpha => 'a',
+        };
+        if let Some(tagged) = image.strip_prefix(':') {
+            let tagged = tagged.trim_start();
+            if tagged.starts_with(['/', ';']) {
+                return format!(":{tag}{tagged}");
+            }
+            image
+        } else {
+            format!(":{tag};{image}")
+        }
+    }
 }
 
 /// Asset name and layout for an NScripter image. Cells are arranged left to right.

@@ -672,3 +672,73 @@ end
         [3, 0, -15, 1000, -1000, 577]
     );
 }
+
+#[test]
+fn transparency_defaults_follow_new_assets_and_preserve_explicit_tags() {
+    use rnscripter::{ImageSpec, ImageTransparency, StandingPosition};
+
+    let program = Program::parse(
+        r#"*define
+transmode alpha
+filelog
+game
+*start
+lsph 0,":/2;Art\Sheet.bmp",0,0
+if fchk "art/sheet.BMP" mov %0,1
+`Save here.\
+lsp2 1,"plain.bmp",80,80,100,100,0
+lsp 2,":r;explicit.bmp",0,0
+ld c,"portrait.bmp",1
+`Sprites loaded.\
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(
+        vm.run(0, None, 100).unwrap(),
+        Yield::ImageAccess("Art\\Sheet.bmp")
+    );
+    assert_eq!(
+        vm.run(0, Some(Input::ImageAccessed(true)), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.number(0), 1);
+    let saved = vm.save_state().unwrap();
+    let mut vm = Vm::new(&program);
+    vm.restore_state(&saved, 0).unwrap();
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::ImageAccess("plain.bmp")
+    );
+    assert_eq!(
+        vm.run(0, Some(Input::ImageAccessed(true)), 100).unwrap(),
+        Yield::ImageAccess("explicit.bmp")
+    );
+    assert_eq!(
+        vm.run(0, Some(Input::ImageAccessed(true)), 100).unwrap(),
+        Yield::ImageAccess("portrait.bmp")
+    );
+    assert_eq!(
+        vm.run(0, Some(Input::ImageAccessed(true)), 100).unwrap(),
+        Yield::Advance
+    );
+    let image = |raw| ImageSpec::parse(raw, ImageTransparency::KeyTopLeft).unwrap();
+    let scene = vm.scene();
+    let sheet = image(&scene.sprites[&0].image);
+    assert_eq!(sheet.path, "Art\\Sheet.bmp");
+    assert_eq!(sheet.cells, 2);
+    assert_eq!(sheet.transparency, ImageTransparency::Alpha);
+    assert_eq!(
+        image(&scene.extended_sprites[&1].image).transparency,
+        ImageTransparency::Alpha
+    );
+    assert_eq!(
+        image(&scene.sprites[&2].image).transparency,
+        ImageTransparency::KeyTopRight
+    );
+    assert_eq!(
+        image(&scene.standing[&StandingPosition::Center]).transparency,
+        ImageTransparency::Alpha
+    );
+}
