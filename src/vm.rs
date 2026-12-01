@@ -1136,13 +1136,23 @@ impl<'a> Vm<'a> {
                 .ruby_spans
                 .last()
                 .is_none_or(|span| span.end <= start)
-            && !self.scene.text_buttons.has_link_from(start)
-            && !source.trim().is_empty()
         {
-            self.scene.translation_spans.push(TranslationSpan {
-                source: start..end,
-                replacement: translate(self.translator.as_ref(), source),
+            let mut cursor = start;
+            let links = self.scene.text_buttons.ranges_from(start);
+            let spans = links.chain(std::iter::once(end..end)).flat_map(|link| {
+                let plain = cursor..link.start;
+                cursor = link.end;
+                [plain, link]
             });
+            for span in spans {
+                let text = &self.scene.text[span.clone()];
+                if !text.trim().is_empty() {
+                    self.scene.translation_spans.push(TranslationSpan {
+                        source: span,
+                        replacement: translate(self.translator.as_ref(), text),
+                    });
+                }
+            }
         }
         self.dialogue_characters = self
             .dialogue_characters

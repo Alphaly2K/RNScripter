@@ -24,7 +24,10 @@ end
     assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 20 });
     assert_eq!(vm.scene().presentation_text(), "月");
 
-    lookup.write().unwrap().insert("月夜", "Mond🌙nacht".into());
+    lookup
+        .write()
+        .unwrap()
+        .extend([("月夜", "Mond🌙nacht".into()), ("入口", "Entrance".into())]);
     vm.refresh_text_translations();
     assert_eq!(vm.scene().presentation_text(), "Mond🌙");
     assert_eq!(vm.scene().visible_text(), "月");
@@ -50,7 +53,7 @@ end
             Ok::<_, std::convert::Infallible>(())
         })
         .unwrap();
-    assert_eq!(links, "入口");
+    assert_eq!(links, "Entrance");
     assert_eq!(vm.run(3, Some(Input::Button(5)), 100).unwrap(), Yield::End);
     assert_eq!(vm.number(0), 5);
 }

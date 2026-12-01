@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 use super::{Background, Exec, Scene, Vm};
@@ -77,8 +79,9 @@ impl TextButtons {
         self.highlight = id.filter(|&id| self.accepts(id));
     }
 
-    pub(super) fn has_link_from(&self, start: usize) -> bool {
-        self.links.last().is_some_and(|link| link.end > start)
+    pub(super) fn ranges_from(&self, start: usize) -> impl Iterator<Item = Range<usize>> + '_ {
+        let index = self.links.partition_point(|link| link.start < start);
+        self.links[index..].iter().map(|link| link.start..link.end)
     }
 
     pub(super) fn link_at(&self, index: usize) -> Option<DialogueLink> {
