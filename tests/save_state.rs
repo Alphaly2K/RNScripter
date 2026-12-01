@@ -1938,3 +1938,52 @@ return
     );
     assert_eq!(restored.scene().text, "文。次章続\n");
 }
+
+#[test]
+fn linepage2_restarts_after_the_saved_line_break_in_both_writing_directions() {
+    for (columns, rows, direction) in [(10, 2, 0), (2, 10, 1)] {
+        let program = Program::parse(&format!(
+            r#"*define
+linepage2 1
+textgosub *hook
+game
+*start
+setwindow 0,0,{columns},{rows},16,16,0,0,0,0,0,#ffffff,0,0,319,239
+tateyoko {direction}
+textspeed 10
+甲
+乙
+end
+*hook
+ispage %0
+inc %1
+textbtnwait %2
+texec
+return
+"#
+        ))
+        .unwrap();
+        let mut vm = Vm::new(&program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 10 });
+        assert_eq!(vm.run(10, None, 100).unwrap(), Yield::Button);
+        assert_eq!(vm.scene().text, "甲");
+        assert_eq!([vm.number(0), vm.number(1)], [0, 1]);
+
+        let slot = vm.save_state_at(10).unwrap();
+        let mut restored = Vm::new(&program);
+        restored.restore_state(&slot, 20).unwrap();
+        assert_eq!(
+            restored.run(20, Some(Input::Advance), 100).unwrap(),
+            Yield::Timer { until_ms: 30 }
+        );
+        assert_eq!(restored.run(30, None, 100).unwrap(), Yield::Button);
+        assert_eq!(restored.scene().text, "甲\n乙");
+        assert_eq!([restored.number(0), restored.number(1)], [1, 2]);
+        assert_eq!(
+            restored.run(30, Some(Input::Advance), 100).unwrap(),
+            Yield::End
+        );
+        assert!(restored.scene().text.is_empty());
+        assert!(restored.lookback_pages().any(|page| page == "甲\n乙"));
+    }
+}

@@ -185,7 +185,9 @@ pub(super) struct Snapshot {
     text_waits: BTreeMap<usize, bool>,
     #[serde(default)]
     linepage: bool,
-    #[serde(default, skip_serializing_if = "ClickText::is_empty")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    linepage2: bool,
+    #[serde(default, skip_serializing_if = "ClickText::is_default")]
     click_text: ClickText,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     deferred_click_text: BTreeMap<usize, DeferredClickText>,
@@ -782,6 +784,7 @@ impl Vm<'_> {
             load_return: self.load_return.clone(),
             text_waits: self.text_waits.clone(),
             linepage: self.linepage,
+            linepage2: self.linepage2,
             click_text: self.click_text.clone(),
             deferred_click_text: self.deferred_click_text.clone(),
             autoclick_ms: self.autoclick_ms,
@@ -1097,6 +1100,7 @@ impl Vm<'_> {
         self.load_return = state.load_return;
         self.text_waits = state.text_waits;
         self.linepage = state.linepage;
+        self.linepage2 = state.linepage2;
         self.click_text = state.click_text;
         self.deferred_click_text = state.deferred_click_text;
         self.autoclick_ms = state.autoclick_ms;

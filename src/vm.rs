@@ -715,6 +715,7 @@ pub struct Vm<'a> {
     load_return: Option<LoadReturn>,
     text_waits: BTreeMap<usize, bool>,
     linepage: bool,
+    linepage2: bool,
     click_text: ClickText,
     click_trap: ClickTrap,
     deferred_click_text: BTreeMap<usize, DeferredClickText>,
@@ -853,6 +854,7 @@ impl<'a> Vm<'a> {
             load_return: None,
             text_waits: BTreeMap::new(),
             linepage: false,
+            linepage2: false,
             click_text: ClickText::default(),
             click_trap: ClickTrap::default(),
             deferred_click_text: BTreeMap::new(),
@@ -1278,17 +1280,31 @@ impl<'a> Vm<'a> {
         now_ms: u64,
     ) -> Exec {
         self.scene.text_window_visible = true;
+        if deferred.as_ref().is_some_and(|text| text.line_break) {
+            self.finish_text(TextWait::None, now_ms);
+            return Ok(());
+        }
         let start = self.scene.text.len();
-        let wait = if self.linepage
-            && wait == TextWait::None
-            && (!text.is_empty() || deferred.is_some())
-        {
-            TextWait::Page
-        } else {
-            wait
-        };
+        let linepage_wait = deferred
+            .as_ref()
+            .and_then(|text| text.linepage_wait)
+            .or_else(|| {
+                if self.linepage
+                    && wait == TextWait::None
+                    && (!text.is_empty() || deferred.is_some())
+                {
+                    Some(if self.linepage2 {
+                        self.click_text_wait_at(self.scene.source_cursor())
+                    } else {
+                        TextWait::Page
+                    })
+                } else {
+                    None
+                }
+            });
+        let wait = linepage_wait.unwrap_or(wait);
         let wait = if !self.click_text.is_empty() || deferred.is_some() {
-            self.append_click_text(text, wait, literal, deferred)?
+            self.append_click_text(text, wait, literal, deferred, linepage_wait)?
         } else {
             if literal {
                 self.append_text(text, true);
@@ -1297,6 +1313,11 @@ impl<'a> Vm<'a> {
             }
             wait
         };
+        if linepage_wait == Some(TextWait::Click)
+            && !self.deferred_click_text.contains_key(&self.calls.len())
+        {
+            self.defer_line_break();
+        }
         self.dialogue_continued = wait == TextWait::Continue;
         let end = self.scene.text.len();
         let source = &self.scene.text[start..end];
@@ -2274,8 +2295,15 @@ impl<'a> Vm<'a> {
                 self.click_text =
                     ClickText::new(&self.string_expr(args[0])?, self.number_expr(args[1])?);
             }
-            "linepage" => {
-                count(&args, 0, 0)?;
+            "linepage" | "linepage2" => {
+                self.linepage2 = name == "linepage2";
+                if self.linepage2 {
+                    count(&args, 1, 1)?;
+                    self.click_text
+                        .set_page_threshold(self.number_expr(args[0])?);
+                } else {
+                    count(&args, 0, 0)?;
+                }
                 self.linepage = true;
             }
             "savenumber" => {
@@ -2803,18 +2831,24 @@ impl<'a> Vm<'a> {
                 count(&args, 1, 1)?;
                 let destination = self.number_target(args[0])?;
                 let next = self.calls.last().and_then(|&address| {
-                    self.program.ops[address..].iter().find(|located| {
-                        // The parser emits an empty text operation for the newline after `@`.
-                        match &located.op {
-                            Op::Label(_) | Op::JumpMarker => false,
-                            Op::Text {
-                                text,
-                                wait: TextWait::None,
-                                ..
-                            } if text.is_empty() => false,
-                            _ => true,
-                        }
-                    })
+                    let line_break = self
+                        .deferred_click_text
+                        .get(&(self.calls.len() - 1))
+                        .is_some_and(|text| text.address == address && text.line_break);
+                    self.program.ops[address + usize::from(line_break)..]
+                        .iter()
+                        .find(|located| {
+                            // The parser emits an empty text operation for the newline after `@`.
+                            match &located.op {
+                                Op::Label(_) | Op::JumpMarker => false,
+                                Op::Text {
+                                    text,
+                                    wait: TextWait::None,
+                                    ..
+                                } if text.is_empty() => false,
+                                _ => true,
+                            }
+                        })
                 });
                 let is_choice = matches!(next, Some(located) if matches!(&located.op, Op::Command { name, .. } if name == "csel"));
                 self.write_number(destination, i32::from(is_choice));

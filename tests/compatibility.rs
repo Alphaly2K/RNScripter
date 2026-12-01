@@ -1041,3 +1041,33 @@ end
     assert_eq!([vm.number(3), vm.number(4)], [0, 0]);
     assert!(vm.take_stop_skip_request());
 }
+
+#[test]
+fn linepage2_keeps_its_line_wait_after_a_punctuation_wait() {
+    let program = Program::parse(
+        r#"*define
+clickstr "。",1
+linepage2 1
+game
+*start
+setwindow 0,0,2,2,16,16,0,0,0,0,0,#ffffff,0,0,319,239
+甲乙。後
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().text, "甲乙。");
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(vm.scene().text.ends_with('後'));
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(vm.scene().text.ends_with("後\n"));
+}

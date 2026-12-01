@@ -21,6 +21,14 @@ impl ClickText {
         self.punctuation.is_empty()
     }
 
+    pub(super) fn is_default(&self) -> bool {
+        self.is_empty() && self.page_threshold == 0
+    }
+
+    pub(super) fn set_page_threshold(&mut self, threshold: i32) {
+        self.page_threshold = threshold;
+    }
+
     fn split<'a>(
         &self,
         mut text: &'a str,
@@ -79,6 +87,10 @@ pub(super) struct DeferredClickText {
     pub(super) address: usize,
     expanded: String,
     raw: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) linepage_wait: Option<TextWait>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) line_break: bool,
 }
 
 impl Vm<'_> {
@@ -88,6 +100,7 @@ impl Vm<'_> {
         wait: TextWait,
         literal: bool,
         deferred: Option<DeferredClickText>,
+        linepage_wait: Option<TextWait>,
     ) -> Exec<TextWait> {
         let (mut expanded, raw) = match deferred {
             Some(deferred) => (deferred.expanded, Cow::Owned(deferred.raw)),
@@ -114,9 +127,11 @@ impl Vm<'_> {
                         address: self.pc,
                         expanded: tail.to_owned(),
                         raw: raw.to_owned(),
+                        linepage_wait,
+                        line_break: false,
                     },
                 );
-                return Ok(self.click_text_wait());
+                return Ok(self.click_text_wait_at(self.scene.last_dialogue_origin()));
             }
             if raw.is_empty() {
                 return Ok(wait);
@@ -134,7 +149,21 @@ impl Vm<'_> {
         }
     }
 
-    fn click_text_wait(&self) -> TextWait {
+    pub(super) fn defer_line_break(&mut self) {
+        self.pc -= 1;
+        self.deferred_click_text.insert(
+            self.calls.len(),
+            DeferredClickText {
+                address: self.pc,
+                expanded: String::new(),
+                raw: String::new(),
+                linepage_wait: None,
+                line_break: true,
+            },
+        );
+    }
+
+    pub(super) fn click_text_wait_at(&self, position: [i32; 2]) -> TextWait {
         let Some(window) = &self.scene.text_window else {
             return TextWait::Click;
         };
@@ -145,8 +174,7 @@ impl Vm<'_> {
                 .saturating_add(window.spacing[axis])
                 .max(1),
         );
-        let position = self.scene.last_dialogue_origin()[axis];
-        let line = (i64::from(position) - i64::from(window.origin[axis])) / pitch;
+        let line = (i64::from(position[axis]) - i64::from(window.origin[axis])) / pitch;
         let remaining = if vertical {
             line + 1
         } else {
