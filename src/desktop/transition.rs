@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use std::io::Cursor;
-
-use image::{ImageReader, Limits};
 use rnscripter::host_effects::{reveal_rects, scroll_offsets, shake_offset, transition_progress};
-use rnscripter::{Effect, Shake};
+use rnscripter::{Effect, Shake, decode_rule_mask};
 use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::rect::Rect;
 use sdl2::render::{BlendMode, Canvas, Texture, TextureCreator};
@@ -65,7 +62,10 @@ impl<'a> Transitions<'a> {
                 .mask
                 .as_deref()
                 .ok_or_else(|| "transition mask is missing".into())
-                .and_then(|path| read_mask(assets, path, self.size));
+                .and_then(|path| {
+                    let bytes = assets.read(path)?;
+                    decode_rule_mask(&bytes, [self.size.0, self.size.1])
+                });
             match result {
                 Ok(mask) => Some(mask),
                 Err(error) => {
@@ -327,28 +327,4 @@ fn copy_shifted(
         canvas.copy(texture, source, destination)?;
     }
     Ok(())
-}
-
-fn read_mask(assets: &Assets, path: &str, size: (u32, u32)) -> HostResult<Vec<u8>> {
-    let mut reader = ImageReader::new(Cursor::new(assets.read(path)?)).with_guessed_format()?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(96 * 1024 * 1024);
-    reader.limits(limits);
-    let mask = reader.decode()?.into_luma8();
-    let (w, h) = size;
-    if mask.dimensions() == size {
-        return Ok(mask.into_raw());
-    }
-    if mask.width() == 0 || mask.height() == 0 {
-        return Err("transition mask has no pixels".into());
-    }
-    let mut tiled = Vec::with_capacity(w as usize * h as usize);
-    for y in 0..h {
-        for x in 0..w {
-            tiled.push(mask.get_pixel(x % mask.width(), y % mask.height()).0[0]);
-        }
-    }
-    Ok(tiled)
 }

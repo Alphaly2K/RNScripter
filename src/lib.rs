@@ -21,7 +21,7 @@ mod script_bundle;
 mod vm;
 
 #[cfg(feature = "image-decoding")]
-pub use decode_image::decode_image;
+pub use decode_image::{decode_image, decode_rule_mask};
 pub use image::{ImageSpec, ImageTransparency, TextImageSpec};
 pub use nsa::{Ns2Archive, NsaArchive, NsaError, SarArchive};
 pub use script::{Program, ScriptEncoding, ScriptError, ScriptFormat, TextWait};
