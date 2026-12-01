@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::io::Cursor;
 
 use rnscripter::AudioEvent;
 use sdl2::Sdl;
@@ -8,10 +10,14 @@ use sdl2::audio::{
     AudioCVT, AudioCallback, AudioDevice, AudioFormat, AudioSpecDesired, AudioSpecWAV,
 };
 use sdl2::rwops::RWops;
+use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::formats::{TrackType, probe::Hint};
+use symphonia::core::io::MediaSourceStream;
 
 use crate::assets::{Assets, HostResult};
 
-const MAX_CLIP_BYTES: usize = 64 * 1024 * 1024;
+const MAX_AUDIO_FILE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_DECODED_PCM_BYTES: usize = 256 * 1024 * 1024;
 
 pub struct Playback {
     device: AudioDevice<Mixer>,
@@ -61,7 +67,7 @@ impl Playback {
                         format!("cannot play {path:?}: MIDI playback is unavailable").into(),
                     );
                 } else {
-                    let clip = self.load(&bytes, &path, repeat)?;
+                    let clip = self.load(bytes, &path, repeat)?;
                     self.device.lock().bgm = Some(clip);
                 }
             }
@@ -72,7 +78,7 @@ impl Playback {
                 repeat,
             } => {
                 self.device.lock().waves.remove(&channel);
-                let clip = self.load(&assets.read(&path)?, &path, repeat)?;
+                let clip = self.load(assets.read(&path)?, &path, repeat)?;
                 self.device.lock().waves.insert(channel, clip);
             }
             AudioEvent::StopWave { channel } => {
@@ -105,52 +111,111 @@ impl Playback {
         }
     }
 
-    fn load(&self, bytes: &[u8], path: &str, repeat: bool) -> HostResult<Clip> {
+    fn load(&self, bytes: Cow<'_, [u8]>, path: &str, repeat: bool) -> HostResult<Clip> {
         let spec = self.device.spec();
-        decode_wave(bytes, spec.freq, spec.channels, repeat)
+        decode_clip(bytes, spec.freq, spec.channels, repeat)
             .map_err(|error| format!("cannot play {path:?}: {error}").into())
     }
 }
 
-fn decode_wave(bytes: &[u8], rate: i32, channels: u8, repeat: bool) -> HostResult<Clip> {
-    if !bytes.starts_with(b"RIFF") || bytes.get(8..12) != Some(b"WAVE") {
-        return Err("unsupported audio format".into());
+fn decode_clip(bytes: Cow<'_, [u8]>, rate: i32, channels: u8, repeat: bool) -> HostResult<Clip> {
+    if bytes.len() > MAX_AUDIO_FILE_BYTES {
+        return Err("audio file exceeds size limit".into());
     }
-    if bytes.len() > MAX_CLIP_BYTES {
-        return Err("WAV exceeds audio size limit".into());
-    }
-    let source = AudioSpecWAV::load_wav_rw(&mut RWops::from_bytes(bytes)?)?;
-    if source.freq <= 0 || source.channels == 0 || source.buffer().is_empty() {
-        return Err("WAV has no playable samples".into());
-    }
-    let converter = AudioCVT::new(
-        source.format,
-        source.channels,
-        source.freq,
-        AudioFormat::f32_sys(),
-        channels,
-        rate,
-    )?;
-    let input = source.buffer();
-    if input.len() > MAX_CLIP_BYTES || converter.capacity(input.len()) > MAX_CLIP_BYTES {
-        return Err("converted WAV exceeds audio size limit".into());
-    }
-    let converted = converter.convert(input.to_vec());
-    let samples = converted
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .copied()
-        .map(f32::from_ne_bytes)
-        .collect::<Vec<_>>();
-    if samples.is_empty() || !samples.len().is_multiple_of(channels as usize) {
-        return Err("WAV has incomplete sample frames".into());
+    let samples = if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
+        let source = AudioSpecWAV::load_wav_rw(&mut RWops::from_bytes(&bytes)?)?;
+        if source.freq <= 0 || source.channels == 0 || source.buffer().is_empty() {
+            return Err("WAV has no playable samples".into());
+        }
+        let converter = AudioCVT::new(
+            source.format,
+            source.channels,
+            source.freq,
+            AudioFormat::f32_sys(),
+            channels,
+            rate,
+        )?;
+        convert_pcm(converter, source.buffer().into(), MAX_AUDIO_FILE_BYTES)?
+    } else {
+        decode_compressed(bytes.into_owned(), rate, channels)?
+    };
+    if samples.is_empty() || !samples.len().is_multiple_of(usize::from(channels)) {
+        return Err("audio has no complete sample frames".into());
     }
     Ok(Clip {
         samples,
         cursor: 0,
         repeat,
     })
+}
+
+fn decode_compressed(bytes: Vec<u8>, rate: i32, channels: u8) -> HostResult<Vec<f32>> {
+    let input = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+    let mut format = symphonia::default::get_probe().probe(
+        &Hint::new(),
+        input,
+        Default::default(),
+        Default::default(),
+    )?;
+    let track = format
+        .default_track(TrackType::Audio)
+        .ok_or("no audio track")?;
+    let track_id = track.id;
+    let params = track
+        .codec_params
+        .as_ref()
+        .and_then(|params| params.audio())
+        .ok_or("audio track has no codec parameters")?;
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(params, &AudioDecoderOptions::default())?;
+    let mut source_spec = None;
+    let mut samples = Vec::new();
+    let mut packet_samples = Vec::<f32>::new();
+    while let Some(packet) = format.next_packet()? {
+        if packet.track_id != track_id {
+            continue;
+        }
+        let audio = decoder.decode(&packet)?;
+        let sample_rate = i32::try_from(audio.spec().rate())?;
+        let channel_count = u8::try_from(audio.spec().channels().count())?;
+        let spec = (sample_rate, channel_count);
+        if sample_rate <= 0 || channel_count == 0 || *source_spec.get_or_insert(spec) != spec {
+            return Err("invalid or changing audio sample format".into());
+        }
+        if audio.samples_interleaved() > MAX_DECODED_PCM_BYTES / size_of::<f32>() - samples.len() {
+            return Err("decoded audio exceeds size limit".into());
+        }
+        audio.copy_to_vec_interleaved(&mut packet_samples);
+        samples.extend_from_slice(&packet_samples);
+    }
+    let (source_rate, source_channels) = source_spec.ok_or("audio has no playable samples")?;
+    if (source_rate, source_channels) == (rate, channels) {
+        return Ok(samples);
+    }
+    let converter = AudioCVT::new(
+        AudioFormat::f32_sys(),
+        source_channels,
+        source_rate,
+        AudioFormat::f32_sys(),
+        channels,
+        rate,
+    )?;
+    let bytes: Vec<_> = samples.into_iter().flat_map(f32::to_ne_bytes).collect();
+    convert_pcm(converter, bytes.into(), MAX_DECODED_PCM_BYTES)
+}
+
+fn convert_pcm(converter: AudioCVT, input: Cow<'_, [u8]>, limit: usize) -> HostResult<Vec<f32>> {
+    if input.len() > limit || converter.capacity(input.len()) > limit {
+        return Err("converted audio exceeds size limit".into());
+    }
+    let converted = converter.convert(input.into_owned());
+    Ok(converted
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(f32::from_ne_bytes)
+        .collect())
 }
 
 #[derive(Default)]
@@ -213,7 +278,7 @@ mod midi {
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
 
-    use super::{HostResult, MAX_CLIP_BYTES};
+    use super::{HostResult, MAX_AUDIO_FILE_BYTES};
 
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
@@ -266,7 +331,7 @@ mod midi {
 
     impl Player {
         pub(super) fn start(bytes: &[u8], repeat: bool) -> HostResult<Self> {
-            if bytes.len() > MAX_CLIP_BYTES {
+            if bytes.len() > MAX_AUDIO_FILE_BYTES {
                 return Err("MIDI exceeds audio size limit".into());
             }
             let mut playback = Self {

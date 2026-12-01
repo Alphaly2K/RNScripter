@@ -12,7 +12,7 @@ cargo run --locked --features desktop --bin rnscripter-play -- demos/crossing
 
 Use the mouse or arrow keys and Enter to select an option. Click or press Enter to advance. Escape and right click open the game menu when the script allows it. F5 and F9 open the save and load menus. Saves and unlocked progress use the platform's application data directory by default. `--save-dir DIRECTORY` selects a different directory.
 
-The host looks for `0.txt`, `00.txt`, or `nscript.dat` and reads loose assets and NSA archives. Use `--font FONT` to supply a font with the game's character set. `--shift-jis` and `--utf8` override the script encoding. Desktop sound supports WAV, plus MIDI on macOS.
+The host looks for `0.txt`, `00.txt`, or `nscript.dat` and reads loose assets and NSA archives. Use `--font FONT` to supply a font with the game's character set. `--shift-jis` and `--utf8` override the script encoding. Desktop sound supports WAV, Ogg Vorbis, and MP3. MIDI playback is available on macOS.
 
 ## Run a terminal trace
 
@@ -28,4 +28,4 @@ Both routes of the bundled *Crossing* demo have been compared with ONScripter Yu
 
 ## License
 
-LGPL-2.1-only. See [LICENSE](LICENSE). Refer to the dependency licenses in `Cargo.lock`'s corresponding packages when distributing a build and preserve the applicable notices. The external engine and sample used for compatibility checks are distributed by their authors.
+LGPL-2.1-only. See [LICENSE](LICENSE). Refer to the dependency licenses in `Cargo.lock`'s corresponding packages when distributing a build and preserve the applicable notices. Desktop builds include [Symphonia](https://github.com/pdeljanov/Symphonia) under MPL-2.0. When redistributing a desktop binary, preserve its notices and provide access to the corresponding Symphonia source for the versions in `Cargo.lock`. The external engine and sample used for compatibility checks are distributed by their authors.

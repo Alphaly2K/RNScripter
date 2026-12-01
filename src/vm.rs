@@ -797,14 +797,14 @@ impl<'a> Vm<'a> {
                     });
                 }
             }
-            "bgm" | "bgmonce" | "play" | "playonce" => {
+            "bgm" | "bgmonce" | "mp3" | "mp3loop" | "play" | "playonce" => {
                 count(&args, 1, 1)?;
                 self.queue_audio(AudioEvent::Bgm {
                     path: self.string_expr(args[0])?,
-                    repeat: matches!(name, "bgm" | "play"),
+                    repeat: matches!(name, "bgm" | "mp3loop" | "play"),
                 });
             }
-            "bgmstop" | "playstop" | "stop" => {
+            "bgmstop" | "mp3stop" | "playstop" | "stop" => {
                 count(&args, 0, 0)?;
                 self.queue_audio(AudioEvent::StopBgm);
             }

@@ -13,7 +13,7 @@ serde_json = "1"
 sha2 = "0.10"
 
 [features]
-desktop = ["dep:sdl2", "dep:fontdue", "dep:image"]
+desktop = ["dep:sdl2", "dep:fontdue", "dep:image", "dep:symphonia"]
 
 [dependencies.sdl2]
 version = "0.38"
@@ -30,6 +30,12 @@ optional = true
 version = "0.25.10"
 default-features = false
 features = ["bmp", "jpeg", "png"]
+optional = true
+
+[dependencies.symphonia]
+version = "0.6.1"
+default-features = false
+features = ["ogg", "vorbis", "mp3", "id3v2"]
 optional = true
 
 [[bin]]
