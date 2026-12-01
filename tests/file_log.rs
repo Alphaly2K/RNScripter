@@ -12,8 +12,8 @@ game
 fileexist %9,"Art/ExistsOnly.bmp"
 notif fchk "art/existsOnly.bmp" mov %8,1
 lsph 0,":a/2;Art\Gallery.bmp",0,0
-mov $0,":c;art/gallery.BMP"
-if %8=1 && fchk $0 mov %0,1
+mov $0,"art/gallery"
+if %8=1 && fchk ":c;"+$0+".BMP" mov %0,1
 lsph 1,"art/missing.bmp",0,0
 notif fchk "ART\MISSING.BMP" mov %1,1
 lsph 2,":s#ffffffSynthetic",0,0

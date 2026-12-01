@@ -822,3 +822,40 @@ end
         [1, 1, 0, 0, 0, 0, 1]
     );
 }
+
+#[test]
+fn concatenated_strings_work_in_commands_and_conditions_after_loading() {
+    let program = Program::parse(
+        r#"*define
+labellog
+stralias prefix,"画面"
+stralias marker,"+|"
+stralias route,"*rou"
+game
+*start
+mov $1,"終"
+mov $2,"te"
+mov $0,prefix + marker + $1
+add $0,"/"+$1
+click
+if prefix + marker + $1 + "/" + $1 = $0 + "" && %0+1=1 mov %0,1
+goto route + $2
+mov %0,99
+*route
+if lchk "*ROU" + $2 mov %1,2
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.string(0), "画面+|終/終");
+    let saved = vm.save_state().unwrap();
+    let mut restored = Vm::new(&program);
+    restored.restore_state(&saved, 0).unwrap();
+    assert_eq!(
+        restored.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!([restored.number(0), restored.number(1)], [1, 2]);
+}

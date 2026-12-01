@@ -3594,43 +3594,53 @@ impl<'a> Vm<'a> {
         let input = input.trim_start();
         let (command, operand) = command(input);
         if command.eq_ignore_ascii_case("lchk") {
-            let prefix = usize::from(operand.starts_with('*'));
-            let end = prefix + string_end(&operand[prefix..])?;
-            let name = self.label_name(&operand[..end])?;
-            return Ok((
-                self.visited_labels.contains(&name),
-                operand[end..].trim_start(),
-            ));
+            let (name, tail) = if let Some(label) = operand.strip_prefix('*') {
+                let end = 1 + string_atom_end(label)?;
+                (
+                    normalize_label(&operand[..end])?,
+                    operand[end..].trim_start(),
+                )
+            } else {
+                let (label, tail) = self.string_prefix(operand)?;
+                (normalize_label(&label)?, tail)
+            };
+            return Ok((self.visited_labels.contains(&name), tail));
         }
         if command.eq_ignore_ascii_case("fchk") {
-            let end = string_end(operand)?;
-            let raw = self.string_expr(&operand[..end])?;
+            let (raw, tail) = self.string_prefix(operand)?;
             let seen = !TextImageSpec::is_tagged(&raw)
                 && ImageSpec::parse(&raw, ImageTransparency::Copy)
                     .is_ok_and(|spec| self.accessed_images.contains(&image_log_key(spec.path)));
-            return Ok((seen, operand[end..].trim_start()));
+            return Ok((seen, tail));
         }
-        let is_string = matches!(input.as_bytes().first(), Some(b'"' | b'$'));
-        let left_end = if is_string {
-            string_end(input)?
+        enum Value {
+            Text(String),
+            Number(i32),
+        }
+        let alias = command.to_ascii_lowercase();
+        let is_string = input.starts_with(['"', '$'])
+            || (self.string_aliases.contains_key(&alias)
+                && !self.number_aliases.contains_key(&alias));
+        let (left, rhs) = if is_string {
+            let (value, tail) = self.string_prefix(input)?;
+            (Value::Text(value), tail)
         } else {
-            NumberParser::parse(self, input)?.1
+            let (value, end) = NumberParser::parse(self, input)?;
+            (Value::Number(value), input[end..].trim_start())
         };
-        let left = input[..left_end].trim_end();
-        let rhs = input[left_end..].trim_start();
         let (op, rhs) = [">=", "<=", "==", "!=", "<>", "=", ">", "<"]
             .into_iter()
             .find_map(|op| rhs.strip_prefix(op).map(|next| (op, next.trim_start())))
             .ok_or("expected comparison operator")?;
-        let (ordering, consumed) = if is_string {
-            let end = string_end(rhs)?;
-            (
-                self.string_expr(left)?.cmp(&self.string_expr(&rhs[..end])?),
-                end,
-            )
-        } else {
-            let (right, end) = NumberParser::parse(self, rhs)?;
-            (self.number_expr(left)?.cmp(&right), end)
+        let (ordering, tail) = match left {
+            Value::Text(left) => {
+                let (right, tail) = self.string_prefix(rhs)?;
+                (left.cmp(&right), tail)
+            }
+            Value::Number(left) => {
+                let (right, end) = NumberParser::parse(self, rhs)?;
+                (left.cmp(&right), rhs[end..].trim_start())
+            }
         };
         let matched = match op {
             "=" | "==" => ordering == Equal,
@@ -3641,21 +3651,15 @@ impl<'a> Vm<'a> {
             "<=" => ordering != Greater,
             _ => unreachable!(),
         };
-        Ok((matched, rhs[consumed..].trim_start()))
+        Ok((matched, tail))
     }
 
     fn label_name(&self, name: &str) -> Exec<String> {
-        let label_value;
-        let name = if name.starts_with(['$', '"']) {
-            label_value = self.string_expr(name)?;
-            label_value.as_str()
+        if name.starts_with('*') {
+            normalize_label(name)
         } else {
-            name
-        };
-        Ok(name
-            .strip_prefix('*')
-            .ok_or("expected *label")?
-            .to_ascii_lowercase())
+            normalize_label(&self.string_expr(name)?)
+        }
     }
 
     fn label(&self, name: &str) -> Exec<usize> {
@@ -3696,20 +3700,34 @@ impl<'a> Vm<'a> {
     }
 
     fn string_expr(&self, input: &str) -> Exec<String> {
-        let input = input.trim();
-        if input.starts_with('"') {
-            if string_end(input)? == input.len() {
-                return Ok(input[1..input.len() - 1].to_owned());
-            }
+        let (value, tail) = self.string_prefix(input.trim_start())?;
+        if !tail.is_empty() {
             return Err(format!("invalid string {input:?}"));
         }
-        if input.starts_with('$') {
-            return Ok(self.string(self.slot(input, '$')?).to_owned());
+        Ok(value)
+    }
+
+    fn string_prefix<'b>(&self, mut input: &'b str) -> Exec<(String, &'b str)> {
+        let mut result = String::new();
+        loop {
+            let end = string_atom_end(input)?;
+            let atom = &input[..end];
+            let value = if atom.starts_with('"') {
+                &atom[1..end - 1]
+            } else if atom.starts_with('$') {
+                self.string(self.slot(atom, '$')?)
+            } else {
+                self.string_aliases
+                    .get(&atom.to_ascii_lowercase())
+                    .ok_or_else(|| format!("unknown string {atom:?}"))?
+            };
+            result.push_str(value);
+            let tail = input[end..].trim_start();
+            let Some(next) = tail.strip_prefix('+') else {
+                return Ok((result, tail));
+            };
+            input = next.trim_start();
         }
-        self.string_aliases
-            .get(&input.to_ascii_lowercase())
-            .cloned()
-            .ok_or_else(|| format!("unknown string {input:?}"))
     }
 
     fn background(&self, input: &str) -> Exec<Background> {
@@ -4157,7 +4175,14 @@ fn arguments(raw: &str) -> Exec<Vec<&str>> {
     Ok(args)
 }
 
-fn string_end(input: &str) -> Exec<usize> {
+fn normalize_label(name: &str) -> Exec<String> {
+    Ok(name
+        .strip_prefix('*')
+        .ok_or("expected *label")?
+        .to_ascii_lowercase())
+}
+
+fn string_atom_end(input: &str) -> Exec<usize> {
     if let Some(quoted) = input.strip_prefix('"') {
         return quoted
             .find('"')
@@ -4168,11 +4193,11 @@ fn string_end(input: &str) -> Exec<usize> {
         .strip_prefix('$')
         .map_or(input, |name| name.trim_start_matches('%'));
     let prefix = input.len() - rest.len();
-    let len = prefix + rest.bytes().take_while(|&byte| ident_byte(byte)).count();
+    let len = rest.bytes().take_while(|&byte| ident_byte(byte)).count();
     if len == 0 {
         Err("expected string".into())
     } else {
-        Ok(len)
+        Ok(prefix + len)
     }
 }
 
