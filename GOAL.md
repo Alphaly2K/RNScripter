@@ -54,6 +54,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `labellog` records visited labels and `lchk` checks them in script conditions. The desktop log is stored per game, separately from save slots. A native relaunch took the branch for a previously visited route.
 - `filelog` and `if` or `notif fchk` track image resources the Host has read. Conditions see the result immediately after the image command. The desktop stores this history outside save slots. Native checks covered loose and NS2 images, misses, and restarting with saved history.
 - `transmode` sets the default transparency for sprites and standing portraits. Explicit image tags take precedence. Save slots retain the default, and native SDL readback verified color keys, copy, and legacy alpha masks.
+- `skip` jumps forward or backward by source lines. `skip 0` advances to the next line. Inline `if` and `notif` can nest, and a false condition skips the remaining commands on that line.
 - `if` and `notif` accept `|` or `||` for alternatives. `notif` negates each comparison before combining the results, and conjunctions stop at the first failed comparison. The terminal host ran a script that exercised both behaviors.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.
