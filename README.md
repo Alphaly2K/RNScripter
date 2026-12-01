@@ -4,7 +4,7 @@ RNScripter is an independent NScripter interpreter written in Rust and licensed 
 
 ## Play on desktop
 
-Install SDL2 development files and `pkg-config`, then run the SDL2 host with a game directory.
+Install SDL2 development files (2.0.18 or newer) and `pkg-config`, then run the SDL2 host with a game directory.
 
 ```sh
 cargo run --locked --features desktop --bin rnscripter-play -- demos/crossing

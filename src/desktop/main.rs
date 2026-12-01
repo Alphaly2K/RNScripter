@@ -176,6 +176,25 @@ fn run() -> HostResult<()> {
                     input = Some(Input::SaveSlotExists(saves.has_slot(usize::from(slot))));
                     State::Budget
                 }
+                Yield::MovePointer([x, y]) => {
+                    let (mut window_x, mut window_y) = (0, 0);
+                    // SDL reads the live renderer and writes to the two local integers.
+                    unsafe {
+                        sdl2::sys::SDL_RenderLogicalToWindow(
+                            canvas.raw(),
+                            x as f32,
+                            y as f32,
+                            &mut window_x,
+                            &mut window_y,
+                        );
+                    }
+                    sdl.mouse()
+                        .warp_mouse_in_window(canvas.window(), window_x, window_y);
+                    last_pointer_position = [x, y];
+                    pointer = Some((x, y));
+                    input = Some(Input::Advance);
+                    State::Budget
+                }
                 Yield::SpriteSize(sprite) => {
                     sprite_to_measure = Some(sprite.clone());
                     State::Budget

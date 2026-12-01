@@ -283,6 +283,7 @@ enum SavedPause {
         slot: u16,
         destination: NumberTarget,
     },
+    MovePointer([i32; 2]),
     SpriteSize {
         sprite: u16,
         width: NumberTarget,
@@ -370,6 +371,7 @@ impl SavedPause {
                 slot: *slot,
                 destination: *destination,
             },
+            Pause::MovePointer(position) => Self::MovePointer(*position),
             Pause::SpriteSize {
                 sprite,
                 width,
@@ -455,6 +457,7 @@ impl SavedPause {
             Self::SaveSlotExists { slot, destination } => {
                 Pause::SaveSlotExists { slot, destination }
             }
+            Self::MovePointer(position) => Pause::MovePointer(position),
             Self::SpriteSize {
                 sprite,
                 width,

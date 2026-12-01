@@ -102,6 +102,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 input = Some(Input::SaveSlotExists(false));
                 continue;
             }
+            Yield::MovePointer(position) => {
+                vm.set_pointer_position(position);
+                input = Some(Input::Advance);
+                continue;
+            }
             Yield::SpriteSize(_) => return Err("sprite size requires the desktop host".into()),
             Yield::Message { title, text } => {
                 println!("{title}\n{text}");

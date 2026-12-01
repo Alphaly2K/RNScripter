@@ -425,6 +425,8 @@ pub enum Yield<'a> {
     System(SystemRequest),
     /// Check a game resource and return the result with `Input::FileExists`.
     FileExists(&'a str),
+    /// Move the host pointer to a position in script coordinates and resume with `Input::Advance`.
+    MovePointer([i32; 2]),
     /// Measure one sprite cell in script pixels and return it with `Input::SpriteSize`.
     SpriteSize(&'a Sprite),
     /// Check a slot in the host's save storage and answer with `Input::SaveSlotExists`.
@@ -534,6 +536,7 @@ enum Pause {
         slot: u16,
         destination: NumberTarget,
     },
+    MovePointer([i32; 2]),
     SpriteSize {
         sprite: u16,
         width: NumberTarget,
@@ -865,6 +868,7 @@ impl<'a> Vm<'a> {
             },
             Some(Pause::SaveSlotCaption { slot, .. }) => Yield::SaveSlotCaption(*slot),
             Some(Pause::SaveSlotExists { slot, .. }) => Yield::SaveSlotExists(*slot),
+            Some(Pause::MovePointer(position)) => Yield::MovePointer(*position),
             Some(Pause::SpriteSize { sprite, .. }) => {
                 Yield::SpriteSize(&self.staged_sprites[sprite])
             }
@@ -1257,7 +1261,8 @@ impl<'a> Vm<'a> {
                     Pause::System(_)
                     | Pause::Message { .. }
                     | Pause::WriteCsv { .. }
-                    | Pause::SaveSlot { .. },
+                    | Pause::SaveSlot { .. }
+                    | Pause::MovePointer(_),
                 ),
                 Some(Input::Advance),
             ) => {}
@@ -1974,6 +1979,14 @@ impl<'a> Vm<'a> {
                 self.choice_buttons.clear();
                 self.scene.choice_buttons.clear();
                 self.clear_text();
+            }
+            "movemousecursor" => {
+                count(&args, 2, 2)?;
+                let (width, height) = self.program.screen_size();
+                self.pause = Some(Pause::MovePointer([
+                    self.number_expr(args[0])?.clamp(0, width as i32 - 1),
+                    self.number_expr(args[1])?.clamp(0, height as i32 - 1),
+                ]));
             }
             "getmousepos" => {
                 count(&args, 2, 2)?;
