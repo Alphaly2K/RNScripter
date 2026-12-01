@@ -7,7 +7,7 @@ use std::path::Path;
 
 use fontdb::{Database, Family, Query};
 use fontdue::{Font, FontSettings, Metrics};
-use image::RgbaImage;
+use image::{GrayImage, RgbaImage};
 use rnscripter::{
     Background, Button, ImageSpec, ImageTransparency as Transparency, MenuWindowStyle, Scene,
     Sprite, SpriteButton, StandingPosition, TextDirection, TextImageSpec, TextWindow, decode_image,
@@ -37,12 +37,20 @@ impl ButtonHit {
     }
 }
 
+type ImageKey = (String, Transparency, u16);
+
+struct TextImage<'a> {
+    texture: Texture<'a>,
+    alpha: GrayImage,
+}
+
 pub struct Draw<'a> {
     creator: &'a TextureCreator<WindowContext>,
     assets: &'a Assets,
-    images: HashMap<(String, Transparency, u16), Texture<'a>>,
+    images: HashMap<ImageKey, Texture<'a>>,
+    alpha_masks: HashMap<ImageKey, GrayImage>,
     glyphs: HashMap<(char, u16, Option<usize>), Glyph<'a>>,
-    text_images: HashMap<TextImageKey, Texture<'a>>,
+    text_images: HashMap<TextImageKey, TextImage<'a>>,
     text_image_pixels: u32,
     font: Font,
     script_fonts: Vec<Font>,
@@ -102,6 +110,7 @@ impl<'a> Draw<'a> {
             creator,
             assets,
             images: HashMap::new(),
+            alpha_masks: HashMap::new(),
             glyphs: HashMap::new(),
             text_images: HashMap::new(),
             text_image_pixels: 0,
@@ -119,6 +128,7 @@ impl<'a> Draw<'a> {
 
     pub fn clear_asset_cache(&mut self) {
         self.images.clear();
+        self.alpha_masks.clear();
         self.glyphs.clear();
         self.script_fonts.clear();
         self.script_font_ids.clear();
@@ -444,18 +454,39 @@ impl<'a> Draw<'a> {
                 return Ok(Some(ButtonHit::Choice(id)));
             }
         }
+        let transparent = scene.transparent_button_hits;
+        let mut best = None;
+        let mut best_alpha = 0;
         for &button in &scene.sprite_buttons {
             let Some(sprite) = scene.sprites.get(&button.sprite_slot) else {
                 continue;
             };
+            if transparent && (!sprite.visible || scene.sprites_hidden) {
+                continue;
+            }
             let (_, size, _) = self.sprite_image(sprite)?;
             let [x0, y0] = button.hit_origin.unwrap_or([sprite.x, sprite.y]);
             let rect = Rect::new(x0, y0, size.width(), size.height());
-            if rect.contains_point((x, y)) {
-                return Ok(Some(ButtonHit::Sprite(button)));
+            if !rect.contains_point((x, y)) {
+                continue;
+            }
+            let hit = ButtonHit::Sprite(button);
+            if !transparent {
+                return Ok(Some(hit));
+            }
+            let alpha = self.sprite_alpha(
+                sprite,
+                [
+                    i64::from(x) - i64::from(sprite.x),
+                    i64::from(y) - i64::from(sprite.y),
+                ],
+            )?;
+            if alpha > best_alpha {
+                best_alpha = alpha;
+                best = Some(hit);
             }
         }
-        if scene.text_buttons_enabled() {
+        if best.is_none() && scene.text_buttons_enabled() {
             let axis = scene.text_direction.inline_axis();
             let hit = scene.position_dialogue(|glyph| {
                 if let Some(link) = glyph.link {
@@ -472,12 +503,33 @@ impl<'a> Draw<'a> {
                 return Ok(Some(ButtonHit::Dialogue(id)));
             }
         }
-        Ok(scene
+        let atlas_hits = scene
             .buttons
             .iter()
             .copied()
-            .find(|button| button.contains(x, y))
-            .map(ButtonHit::Atlas))
+            .filter(|button| button.contains(x, y));
+        if !transparent {
+            return Ok(atlas_hits.map(ButtonHit::Atlas).next());
+        }
+        if let Some(path) = &scene.button_atlas {
+            for button in atlas_hits {
+                let [left, top, _, _] = button.rect;
+                let [source_x, source_y] = button.source;
+                let alpha = self.image_alpha(
+                    path,
+                    None,
+                    [
+                        i64::from(source_x) + i64::from(x) - i64::from(left),
+                        i64::from(source_y) + i64::from(y) - i64::from(top),
+                    ],
+                )?;
+                if alpha > best_alpha {
+                    best_alpha = alpha;
+                    best = Some(ButtonHit::Atlas(button));
+                }
+            }
+        }
+        Ok(best)
     }
 
     pub fn button(
@@ -720,6 +772,20 @@ impl<'a> Draw<'a> {
     }
 
     fn sprite_image(&mut self, sprite: &Sprite) -> HostResult<(&mut Texture<'a>, Rect, [u8; 3])> {
+        if let Some((key, color)) = self.sprite_text_image(sprite)? {
+            let (texture, rect) = self.cached_text_image(key)?;
+            Ok((texture, rect, color))
+        } else {
+            let (texture, rect) =
+                self.image(&sprite.image, Transparency::KeyTopLeft, sprite.cell)?;
+            Ok((texture, rect, [255; 3]))
+        }
+    }
+
+    fn sprite_text_image(
+        &mut self,
+        sprite: &Sprite,
+    ) -> HostResult<Option<(TextImageKey, [u8; 3])>> {
         let font = sprite
             .text_font
             .as_ref()
@@ -731,23 +797,23 @@ impl<'a> Draw<'a> {
                 .get(usize::from(sprite.cell))
                 .copied()
                 .unwrap_or([255; 3]);
-            let (texture, rect) = self.cached_text_image(TextImageKey {
-                text: sprite.image.clone(),
-                size: style.font_size.map(|size| size.clamp(1, 256)),
-                spacing: style.spacing,
-                antialias: true,
-                direction: TextDirection::Horizontal,
-                grid: Some(style.grid),
-                font,
-                bold: style.bold,
-                shadow: style.shadow,
-            })?;
-            return Ok((texture, rect, color));
+            return Ok(Some((
+                TextImageKey {
+                    text: sprite.image.clone(),
+                    size: style.font_size.map(|size| size.clamp(1, 256)),
+                    spacing: style.spacing,
+                    antialias: true,
+                    direction: TextDirection::Horizontal,
+                    grid: Some(style.grid),
+                    font,
+                    bold: style.bold,
+                    shadow: style.shadow,
+                },
+                color,
+            )));
         }
         if !TextImageSpec::is_tagged(&sprite.image) {
-            let (texture, rect) =
-                self.image(&sprite.image, Transparency::KeyTopLeft, sprite.cell)?;
-            return Ok((texture, rect, [255; 3]));
+            return Ok(None);
         }
         let spec = TextImageSpec::parse(&sprite.image)?;
         let size = sprite.text_font_size.or(spec.font_size).unwrap_or([24; 2]);
@@ -758,18 +824,60 @@ impl<'a> Draw<'a> {
             (None, Some(style)) => style.spacing,
             (_, None) => [i32::from(spec.spacing), 0],
         };
-        let (texture, rect) = self.cached_text_image(TextImageKey {
-            text: spec.text.to_owned(),
-            size: size.map(|dimension| dimension.clamp(1, 256)),
-            spacing,
-            antialias: spec.antialias,
-            direction: TextDirection::Horizontal,
-            grid: None,
-            font,
-            bold: typography.is_some_and(|style| style.bold),
-            shadow: typography.is_some_and(|style| style.shadow),
-        })?;
-        Ok((texture, rect, color))
+        Ok(Some((
+            TextImageKey {
+                text: spec.text.to_owned(),
+                size: size.map(|dimension| dimension.clamp(1, 256)),
+                spacing,
+                antialias: spec.antialias,
+                direction: TextDirection::Horizontal,
+                grid: None,
+                font,
+                bold: typography.is_some_and(|style| style.bold),
+                shadow: typography.is_some_and(|style| style.shadow),
+            },
+            color,
+        )))
+    }
+
+    fn sprite_alpha(&mut self, sprite: &Sprite, position: [i64; 2]) -> HostResult<u8> {
+        if let Some((key, _)) = self.sprite_text_image(sprite)? {
+            return Ok(self
+                .text_images
+                .get(&key)
+                .map_or(0, |image| pixel_alpha(&image.alpha, position)));
+        }
+        self.image_alpha(&sprite.image, Some(sprite.cell), position)
+    }
+
+    fn image_alpha(&mut self, raw: &str, cell: Option<u16>, [x, y]: [i64; 2]) -> HostResult<u8> {
+        let spec = ImageSpec::parse(raw, Transparency::KeyTopLeft)?;
+        let key = image_key(spec);
+        if !self.alpha_masks.contains_key(&key) {
+            let bytes = self.assets.read(spec.path)?;
+            let rgba = decode_image(&bytes, spec)?;
+            let area = u64::from(rgba.width()) * u64::from(rgba.height());
+            let cached_area = self
+                .alpha_masks
+                .values()
+                .map(|mask| u64::from(mask.width()) * u64::from(mask.height()))
+                .sum::<u64>();
+            if cached_area + area > 16 * 1024 * 1024 {
+                self.alpha_masks.clear();
+            }
+            self.alpha_masks.insert(key.clone(), alpha_mask(&rgba));
+        }
+        let alpha = &self.alpha_masks[&key];
+        let x = if let Some(cell) = cell {
+            let width = i64::from(alpha.width() / u32::from(spec.cells));
+            if !(0..width).contains(&x) {
+                return Ok(0);
+            }
+            x + i64::from(cell.min(spec.cells - 1)) * width
+        } else {
+            x
+        };
+        Ok(pixel_alpha(alpha, [x, y]))
     }
 
     fn text_image(
@@ -808,9 +916,19 @@ impl<'a> Draw<'a> {
             }
             let texture = make_texture(self.creator, rgba.width(), rgba.height(), &rgba)?;
             self.text_image_pixels += pixels;
-            self.text_images.insert(key.clone(), texture);
+            self.text_images.insert(
+                key.clone(),
+                TextImage {
+                    texture,
+                    alpha: alpha_mask(&rgba),
+                },
+            );
         }
-        let texture = self.text_images.get_mut(&key).expect("texture is cached");
+        let texture = &mut self
+            .text_images
+            .get_mut(&key)
+            .expect("texture is cached")
+            .texture;
         let query = texture.query();
         Ok((texture, Rect::new(0, 0, query.width, query.height)))
     }
@@ -822,11 +940,7 @@ impl<'a> Draw<'a> {
         cell: u16,
     ) -> HostResult<(&mut Texture<'a>, Rect)> {
         let spec = ImageSpec::parse(raw, default)?;
-        let key = (
-            spec.path.replace('\\', "/").to_lowercase(),
-            spec.transparency,
-            spec.cells,
-        );
+        let key = image_key(spec);
         let texture = match self.images.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
@@ -840,6 +954,27 @@ impl<'a> Draw<'a> {
         let cell_width = query.width / u32::from(spec.cells);
         let x = u32::from(cell.min(spec.cells - 1)) * cell_width;
         Ok((texture, Rect::new(x as i32, 0, cell_width, query.height)))
+    }
+}
+
+fn image_key(spec: ImageSpec<'_>) -> ImageKey {
+    (
+        spec.path.replace('\\', "/").to_lowercase(),
+        spec.transparency,
+        spec.cells,
+    )
+}
+
+fn alpha_mask(rgba: &RgbaImage) -> GrayImage {
+    GrayImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        image::Luma([rgba.get_pixel(x, y).0[3]])
+    })
+}
+
+fn pixel_alpha(mask: &GrayImage, [x, y]: [i64; 2]) -> u8 {
+    match (u32::try_from(x), u32::try_from(y)) {
+        (Ok(x), Ok(y)) => mask.get_pixel_checked(x, y).map_or(0, |pixel| pixel.0[0]),
+        _ => 0,
     }
 }
 

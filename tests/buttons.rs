@@ -1140,3 +1140,42 @@ fn fast_forward_only_completes_the_bexec_wait_automatically() {
         assert_eq!(vm.number(1), -1);
     }
 }
+
+#[test]
+fn transparent_button_mode_survives_restore_and_resets_with_definitions() {
+    let program = Program::parse(
+        r#"*start
+btndef "atlas.bmp"
+transbtn
+bexec $0
+bexec $1
+bclear
+bexec $2
+btrans
+bexec $3
+btndef clear
+btnwait %0
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    let saved = vm.save_state().unwrap();
+    let mut vm = Vm::new(&program);
+    vm.restore_state(&saved, 100).unwrap();
+    for (index, transparent) in [true, true, false, true, false].into_iter().enumerate() {
+        assert_eq!(vm.scene().transparent_button_hits, transparent);
+        let next = vm.run(100, Some(Input::Button(0)), 100).unwrap();
+        assert_eq!(
+            next,
+            if index == 4 {
+                Yield::End
+            } else {
+                Yield::Button
+            }
+        );
+    }
+    vm.reset_game().unwrap();
+    assert!(!vm.scene().transparent_button_hits);
+}

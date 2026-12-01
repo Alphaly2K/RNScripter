@@ -264,6 +264,9 @@ pub struct Scene {
     pub effect: Option<Effect>,
     pub shake: Option<Shake>,
     pub button_atlas: Option<String>,
+    /// Hit test sprite and atlas buttons by their source pixel opacity.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub transparent_button_hits: bool,
     /// Buttons currently available for hit testing. Paint the atlas slice on hover.
     pub buttons: Vec<Button>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -334,6 +337,7 @@ impl Default for Scene {
             effect: None,
             shake: None,
             button_atlas: None,
+            transparent_button_hits: false,
             buttons: Vec::new(),
             sprite_buttons: Vec::new(),
             choice_buttons: BTreeMap::new(),
@@ -3063,6 +3067,7 @@ impl<'a> Vm<'a> {
                 self.button_default_controls = None;
                 self.hovered_button = None;
                 self.pressed_button = None;
+                self.scene.transparent_button_hits = false;
                 self.button_timeout_ms = None;
                 self.button_timeout_waits_for_voice = false;
                 self.button_hover_range = None;
@@ -3130,6 +3135,10 @@ impl<'a> Vm<'a> {
                         hit_origin: Some([sprite.x, sprite.y]),
                     });
                 }
+            }
+            "transbtn" | "btrans" => {
+                count(&args, 0, 0)?;
+                self.scene.transparent_button_hits = true;
             }
             "bdef" => {
                 count(&args, 1, 1)?;

@@ -116,6 +116,8 @@ fn run() -> HostResult<()> {
     let mut current = State::Budget;
     let mut selected = 0;
     let mut pointer = None;
+    let mut hovered_at = None;
+    let mut hover = None;
     let mut last_pointer_position = [0, 0];
     let mut wait_presses = HashSet::new();
     let mut dirty = true;
@@ -159,6 +161,7 @@ fn run() -> HostResult<()> {
                 None
             };
             wait_presses.clear();
+            hovered_at = None;
             vm.set_pointer_position(last_pointer_position);
             vm.set_fast_forwarding(skipping);
             current = match vm.run(now, input.take(), 8192)? {
@@ -318,10 +321,18 @@ fn run() -> HostResult<()> {
             eprintln!("{error}");
         }
         dirty |= vm.update_animations(now);
-        let hover = match (&current, pointer) {
-            (State::Button, Some((x, y))) if menu.is_none() => draw.hit_button(vm.scene(), x, y)?,
+        let hover_position = match (&current, pointer) {
+            (State::Button, Some(position)) if menu.is_none() => Some(position),
             _ => None,
         };
+        if let Some((x, y)) = hover_position {
+            if hover_position != hovered_at || !vm.scene().transparent_button_hits {
+                hover = draw.hit_button(vm.scene(), x, y)?;
+            }
+        } else {
+            hover = None;
+        }
+        hovered_at = hover_position;
         dirty |= vm.set_button_hover(hover.map(ButtonHit::id));
         for event in vm.take_audio().into_iter().chain(menu_sound.take()) {
             if let Some(playback) = &mut playback
@@ -543,49 +554,53 @@ fn run() -> HostResult<()> {
                 } else {
                     wait_presses.remove(&control)
                 };
-                let left_hit = if matches!(control, WaitControl::Mouse(MouseButton::Left)) {
-                    let [x, y] = last_pointer_position;
-                    pointer = Some((x, y));
-                    draw.hit_button(vm.scene(), x, y)?.map(ButtonHit::id)
+                let hit_position = match control {
+                    WaitControl::Mouse(MouseButton::Left) => {
+                        let [x, y] = last_pointer_position;
+                        pointer = Some((x, y));
+                        pointer
+                    }
+                    WaitControl::Key(_, Some(ButtonKey::Enter | ButtonKey::Space))
+                    | WaitControl::Key(Keycode::Return | Keycode::KpEnter | Keycode::Space, None)
+                        if activate =>
+                    {
+                        pointer
+                    }
+                    _ => None,
+                };
+                let hit = if let Some((x, y)) = hit_position {
+                    if hit_position != hovered_at || !vm.scene().transparent_button_hits {
+                        hover = draw.hit_button(vm.scene(), x, y)?;
+                        hovered_at = hit_position;
+                    }
+                    hover.map(ButtonHit::id)
                 } else {
                     None
                 };
                 if matches!(control, WaitControl::Mouse(MouseButton::Left)) {
                     if pressed {
-                        dirty |= vm.set_button_pressed(left_hit);
-                    } else if !activate || left_hit.is_none() {
+                        dirty |= vm.set_button_pressed(hit);
+                    } else if !activate || hit.is_none() {
                         dirty |= vm.set_button_pressed(None);
                     }
                 }
                 if activate {
                     input = match control {
                         WaitControl::Mouse(MouseButton::Left) => {
-                            Some(left_hit.map_or(Input::Button(0), Input::ButtonHit))
+                            Some(hit.map_or(Input::Button(0), Input::ButtonHit))
                         }
                         WaitControl::Mouse(MouseButton::Right)
                         | WaitControl::Key(Keycode::Escape, None) => Some(Input::Button(-1)),
                         WaitControl::Mouse(MouseButton::Middle) => Some(Input::MiddleClick),
                         WaitControl::Key(_, Some(key)) => {
                             if matches!(key, ButtonKey::Enter | ButtonKey::Space) {
-                                let hit = if let Some((x, y)) = pointer {
-                                    draw.hit_button(vm.scene(), x, y)?
-                                } else {
-                                    None
-                                };
-                                dirty |= vm.set_button_hover(hit.map(ButtonHit::id));
+                                dirty |= vm.set_button_hover(hit);
                             }
                             Some(Input::ButtonKey(key))
                         }
-                        WaitControl::Key(_, None) => {
-                            let button = if let Some((x, y)) = pointer {
-                                draw.hit_button(vm.scene(), x, y)?
-                            } else {
-                                None
-                            };
-                            button
-                                .map(|hit| Input::ButtonHit(hit.id()))
-                                .or_else(|| vm.is_text_button_wait().then_some(Input::Advance))
-                        }
+                        WaitControl::Key(_, None) => hit
+                            .map(Input::ButtonHit)
+                            .or_else(|| vm.is_text_button_wait().then_some(Input::Advance)),
                         _ => None,
                     };
                 }
@@ -597,6 +612,7 @@ fn run() -> HostResult<()> {
                     ..
                 } => {
                     pointer = None;
+                    hovered_at = None;
                     dirty = true;
                 }
                 Event::Window { .. } => {
