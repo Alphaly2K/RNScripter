@@ -657,6 +657,59 @@ end
 }
 
 #[test]
+fn choice_sounds_follow_input_without_replaying_open_on_restore() {
+    let program = Program::parse(
+        r#"*define
+selectvoice "open.wav","hover.wav","confirm.wav"
+selectcolor #123456,#abcdef
+game
+*start
+selnum %0,"One","Two"
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    let options = [String::from("One"), String::from("Two")];
+    let sounds = |vm: &mut Vm<'_>| {
+        vm.take_audio()
+            .into_iter()
+            .filter_map(|event| match event {
+                AudioEvent::InterfaceSound { path } => Some(path),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Choice(&options));
+    assert_eq!(sounds(&mut vm), ["open.wav"]);
+    assert!(!vm.set_choice_hover(Some(0)));
+    assert!(vm.set_choice_hover(Some(1)));
+    assert!(!vm.set_choice_hover(Some(1)));
+    assert!(!vm.set_choice_hover(Some(2)));
+    assert!(vm.set_choice_hover(None));
+    assert_eq!(sounds(&mut vm), ["hover.wav"]);
+
+    let saved = vm.save_state().unwrap();
+    let mut vm = Vm::new(&program);
+    vm.restore_state(&saved, 100).unwrap();
+    assert_eq!(vm.scene().choice_color(true), [0x12, 0x34, 0x56]);
+    assert_eq!(vm.scene().choice_color(false), [0xab, 0xcd, 0xef]);
+    assert_eq!(
+        vm.run(100, Some(Input::Choose(2)), 100).unwrap(),
+        Yield::Choice(&options)
+    );
+    assert!(!vm.set_choice_hover(Some(0)));
+    assert!(sounds(&mut vm).is_empty());
+    assert!(vm.set_choice_hover(Some(1)));
+    assert_eq!(
+        vm.run(101, Some(Input::Choose(1)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(sounds(&mut vm), ["hover.wav", "confirm.wav"]);
+    assert_eq!(vm.number(0), 1);
+}
+
+#[test]
 fn restored_choices_preserve_numbering_and_subroutine_returns() {
     let program = Program::parse(
         r#"*start

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{AudioEvent, Exec, Pause, Sprite, Vm};
+use super::{AudioEvent, ChoiceSound, Exec, Pause, Sprite, Vm};
 
 /// Keys a script can request as results from a button wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -218,6 +218,9 @@ impl Vm<'_> {
         self.apply_button_default();
         if let Some(id) = button_id {
             self.apply_button_pose(id, ButtonPose::Hover);
+            if self.scene.choice_buttons.contains_key(&id) {
+                self.play_choice_sound(ChoiceSound::Hover);
+            }
         }
         true
     }

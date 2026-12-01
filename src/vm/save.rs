@@ -310,6 +310,8 @@ pub(super) struct Snapshot {
     #[serde(default)]
     menu_sounds: [String; 7],
     #[serde(default)]
+    choice_sounds: [String; 3],
+    #[serde(default)]
     save_menu: SaveMenu,
     #[serde(default)]
     click_sounds: [String; 2],
@@ -912,6 +914,7 @@ impl Vm<'_> {
             menu_window_style: self.menu_window_style,
             menu_select_colors: self.menu_select_colors,
             menu_sounds: self.menu_sounds.clone(),
+            choice_sounds: self.choice_sounds.clone(),
             save_menu: self.save_menu.clone(),
             click_sounds: self.click_sounds.clone(),
             text_sprite_font: self.text_sprite_font.clone(),
@@ -1233,6 +1236,7 @@ impl Vm<'_> {
         self.menu_window_style = state.menu_window_style;
         self.menu_select_colors = state.menu_select_colors;
         self.menu_sounds = state.menu_sounds;
+        self.choice_sounds = state.choice_sounds;
         self.save_menu = state.save_menu;
         self.click_sounds = state.click_sounds;
         self.text_sprite_font = state.text_sprite_font;
@@ -1251,6 +1255,7 @@ impl Vm<'_> {
         self.return_value = state.return_value;
         self.random_state = state.random_state;
         self.pause = state.pause.map(|pause| pause.restore(now_ms));
+        self.choice_hover = matches!(self.pause, Some(Pause::Choice { .. })).then_some(0);
         if self.pressed_button.is_some() {
             let audio_count = self.audio.len();
             let looping_audio = self.looping_audio.clone();
@@ -1317,6 +1322,7 @@ impl Vm<'_> {
                     .map_err(|error| error.to_string())?;
             }
             self.pause = continuation.pause.map(|pause| pause.restore(now_ms));
+            self.choice_hover = matches!(self.pause, Some(Pause::Choice { .. })).then_some(0);
             self.refresh_text_translations();
             self.scene.effect = continuation.effect;
             self.scene.shake = continuation.shake;

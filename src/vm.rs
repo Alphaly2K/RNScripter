@@ -264,6 +264,8 @@ pub struct Scene {
     pub effect: Option<Effect>,
     pub shake: Option<Shake>,
     pub button_atlas: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    choice_colors: Option<[[u8; 3]; 2]>,
     /// Hit test sprite and atlas buttons by their source pixel opacity.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub transparent_button_hits: bool,
@@ -279,6 +281,12 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Text color for a choice label in its highlighted or normal state.
+    pub fn choice_color(&self, highlighted: bool) -> [u8; 3] {
+        self.choice_colors
+            .map_or([255; 3], |colors| colors[usize::from(!highlighted)])
+    }
+
     /// Loaded portraits in the order the host should paint them.
     pub fn standing_back_to_front(&self) -> impl Iterator<Item = (StandingPosition, &str)> {
         self.standing_order
@@ -337,6 +345,7 @@ impl Default for Scene {
             effect: None,
             shake: None,
             button_atlas: None,
+            choice_colors: None,
             transparent_button_hits: false,
             buttons: Vec::new(),
             sprite_buttons: Vec::new(),
@@ -568,6 +577,13 @@ impl ChoiceMode {
     fn is_jump(&self) -> bool {
         matches!(self, Self::Jump)
     }
+}
+
+#[derive(Clone, Copy)]
+enum ChoiceSound {
+    Open,
+    Hover,
+    Confirm,
 }
 
 enum Pause {
@@ -813,6 +829,8 @@ pub struct Vm<'a> {
     menu_window_style: Option<MenuWindowStyle>,
     menu_select_colors: Option<MenuSelectColors>,
     menu_sounds: [String; 7],
+    choice_sounds: [String; 3],
+    choice_hover: Option<usize>,
     save_menu: SaveMenu,
     click_sounds: [String; 2],
     text_sprite_font: Option<TextSpriteFont>,
@@ -957,6 +975,8 @@ impl<'a> Vm<'a> {
             menu_window_style: None,
             menu_select_colors: None,
             menu_sounds: Default::default(),
+            choice_sounds: Default::default(),
+            choice_hover: None,
             save_menu: SaveMenu::default(),
             click_sounds: Default::default(),
             text_sprite_font: None,
@@ -1554,6 +1574,28 @@ impl<'a> Vm<'a> {
         Ok(expanded)
     }
 
+    /// Report a change in the highlighted standard choice, by zero-based index.
+    pub fn set_choice_hover(&mut self, choice: Option<usize>) -> bool {
+        let Some(Pause::Choice { options, .. }) = &self.pause else {
+            return false;
+        };
+        if choice.is_some_and(|index| index >= options.len()) || self.choice_hover == choice {
+            return false;
+        }
+        self.choice_hover = choice;
+        if choice.is_some() {
+            self.play_choice_sound(ChoiceSound::Hover);
+        }
+        true
+    }
+
+    fn play_choice_sound(&mut self, sound: ChoiceSound) {
+        let path = &self.choice_sounds[sound as usize];
+        if !path.is_empty() {
+            self.queue_audio(AudioEvent::InterfaceSound { path: path.clone() });
+        }
+    }
+
     /// Whether the current script button wait activates on a press instead of a release.
     pub fn button_activates_on_press(&self) -> bool {
         matches!(self.pause, Some(Pause::Button { .. })) && self.button_on_press
@@ -1916,6 +1958,8 @@ impl<'a> Vm<'a> {
                         self.write_number(slot, target as i32);
                     }
                 }
+                self.choice_hover = None;
+                self.play_choice_sound(ChoiceSound::Confirm);
                 self.advance_page();
             }
             (
@@ -2170,6 +2214,7 @@ impl<'a> Vm<'a> {
         self.loops.clear();
         self.scene.line_break_rules.enabled = true;
         self.scene.line_break_rules.reset_indent();
+        self.choice_hover = None;
         self.scene = Scene {
             line_break_rules: std::mem::take(&mut self.scene.line_break_rules),
             dialogue_font: self.scene.dialogue_font.take(),
@@ -2177,6 +2222,7 @@ impl<'a> Vm<'a> {
             window_effect: self.scene.window_effect.take(),
             standing_layer: self.scene.standing_layer,
             window_behind_sprites: self.scene.window_behind_sprites,
+            choice_colors: self.scene.choice_colors,
             ..Scene::default()
         };
         self.staged_background = Background::Color([0; 3]);
@@ -2302,6 +2348,22 @@ impl<'a> Vm<'a> {
             "menusetwindow" => {
                 count(&args, 6, 7)?;
                 self.set_menu_window_style(&args)?;
+            }
+            "selectcolor" => {
+                count(&args, 2, 2)?;
+                let color = |arg| match self.background(arg)? {
+                    Background::Color(color) => Ok(color),
+                    Background::Image(_) => Err("selectcolor expects a color".to_owned()),
+                };
+                self.scene.choice_colors = Some([color(args[0])?, color(args[1])?]);
+            }
+            "selectvoice" => {
+                count(&args, 3, 3)?;
+                self.choice_sounds = [
+                    self.string_expr(args[0])?,
+                    self.string_expr(args[1])?,
+                    self.string_expr(args[2])?,
+                ];
             }
             "menuselectcolor" => {
                 count(&args, 3, 3)?;
@@ -2966,6 +3028,8 @@ impl<'a> Vm<'a> {
                     return Err(format!("{name} has no visible choices"));
                 }
                 let display_options = self.translate_options(&options);
+                self.choice_hover = Some(0);
+                self.play_choice_sound(ChoiceSound::Open);
                 self.pause = Some(Pause::Choice {
                     options,
                     display_options,

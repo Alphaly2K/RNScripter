@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Exec, TextDirection, Vm, translate};
+use super::{ChoiceSound, Exec, TextDirection, Vm, translate};
 
 /// A text button with a script-supplied position and ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +49,7 @@ impl Vm<'_> {
         self.choice_buttons.clear();
         self.scene.choice_buttons.clear();
         self.scene.text_window_visible = true;
+        self.play_choice_sound(ChoiceSound::Open);
         self.pc = routine;
         Ok(())
     }

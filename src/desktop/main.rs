@@ -115,6 +115,7 @@ fn run() -> HostResult<()> {
     let mut input = None;
     let mut current = State::Budget;
     let mut selected = 0;
+    let mut highlighted_choice = Some(0);
     let mut pointer = None;
     let mut hovered_at = None;
     let mut hover = None;
@@ -263,6 +264,7 @@ fn run() -> HostResult<()> {
                 }
                 Yield::Choice(options) => {
                     selected = 0;
+                    highlighted_choice = Some(0);
                     State::Choice(options.to_vec())
                 }
             };
@@ -358,7 +360,13 @@ fn run() -> HostResult<()> {
             transitions.render(&mut canvas, now, dirty, |canvas| {
                 draw.scene(canvas, scene, hide_text)?;
                 if let (State::Choice(options), Some(layout)) = (&current, &choices) {
-                    draw.choices(canvas, layout, options, selected, |_| [255; 3])?;
+                    draw.choices(
+                        canvas,
+                        layout,
+                        options,
+                        highlighted_choice.unwrap_or(usize::MAX),
+                        |index| scene.choice_color(highlighted_choice == Some(index)),
+                    )?;
                 }
                 let atlas_hover = match hover {
                     Some(ButtonHit::Atlas(button)) => Some(button),
@@ -613,6 +621,10 @@ fn run() -> HostResult<()> {
                 } => {
                     pointer = None;
                     hovered_at = None;
+                    if matches!(current, State::Choice(_)) {
+                        highlighted_choice = None;
+                        vm.set_choice_hover(None);
+                    }
                     dirty = true;
                 }
                 Event::Window { .. } => {
@@ -628,8 +640,15 @@ fn run() -> HostResult<()> {
                             input = Some(Input::ButtonHit(id));
                         }
                     }
-                    if let Some(choice) = choices.as_ref().and_then(|layout| layout.hit(x, y)) {
-                        selected = choice;
+                    if let Some(layout) = &choices {
+                        let hovered = layout.hit(x, y);
+                        if highlighted_choice != hovered {
+                            highlighted_choice = hovered;
+                            vm.set_choice_hover(hovered);
+                        }
+                        if let Some(choice) = hovered {
+                            selected = choice;
+                        }
                     }
                     dirty = true;
                 }
@@ -741,6 +760,10 @@ fn run() -> HostResult<()> {
                         } else {
                             (selected + 1) % count
                         };
+                        if highlighted_choice != Some(selected) {
+                            highlighted_choice = Some(selected);
+                            vm.set_choice_hover(highlighted_choice);
+                        }
                         dirty = true;
                     }
                     (State::Choice(_), Keycode::Return | Keycode::KpEnter | Keycode::Space) => {
