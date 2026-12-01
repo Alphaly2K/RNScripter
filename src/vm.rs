@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
 mod animation;
+mod buttons;
 mod save;
 
 use animation::Animation;
+use buttons::SpriteControl;
 
 pub use save::SaveError;
 
@@ -94,6 +96,8 @@ impl Button {
 pub struct SpriteButton {
     pub id: i32,
     pub sprite_slot: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit_origin: Option<[i32; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -303,6 +307,8 @@ pub struct Vm<'a> {
     staged_standing: BTreeMap<StandingPosition, String>,
     buttons: Vec<Button>,
     sprite_buttons: Vec<SpriteButton>,
+    button_controls: BTreeMap<i32, Vec<SpriteControl>>,
+    hovered_button: Option<i32>,
     effects: BTreeMap<u16, Effect>,
     title: Option<String>,
     archive_enabled: bool,
@@ -346,6 +352,8 @@ impl<'a> Vm<'a> {
             staged_standing: BTreeMap::new(),
             buttons: Vec::new(),
             sprite_buttons: Vec::new(),
+            button_controls: BTreeMap::new(),
+            hovered_button: None,
             effects: BTreeMap::new(),
             title: None,
             archive_enabled: false,
@@ -568,39 +576,36 @@ impl<'a> Vm<'a> {
                 self.clear_text();
             }
             (Some(Pause::Button { slot, preserve }), Some(Input::Button(id))) => {
-                let sprite = self
-                    .scene
-                    .sprite_buttons
-                    .iter()
-                    .find(|button| button.id == id);
+                let (slot, preserve) = (*slot, *preserve);
                 let atlas = self
                     .scene
                     .buttons
                     .iter()
                     .find(|button| button.id == id)
                     .copied();
-                if id < -1 || (id > 0 && atlas.is_none() && sprite.is_none()) {
+                let sprite_exists = self
+                    .scene
+                    .sprite_buttons
+                    .iter()
+                    .any(|button| button.id == id);
+                if id < -1 || (id > 0 && atlas.is_none() && !sprite_exists) {
                     return;
                 }
-                if let Some(button) = sprite {
-                    let slot = button.sprite_slot;
-                    if let Some(sprite) = self.staged_sprites.get_mut(&slot) {
-                        let cell = ImageSpec::parse(&sprite.image, ImageTransparency::KeyTopLeft)
-                            .map_or(0, |spec| 1.min(spec.cells - 1));
-                        sprite.cell = cell;
-                        if let Some(sprite) = self.scene.sprites.get_mut(&slot) {
-                            sprite.cell = cell;
-                        }
+                if id > 0 {
+                    self.set_button_hover(Some(id));
+                    if !preserve {
+                        self.buttons.clear();
+                        self.sprite_buttons.clear();
+                        self.button_controls.clear();
+                        self.scene.selected_button = atlas;
                     }
+                } else if id == 0 {
+                    self.set_button_hover(None);
                 }
-                if id > 0 && !preserve {
-                    self.buttons.clear();
-                    self.sprite_buttons.clear();
-                    self.scene.selected_button = atlas;
-                }
+                self.hovered_button = None;
                 self.scene.buttons.clear();
                 self.scene.sprite_buttons.clear();
-                self.numbers.insert(*slot, id);
+                self.numbers.insert(slot, id);
             }
             (
                 Some(Pause::Timer {
@@ -652,6 +657,8 @@ impl<'a> Vm<'a> {
         self.staged_standing.clear();
         self.buttons.clear();
         self.sprite_buttons.clear();
+        self.button_controls.clear();
+        self.hovered_button = None;
         self.lookback_flush_pending = true;
         self.audio.clear();
         self.queue_audio(AudioEvent::StopAll);
@@ -864,6 +871,8 @@ impl<'a> Vm<'a> {
                 }
                 self.buttons.clear();
                 self.sprite_buttons.clear();
+                self.button_controls.clear();
+                self.hovered_button = None;
                 self.scene.buttons.clear();
                 self.scene.sprite_buttons.clear();
                 self.scene.selected_button = None;
@@ -883,8 +892,9 @@ impl<'a> Vm<'a> {
                 }
                 self.buttons.push(Button { id, rect, source });
             }
-            "spbtn" | "cellcheckspbtn" => {
-                count(&args, 2, 2)?;
+            "spbtn" | "cellcheckspbtn" | "exbtn" | "cellcheckexbtn" => {
+                let required = if name.ends_with("exbtn") { 3 } else { 2 };
+                count(&args, required, required)?;
                 let sprite_slot = self.number_expr(args[0])?;
                 let id = self.number_expr(args[1])?;
                 let Ok(sprite_slot) = u16::try_from(sprite_slot) else {
@@ -894,10 +904,23 @@ impl<'a> Vm<'a> {
                     && let Some(sprite) = self.staged_sprites.get(&sprite_slot)
                 {
                     let spec = ImageSpec::parse(&sprite.image, ImageTransparency::KeyTopLeft)?;
-                    if spec.cells > 1 || name == "spbtn" {
-                        self.sprite_buttons.push(SpriteButton { id, sprite_slot });
+                    if spec.cells > 1 || !name.starts_with("cellcheck") {
+                        if let Some(control) = args.get(2) {
+                            self.button_controls
+                                .insert(id, SpriteControl::parse(&self.string_expr(control)?)?);
+                        }
+                        self.sprite_buttons.push(SpriteButton {
+                            id,
+                            sprite_slot,
+                            hit_origin: Some([sprite.x, sprite.y]),
+                        });
                     }
                 }
+            }
+            "exbtn_d" => {
+                count(&args, 1, 1)?;
+                self.button_controls
+                    .insert(0, SpriteControl::parse(&self.string_expr(args[0])?)?);
             }
             "btnnowindowerase" => {
                 count(&args, 0, 0)?;
@@ -920,6 +943,8 @@ impl<'a> Vm<'a> {
                 self.publish(self.effect(&["1"])?, now_ms);
                 self.scene.buttons.clone_from(&self.buttons);
                 self.scene.selected_button = None;
+                self.hovered_button = None;
+                self.apply_button_default();
                 self.pause = Some(Pause::Button {
                     slot,
                     preserve: name == "btnwait2",

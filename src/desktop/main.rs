@@ -179,13 +179,6 @@ fn run() -> HostResult<()> {
                 canvas.window_mut().set_title(title)?;
                 set_title = true;
             }
-            for event in vm.take_audio() {
-                if let Some(playback) = &mut playback
-                    && let Err(error) = playback.handle(event, &assets)
-                {
-                    eprintln!("{error}");
-                }
-            }
             dirty = true;
         }
 
@@ -195,6 +188,18 @@ fn run() -> HostResult<()> {
             eprintln!("{error}");
         }
         dirty |= vm.update_animations(now);
+        let hover = match (&current, pointer) {
+            (State::Button, Some((x, y))) if menu.is_none() => draw.hit_button(vm.scene(), x, y)?,
+            _ => None,
+        };
+        dirty |= vm.set_button_hover(hover.map(ButtonHit::id));
+        for event in vm.take_audio() {
+            if let Some(playback) = &mut playback
+                && let Err(error) = playback.handle(event, &assets)
+            {
+                eprintln!("{error}");
+            }
+        }
         let scene = vm.scene();
         let choices = match &current {
             State::Choice(options) => Some(ChoiceLayout::new(scene, size, options.len())),
@@ -205,13 +210,7 @@ fn run() -> HostResult<()> {
             .map(|menu| ChoiceLayout::menu(size, menu.labels.len(), menu.body.is_some()));
         if dirty || transitions.is_active() {
             transitions.render(&mut canvas, now, dirty, |canvas| {
-                let hover = match (&current, pointer) {
-                    (State::Button, Some((x, y))) if menu.is_none() => {
-                        draw.hit_button(scene, x, y)?
-                    }
-                    _ => None,
-                };
-                draw.scene(canvas, scene, hide_text, hover)?;
+                draw.scene(canvas, scene, hide_text)?;
                 if let (State::Choice(options), Some(layout)) = (&current, &choices) {
                     draw.choices(canvas, layout, options, selected)?;
                 }
@@ -320,6 +319,13 @@ fn run() -> HostResult<()> {
                 break;
             }
             match event {
+                Event::Window {
+                    win_event: sdl2::event::WindowEvent::Leave,
+                    ..
+                } => {
+                    pointer = None;
+                    dirty = true;
+                }
                 Event::Window { .. } => {
                     dirty = true;
                 }

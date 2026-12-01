@@ -76,7 +76,6 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         canvas: &mut Canvas<Window>,
         scene: &Scene,
         hide_text: bool,
-        hover: Option<ButtonHit>,
     ) -> HostResult<()> {
         let (width, height) = self.size;
         let clear = match &scene.background {
@@ -113,28 +112,15 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             );
             canvas.copy(texture, source, dst)?;
         }
-        let hovered_slot = match hover {
-            Some(ButtonHit::Sprite(button)) => Some(button.sprite_slot),
-            _ => None,
-        };
-        let ordinary = scene.sprites.iter().rev().map(|(&slot, sprite)| {
-            let cell = if hovered_slot == Some(slot) {
-                1
-            } else {
-                sprite.cell
-            };
-            (sprite, cell)
-        });
-        let extended = scene
-            .extended_sprites
+        for sprite in scene
+            .sprites
             .values()
             .rev()
-            .map(|sprite| (sprite, sprite.cell));
-        for (sprite, cell) in ordinary
-            .chain(extended)
-            .filter(|(sprite, _)| sprite.visible)
+            .chain(scene.extended_sprites.values().rev())
+            .filter(|sprite| sprite.visible)
         {
-            let (texture, source) = self.image(&sprite.image, Transparency::KeyTopLeft, cell)?;
+            let (texture, source) =
+                self.image(&sprite.image, Transparency::KeyTopLeft, sprite.cell)?;
             texture.set_alpha_mod(sprite.opacity);
             let result = if let Some(transform) = sprite.transform {
                 let [scale_x, scale_y] = transform.scale_percent;
@@ -244,15 +230,12 @@ impl<'a, 'assets> Draw<'a, 'assets> {
 
     pub fn hit_button(&mut self, scene: &Scene, x: i32, y: i32) -> HostResult<Option<ButtonHit>> {
         for &button in &scene.sprite_buttons {
-            let Some(sprite) = scene
-                .sprites
-                .get(&button.sprite_slot)
-                .filter(|sprite| sprite.visible)
-            else {
+            let Some(sprite) = scene.sprites.get(&button.sprite_slot) else {
                 continue;
             };
             let (_, size) = self.image(&sprite.image, Transparency::KeyTopLeft, 0)?;
-            let rect = Rect::new(sprite.x, sprite.y, size.width(), size.height());
+            let [x0, y0] = button.hit_origin.unwrap_or([sprite.x, sprite.y]);
+            let rect = Rect::new(x0, y0, size.width(), size.height());
             if rect.contains_point((x, y)) {
                 return Ok(Some(ButtonHit::Sprite(button)));
             }

@@ -3,6 +3,6 @@
 The first desktop milestone is complete. The Rust core exposes script state, rendering data, and audio requests, and the desktop host owns storage, presentation, and input. The bundled demo, the public *Utakata* sample, and the official button and `defsub` demos establish the current compatibility baseline. The official demos cover dialogue variables, button return values, custom commands, and indirect assignment. Scripts can use nested `for` loops, signed steps, and `break` with an optional target label. Save slots retain active loops and the remaining duration of timed waits.
 
 - Sprite sheets support manual selection and timed changes. The engine preserves the selected cell and remaining delay when loading a save. Native macOS checks covered frame selection and cell bounds on the Metal and software renderers. Checking timed changes in a public game is still pending.
-- Sprite buttons support `spbtn` and `cellcheckspbtn` with cell selection on hover. A native macOS check covered hover pixels and hit boundaries. Expand compatibility with public samples that exercise button controls and text presentation.
+- Sprite buttons support cell selection, visibility changes, positioning, and sound through hover controls. Native macOS checks covered rendering and hit boundaries after sprite movement. The official extended button demo also needs text sprites and script-defined menus.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

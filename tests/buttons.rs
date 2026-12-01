@@ -153,3 +153,57 @@ fn shift_jis_dialogue_displays_button_values_as_full_width_digits() {
     );
     assert_eq!(vm.scene().text, "選択の結果は７です。");
 }
+
+#[test]
+fn extended_button_hover_changes_other_sprites_without_replaying_audio() {
+    use rnscripter::AudioEvent;
+
+    let program = Program::parse(
+        r#"*start
+lsph 1,":c/2;button.bmp",10,20
+lsph 2,":c/3;preview.bmp",100,120
+lsph 3,":c;badge.bmp",0,0
+exbtn_d "P2,0C3"
+exbtn 1,7,"P2,2M1,25,35M3,80,90S6,(hover.ogg)"
+btnwait %0
+click
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert!(vm.scene().sprites[&2].visible);
+    assert!(!vm.scene().sprites[&3].visible);
+    assert!(vm.set_button_hover(Some(7)));
+    assert!(!vm.set_button_hover(Some(7)));
+    assert_eq!(vm.scene().sprites[&2].cell, 2);
+    assert!(vm.scene().sprites[&3].visible);
+    assert_eq!(vm.scene().sprites[&3].x, 80);
+    assert_eq!(vm.scene().sprite_buttons[0].hit_origin, Some([10, 20]));
+    assert_eq!(vm.scene().sprites[&1].x, 25);
+    assert_eq!(
+        vm.take_audio(),
+        [AudioEvent::Wave {
+            channel: 6,
+            path: "hover.ogg".into(),
+            repeat: false
+        }]
+    );
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 100)
+        .unwrap();
+    assert_eq!(restored.take_audio(), [AudioEvent::StopAll]);
+    assert!(!restored.set_button_hover(Some(7)));
+    assert!(restored.set_button_hover(None));
+    assert_eq!(restored.scene().sprites[&1].cell, 0);
+    assert_eq!(restored.scene().sprites[&2].cell, 0);
+    assert!(!restored.scene().sprites[&3].visible);
+    assert!(restored.take_audio().is_empty());
+    assert_eq!(
+        restored.run(100, Some(Input::Button(7)), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.number(0), 7);
+}

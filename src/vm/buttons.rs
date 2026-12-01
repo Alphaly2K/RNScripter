@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: LGPL-2.1-only
+
+use serde::{Deserialize, Serialize};
+
+use super::{AudioEvent, Exec, ImageSpec, ImageTransparency, Pause, Sprite, Vm};
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) enum SpriteControl {
+    Hide(u16, u16),
+    Show(u16, i32),
+    Move(u16, i32, i32),
+    Sound(u16, String),
+}
+
+impl SpriteControl {
+    pub(super) fn parse(mut rest: &str) -> Exec<Vec<Self>> {
+        let mut controls = Vec::new();
+        while let Some(command) = rest.trim_ascii_start().chars().next() {
+            rest = &rest.trim_ascii_start()[command.len_utf8()..];
+            let (slot, remaining) = number(rest)?;
+            let slot = u16::try_from(slot).map_err(|_| "sprite or sound slot out of range")?;
+            rest = remaining;
+            let control = match command.to_ascii_uppercase() {
+                'C' => {
+                    let last = if let Some(remaining) = rest.strip_prefix('-') {
+                        let (last, remaining) = number(remaining)?;
+                        rest = remaining;
+                        u16::try_from(last).map_err(|_| "sprite slot out of range")?
+                    } else {
+                        slot
+                    };
+                    Self::Hide(slot, last)
+                }
+                'P' => {
+                    let cell = if rest.starts_with(',') {
+                        let (cell, remaining) = coordinate(rest)?;
+                        rest = remaining;
+                        cell
+                    } else {
+                        0
+                    };
+                    Self::Show(slot, cell)
+                }
+                'M' => {
+                    let (x, remaining) = coordinate(rest)?;
+                    let (y, remaining) = coordinate(remaining)?;
+                    rest = remaining;
+                    Self::Move(slot, x, y)
+                }
+                'S' => {
+                    let (path, remaining) = rest
+                        .strip_prefix(',')
+                        .unwrap_or(rest)
+                        .trim_ascii_start()
+                        .strip_prefix('(')
+                        .and_then(|rest| rest.split_once(')'))
+                        .ok_or("expected a sound filename in parentheses")?;
+                    rest = remaining;
+                    Self::Sound(slot, path.to_owned())
+                }
+                _ => return Err(format!("unsupported sprite control {command:?}")),
+            };
+            controls.push(control);
+        }
+        Ok(controls)
+    }
+}
+
+fn number(rest: &str) -> Exec<(i32, &str)> {
+    let rest = rest.trim_ascii_start();
+    let sign = usize::from(rest.starts_with(['-', '+']));
+    let end = sign + rest[sign..].bytes().take_while(u8::is_ascii_digit).count();
+    let value = rest[..end]
+        .parse()
+        .map_err(|_| "expected a sprite control number")?;
+    Ok((value, rest[end..].trim_ascii_start()))
+}
+
+fn coordinate(rest: &str) -> Exec<(i32, &str)> {
+    number(
+        rest.strip_prefix(',')
+            .ok_or("expected ',' in sprite control")?,
+    )
+}
+
+impl Vm<'_> {
+    /// Update a button wait's hovered button by ID without advancing the script.
+    /// The host supplies the ID after hit testing and consumes any queued audio.
+    pub fn set_button_hover(&mut self, button_id: Option<i32>) -> bool {
+        if !matches!(self.pause, Some(Pause::Button { .. })) {
+            return false;
+        }
+        let active = |id| {
+            self.scene.buttons.iter().any(|button| button.id == id)
+                || self
+                    .scene
+                    .sprite_buttons
+                    .iter()
+                    .any(|button| button.id == id)
+        };
+        let button_id = button_id.filter(|&id| active(id));
+        if self.hovered_button == button_id {
+            return false;
+        }
+        if let Some(previous) = self.hovered_button {
+            self.pose_button_sprite(previous, 0);
+        }
+        self.hovered_button = button_id;
+        self.apply_button_default();
+        if let Some(id) = button_id {
+            self.pose_button_sprite(id, 1);
+            if let Some(controls) = self.button_controls.get(&id).cloned() {
+                self.apply_sprite_controls(controls);
+            }
+        }
+        true
+    }
+
+    fn pose_button_sprite(&mut self, id: i32, cell: i32) {
+        if let Some(button) = self
+            .scene
+            .sprite_buttons
+            .iter()
+            .find(|button| button.id == id)
+        {
+            self.change_sprite(button.sprite_slot, |sprite| set_cell(sprite, cell));
+        }
+    }
+
+    pub(super) fn apply_button_default(&mut self) {
+        if self
+            .scene
+            .sprite_buttons
+            .iter()
+            .any(|button| self.button_controls.contains_key(&button.id))
+            && let Some(controls) = self.button_controls.get(&0).cloned()
+        {
+            self.apply_sprite_controls(controls);
+        }
+    }
+
+    fn apply_sprite_controls(&mut self, controls: Vec<SpriteControl>) {
+        for control in controls {
+            match control {
+                SpriteControl::Hide(first, last) => {
+                    if first <= last {
+                        for (_, sprite) in self.staged_sprites.range_mut(first..=last) {
+                            sprite.visible = false;
+                        }
+                        for (_, sprite) in self.scene.sprites.range_mut(first..=last) {
+                            sprite.visible = false;
+                        }
+                    }
+                }
+                SpriteControl::Show(slot, cell) => {
+                    self.change_sprite(slot, |sprite| set_cell(sprite, cell))
+                }
+                SpriteControl::Move(slot, x, y) => self.change_sprite(slot, |sprite| {
+                    (sprite.x, sprite.y) = (x, y);
+                    sprite.visible = true;
+                }),
+                SpriteControl::Sound(channel, path) => {
+                    self.queue_audio(AudioEvent::Wave {
+                        channel,
+                        path,
+                        repeat: false,
+                    });
+                }
+            }
+        }
+    }
+
+    fn change_sprite(&mut self, slot: u16, edit: impl Fn(&mut Sprite)) {
+        if let Some(sprite) = self.staged_sprites.get_mut(&slot) {
+            edit(sprite);
+        }
+        if let Some(sprite) = self.scene.sprites.get_mut(&slot) {
+            edit(sprite);
+        }
+    }
+}
+
+fn set_cell(sprite: &mut Sprite, cell: i32) {
+    sprite.visible = true;
+    if let Ok(spec) = ImageSpec::parse(&sprite.image, ImageTransparency::KeyTopLeft) {
+        sprite.cell = cell.clamp(0, i32::from(spec.cells) - 1) as u16;
+    }
+}
