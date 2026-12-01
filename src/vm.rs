@@ -4,6 +4,7 @@ mod animation;
 mod arrays;
 mod buttons;
 mod click_text;
+mod click_trap;
 mod csv;
 mod custom_choices;
 mod dialogue_log;
@@ -18,6 +19,7 @@ use arrays::{NumberTarget, NumericArray};
 pub use buttons::ButtonKey;
 use buttons::{ButtonKeys, SpriteControl};
 use click_text::{ClickText, DeferredClickText};
+use click_trap::ClickTrap;
 use csv::CsvFile;
 use custom_choices::CustomChoice;
 pub use custom_choices::TextChoiceButton;
@@ -714,6 +716,7 @@ pub struct Vm<'a> {
     text_waits: BTreeMap<usize, bool>,
     linepage: bool,
     click_text: ClickText,
+    click_trap: ClickTrap,
     deferred_click_text: BTreeMap<usize, DeferredClickText>,
     autoclick_ms: Option<u32>,
     auto_mode: bool,
@@ -851,6 +854,7 @@ impl<'a> Vm<'a> {
             text_waits: BTreeMap::new(),
             linepage: false,
             click_text: ClickText::default(),
+            click_trap: ClickTrap::default(),
             deferred_click_text: BTreeMap::new(),
             autoclick_ms: None,
             auto_mode: false,
@@ -2000,6 +2004,7 @@ impl<'a> Vm<'a> {
         self.dialogue_continued = false;
         self.text_waits.clear();
         self.deferred_click_text.clear();
+        self.click_trap = ClickTrap::default();
         self.load_return = None;
         self.fast_forwarding = false;
         self.saving_allowed = true;
@@ -2677,6 +2682,7 @@ impl<'a> Vm<'a> {
                 count(&args, 2, 2)?;
                 self.click_sounds = [self.string_expr(args[0])?, self.string_expr(args[1])?];
             }
+            "trap" | "lr_trap" | "r_trap" => self.configure_click_trap(name, &args)?,
             "lrclick" => {
                 count(&args, 0, 0)?;
                 self.stop_skip_pending = true;

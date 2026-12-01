@@ -61,6 +61,11 @@ impl TextButtons {
         self.enable(window_visible && !skip);
     }
 
+    pub(super) fn discard_unrevealed(&mut self, visible_end: usize) {
+        self.links.retain(|link| link.end <= visible_end);
+        self.highlight(self.highlight);
+    }
+
     pub(super) fn clear_page(&mut self) {
         self.links.clear();
         self.enable(false);
