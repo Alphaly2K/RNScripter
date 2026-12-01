@@ -1478,10 +1478,18 @@ impl<'a> Vm<'a> {
     }
 
     fn prepare_dialogue_save_point(&mut self, starts_line: bool, now_ms: u64) -> Exec {
-        if self.manual_save_points && starts_line && self.page_save_point_pending {
+        if !starts_line || !self.page_save_point_pending {
+            return Ok(());
+        }
+        if self.manual_save_points {
             self.page_save_point_pending = false;
             self.capture_save_checkpoint(now_ms, self.pc - 1)
                 .map_err(|error| error.to_string())?;
+        } else if self.text_hook.is_some() && self.saving_allowed {
+            // A custom text menu can save while the live state is inside the menu.
+            self.capture_save_checkpoint(now_ms, self.pc - 1)
+                .map_err(|error| error.to_string())?;
+            self.page_save_point_pending = false;
         }
         Ok(())
     }
@@ -2687,11 +2695,12 @@ impl<'a> Vm<'a> {
             }
             "texec" => {
                 count(&args, 0, 0)?;
-                if self.text_hook_is_page() {
+                let next_page = self.text_hook_is_page();
+                if next_page {
                     self.advance_page();
                 }
                 self.saving_allowed = true;
-                if !self.manual_save_points {
+                if !self.manual_save_points && (next_page || self.text_waits.is_empty()) {
                     self.save_checkpoint = None;
                 }
             }
