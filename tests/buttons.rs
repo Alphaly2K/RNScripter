@@ -419,6 +419,52 @@ end
 }
 
 #[test]
+fn textbtnoff_keeps_visible_links_out_of_the_next_button_wait() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,4,3,20,18,0,2,0,0,0,#ffffff,0,0,199,199
+btnnowindowerase
+<4文章>/
+btndef clear
+btn 7,5,5,10,10,0,0
+textbtnoff
+click
+btnwait2 %0
+btnwait2 %1
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    let mut resumed = Vm::new(&program);
+    resumed
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(
+        resumed.run(11, Some(Input::Advance), 100).unwrap(),
+        Yield::Button
+    );
+    assert!(resumed.scene().text_window_visible);
+    assert!(!resumed.scene().text_buttons_enabled());
+    assert_eq!(
+        resumed.run(12, Some(Input::Button(4)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(
+        resumed.run(13, Some(Input::Button(7)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(resumed.number(0), 7);
+    assert!(resumed.scene().text_buttons_enabled());
+    assert_eq!(
+        resumed.run(14, Some(Input::Button(4)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(resumed.number(1), 4);
+}
+
+#[test]
 fn dialogue_buttons_keep_their_caption_and_color_across_hover_and_load() {
     let program = Program::parse(
         r#"*start

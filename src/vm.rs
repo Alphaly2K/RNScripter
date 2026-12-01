@@ -2373,6 +2373,7 @@ impl<'a> Vm<'a> {
                 self.scene.sprite_buttons.clear();
                 self.scene.choice_buttons.clear();
                 self.scene.selected_button = None;
+                self.scene.text_buttons.skip_next_wait(false);
             }
             "btn" => {
                 count(&args, 7, 7)?;
@@ -2482,6 +2483,10 @@ impl<'a> Vm<'a> {
                     self.button_controls.insert(id, controls);
                 }
             }
+            "textbtnoff" => {
+                count(&args, 0, 0)?;
+                self.scene.text_buttons.skip_next_wait(true);
+            }
             "erasetextbtn" => {
                 count(&args, 0, 0)?;
                 self.scene.text_buttons.highlight(None);
@@ -2505,7 +2510,9 @@ impl<'a> Vm<'a> {
                 self.scene.choice_buttons.clone_from(&self.choice_buttons);
                 self.scene.selected_button = None;
                 self.hovered_button = None;
-                self.scene.text_buttons.enable(name == "textbtnwait");
+                self.scene
+                    .text_buttons
+                    .begin_wait(self.scene.text_window_visible);
                 self.apply_button_default();
                 let text_wait = name == "textbtnwait";
                 let automatic = (text_wait && self.button_timeout_ms.is_none())

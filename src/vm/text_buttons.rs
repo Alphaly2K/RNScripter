@@ -24,6 +24,8 @@ pub(super) struct TextButtons {
     colors: [[u8; 3]; 2],
     next_id: i32,
     enabled: bool,
+    #[serde(default)]
+    skip_next_wait: bool,
     highlight: Option<i32>,
 }
 
@@ -34,6 +36,7 @@ impl Default for TextButtons {
             colors: [[255, 255, 0], [0, 255, 255]],
             next_id: 1,
             enabled: false,
+            skip_next_wait: false,
             highlight: None,
         }
     }
@@ -45,6 +48,15 @@ impl TextButtons {
         if enabled {
             self.highlight = None;
         }
+    }
+
+    pub(super) fn skip_next_wait(&mut self, skip: bool) {
+        self.skip_next_wait = skip;
+    }
+
+    pub(super) fn begin_wait(&mut self, window_visible: bool) {
+        let skip = std::mem::take(&mut self.skip_next_wait);
+        self.enable(window_visible && !skip);
     }
 
     pub(super) fn clear_page(&mut self) {
