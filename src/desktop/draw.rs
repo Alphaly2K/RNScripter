@@ -104,6 +104,13 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         })
     }
 
+    pub fn clear_asset_cache(&mut self) {
+        self.images.clear();
+        self.glyphs.clear();
+        self.ruby_fonts.clear();
+        self.ruby_font_ids.clear();
+    }
+
     pub fn scene(
         &mut self,
         canvas: &mut Canvas<Window>,

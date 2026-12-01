@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
-use rnscripter::NsaArchive;
+use rnscripter::{NsaArchive, SarArchive};
 
 pub type HostResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -37,9 +39,14 @@ impl GameFiles {
             .iter()
             .map(|bytes| NsaArchive::parse(bytes))
             .collect::<Result<_, _>>()?;
+        let default_sar = find_file(&self.root, "arc.sar")?
+            .map(|path| read_sar(&path))
+            .transpose()?;
         Ok(Assets {
             root: &self.root,
             archives,
+            default_sar,
+            script_sar: RefCell::new(ScriptSar::default()),
         })
     }
 }
@@ -47,20 +54,76 @@ impl GameFiles {
 pub struct Assets<'a> {
     root: &'a Path,
     archives: Vec<NsaArchive<'a>>,
+    default_sar: Option<Rc<SarArchive>>,
+    script_sar: RefCell<ScriptSar>,
+}
+
+#[derive(Default)]
+struct ScriptSar {
+    paths: Vec<String>,
+    archives: Vec<(String, Rc<SarArchive>)>,
 }
 
 impl Assets<'_> {
+    pub fn sync_sar(&self, paths: &[String]) -> HostResult<bool> {
+        let mut script = self.script_sar.borrow_mut();
+        if script.paths == paths {
+            return Ok(false);
+        }
+        let mut archives = Vec::new();
+        for name in paths {
+            let previous = script.archives.iter().find(|(path, _)| path == name);
+            let archive = if let Some((_, archive)) = previous {
+                Some(Rc::clone(archive))
+            } else if name.eq_ignore_ascii_case("arc.sar") {
+                self.default_sar.clone()
+            } else {
+                find_file(self.root, name)?
+                    .map(|path| read_sar(&path))
+                    .transpose()?
+            };
+            if let Some(archive) = archive {
+                archives.push((name.clone(), archive));
+            } else {
+                eprintln!("SAR archive {name:?} is missing");
+            }
+        }
+        script.paths = paths.to_owned();
+        script.archives = archives;
+        Ok(true)
+    }
+
     pub fn read(&self, path: &str) -> HostResult<Cow<'_, [u8]>> {
         if let Some(full) = find_file(self.root, path)? {
             return Ok(Cow::Owned(fs::read(full)?));
         }
-        for archive in &self.archives {
-            if let Some(bytes) = archive.decode(path)? {
-                return Ok(bytes);
+        let script = self.script_sar.borrow();
+        if script.paths.is_empty() {
+            for archive in &self.archives {
+                if let Some(bytes) = archive.decode(path)? {
+                    return Ok(bytes);
+                }
+            }
+            if let Some(bytes) = self
+                .default_sar
+                .as_ref()
+                .and_then(|archive| archive.read(path))
+            {
+                return Ok(Cow::Borrowed(bytes));
+            }
+        } else {
+            for (_, archive) in &script.archives {
+                if let Some(bytes) = archive.read(path) {
+                    return Ok(Cow::Owned(bytes.to_vec()));
+                }
             }
         }
         Err(format!("game asset {path:?} is missing").into())
     }
+}
+
+fn read_sar(path: &Path) -> HostResult<Rc<SarArchive>> {
+    Ok(Rc::new(SarArchive::parse(fs::read(path)?)?))
 }
 
 fn find_file(root: &Path, name: &str) -> io::Result<Option<PathBuf>> {

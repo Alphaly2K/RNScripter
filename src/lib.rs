@@ -11,7 +11,7 @@ mod script;
 mod vm;
 
 pub use image::{ImageSpec, ImageTransparency, TextImageSpec};
-pub use nsa::{NsaArchive, NsaError};
+pub use nsa::{NsaArchive, NsaError, SarArchive};
 pub use script::{Program, ScriptEncoding, ScriptError, ScriptFormat, TextWait};
 pub use vm::{
     AudioBus, AudioEvent, Background, Button, DialogueGlyph, DialogueLink, Effect, Input,

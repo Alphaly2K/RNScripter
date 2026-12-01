@@ -448,6 +448,7 @@ pub struct Vm<'a> {
     effects: BTreeMap<u16, Effect>,
     title: Option<String>,
     archive_enabled: bool,
+    sar_paths: Vec<String>,
     globals_enabled: bool,
     right_menu_enabled: bool,
     keep_text_during_effects: bool,
@@ -511,6 +512,7 @@ impl<'a> Vm<'a> {
             effects: BTreeMap::new(),
             title: None,
             archive_enabled: false,
+            sar_paths: Vec::new(),
             globals_enabled: false,
             right_menu_enabled: true,
             keep_text_during_effects: false,
@@ -545,7 +547,12 @@ impl<'a> Vm<'a> {
     }
 
     pub fn archive_enabled(&self) -> bool {
-        self.archive_enabled
+        self.archive_enabled || !self.sar_paths.is_empty()
+    }
+
+    /// Archive paths declared by the script, in search order.
+    pub fn sar_paths(&self) -> &[String] {
+        &self.sar_paths
     }
 
     pub fn globals_enabled(&self) -> bool {
@@ -1045,6 +1052,21 @@ impl<'a> Vm<'a> {
             "nsa" => {
                 count(&args, 0, 0)?;
                 self.archive_enabled = true;
+                self.sar_paths.clear();
+            }
+            "arc" => {
+                count(&args, 1, 1)?;
+                let argument = self.string_expr(args[0])?;
+                let path = argument.split('|').next().unwrap_or_default();
+                if !self.archive_enabled
+                    && !path.is_empty()
+                    && !self
+                        .sar_paths
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(path))
+                {
+                    self.sar_paths.push(path.to_owned());
+                }
             }
             "caption" => {
                 count(&args, 1, 1)?;

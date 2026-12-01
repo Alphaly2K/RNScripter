@@ -142,6 +142,8 @@ struct Snapshot {
     effects: BTreeMap<u16, Effect>,
     title: Option<String>,
     archive_enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sar_paths: Vec<String>,
     globals_enabled: bool,
     right_menu_enabled: bool,
     #[serde(default)]
@@ -348,6 +350,7 @@ impl Vm<'_> {
             effects: self.effects.clone(),
             title: self.title.clone(),
             archive_enabled: self.archive_enabled,
+            sar_paths: self.sar_paths.clone(),
             globals_enabled: self.globals_enabled,
             right_menu_enabled: self.right_menu_enabled,
             keep_text_during_effects: self.keep_text_during_effects,
@@ -488,6 +491,7 @@ impl Vm<'_> {
         self.effects = state.effects;
         self.title = state.title;
         self.archive_enabled = state.archive_enabled;
+        self.sar_paths = state.sar_paths;
         self.globals_enabled = state.globals_enabled;
         self.right_menu_enabled = state.right_menu_enabled;
         self.keep_text_during_effects = state.keep_text_during_effects;

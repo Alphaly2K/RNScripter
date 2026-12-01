@@ -158,6 +158,9 @@ fn run() -> HostResult<()> {
                     State::Choice(options.to_vec())
                 }
             };
+            if assets.sync_sar(vm.sar_paths())? {
+                draw.clear_asset_cache();
+            }
             if vm.take_stop_skip_request() && auto_interval == Some(SKIP_INTERVAL_MS) {
                 auto_interval = None;
             }
