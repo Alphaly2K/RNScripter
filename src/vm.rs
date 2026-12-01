@@ -251,10 +251,26 @@ enum Pause {
     End,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct ForLoop {
+    body: usize,
+    call_depth: usize,
+    slot: u16,
+    limit: i32,
+    step: i32,
+}
+
+impl ForLoop {
+    fn is_past_end(self, value: i32) -> bool {
+        (self.step > 0 && value > self.limit) || (self.step < 0 && value < self.limit)
+    }
+}
+
 pub struct Vm<'a> {
     program: &'a Program,
     pc: usize,
     calls: Vec<usize>,
+    loops: Vec<ForLoop>,
     numbers: BTreeMap<u16, i32>,
     strings: BTreeMap<u16, String>,
     number_aliases: BTreeMap<String, i32>,
@@ -292,6 +308,7 @@ impl<'a> Vm<'a> {
                 .copied()
                 .unwrap_or(0),
             calls: Vec::new(),
+            loops: Vec::new(),
             numbers: BTreeMap::new(),
             strings: BTreeMap::new(),
             number_aliases: BTreeMap::new(),
@@ -492,6 +509,7 @@ impl<'a> Vm<'a> {
         }
         self.pc = start;
         self.calls.clear();
+        self.loops.clear();
         self.scene = Scene {
             window_effect: self.scene.window_effect.take(),
             ..Scene::default()
@@ -512,6 +530,9 @@ impl<'a> Vm<'a> {
     fn execute(&mut self, name: &str, raw: &str, line: usize, now_ms: u64) -> Exec {
         if name.eq_ignore_ascii_case("if") || name.eq_ignore_ascii_case("notif") {
             return self.conditional(name, raw, line, now_ms);
+        }
+        if name == "for" {
+            return self.start_loop(raw);
         }
         let args = arguments(raw)?;
         match name {
@@ -594,11 +615,34 @@ impl<'a> Vm<'a> {
             }
             "return" => {
                 count(&args, 0, 1)?;
+                if self.current_loop().is_some() {
+                    return Err("return inside an unfinished for loop".into());
+                }
                 let saved = self.calls.pop().ok_or("return without gosub")?;
                 self.pc = match args.first() {
                     Some(label) => self.label(label)?,
                     None => saved,
                 };
+            }
+            "next" => {
+                count(&args, 0, 0)?;
+                let frame = self.current_loop().ok_or("next without for")?;
+                let value = self.number(frame.slot).wrapping_add(frame.step);
+                self.numbers.insert(frame.slot, value);
+                if frame.is_past_end(value) {
+                    self.loops.pop();
+                } else {
+                    self.pc = frame.body;
+                }
+            }
+            "break" => {
+                count(&args, 0, 1)?;
+                self.current_loop().ok_or("break without for")?;
+                match args.first() {
+                    Some(label) => self.pc = self.label(label)?,
+                    None => self.skip_loop_body()?,
+                }
+                self.loops.pop();
             }
             "numalias" | "stralias" => {
                 count(&args, 2, 2)?;
@@ -853,6 +897,67 @@ impl<'a> Vm<'a> {
             _ => return Err(format!("unsupported command {name:?}")),
         }
         Ok(())
+    }
+
+    fn current_loop(&self) -> Option<ForLoop> {
+        self.loops
+            .last()
+            .copied()
+            .filter(|frame| frame.call_depth == self.calls.len())
+    }
+
+    fn start_loop(&mut self, raw: &str) -> Exec {
+        let (variable, raw) = raw.split_once('=').ok_or("for expects '='")?;
+        let slot = self.slot(variable.trim(), '%')?;
+        let (start, offset) = NumberParser::parse(self, raw)?;
+        self.numbers.insert(slot, start);
+
+        let (keyword, raw) = command(&raw[offset..]);
+        if !keyword.eq_ignore_ascii_case("to") {
+            return Err("for expects 'to'".into());
+        }
+        let (limit, offset) = NumberParser::parse(self, raw)?;
+        let remaining = &raw[offset..];
+        let step = if remaining.is_empty() {
+            1
+        } else {
+            let (keyword, step) = command(remaining);
+            if !keyword.eq_ignore_ascii_case("step") {
+                return Err("for expects 'step'".into());
+            }
+            self.number_expr(step)?
+        };
+        let frame = ForLoop {
+            body: self.pc,
+            call_depth: self.calls.len(),
+            slot,
+            limit,
+            step,
+        };
+        if frame.is_past_end(start) {
+            self.skip_loop_body()
+        } else {
+            self.loops.push(frame);
+            Ok(())
+        }
+    }
+
+    fn skip_loop_body(&mut self) -> Exec {
+        let mut nested = 0;
+        for (offset, located) in self.program.ops[self.pc..].iter().enumerate() {
+            if let Op::Command { name, .. } = &located.op {
+                match name.as_str() {
+                    "for" => nested += 1,
+                    "next" if nested == 0 => {
+                        self.pc += offset + 1;
+                        return Ok(());
+                    }
+                    "next" => nested -= 1,
+                    _ => {}
+                }
+            }
+        }
+        Err("for loop has no matching next".into())
     }
 
     fn arithmetic(&mut self, name: &str, args: &[&str]) -> Exec {

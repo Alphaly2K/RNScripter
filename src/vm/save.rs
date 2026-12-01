@@ -85,6 +85,8 @@ struct Snapshot {
     script: [u8; 32],
     pc: usize,
     calls: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    loops: Vec<ForLoop>,
     numbers: BTreeMap<u16, i32>,
     strings: BTreeMap<u16, String>,
     number_aliases: BTreeMap<String, i32>,
@@ -200,6 +202,7 @@ impl Vm<'_> {
             script: self.program.digest,
             pc: self.pc,
             calls: self.calls.clone(),
+            loops: self.loops.clone(),
             numbers,
             strings,
             number_aliases: self.number_aliases.clone(),
@@ -238,6 +241,15 @@ impl Vm<'_> {
         if state.pc > eof || state.calls.iter().any(|&target| target > eof) {
             return Err(SaveError::InvalidState("instruction address out of range"));
         }
+        if state.loops.iter().any(|frame| {
+            frame.body == 0 || frame.body > eof || frame.call_depth > state.calls.len()
+        }) || state
+            .loops
+            .windows(2)
+            .any(|pair| pair[0].call_depth > pair[1].call_depth)
+        {
+            return Err(SaveError::InvalidState("invalid for loop continuation"));
+        }
         if let Some(SavedPause::Choice { options, targets }) = &state.pause
             && (options.is_empty()
                 || options.len() != targets.len()
@@ -257,6 +269,7 @@ impl Vm<'_> {
         }
         self.pc = state.pc;
         self.calls = state.calls;
+        self.loops = state.loops;
         self.numbers = state.numbers;
         self.strings = state.strings;
         self.number_aliases = state.number_aliases;

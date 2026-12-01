@@ -181,3 +181,65 @@ fn loading_a_save_from_systemcall_resumes_the_script() {
     assert!(restored.take_lookback_flush());
     assert!(!restored.take_lookback_flush());
 }
+
+#[test]
+fn nested_for_loops_resume_with_their_original_bounds_after_save() {
+    let program = Program::parse(
+        r#"*start
+for %0=5 to 1
+    for %1=1 to 2
+        inc %9
+    next
+    inc %9
+next
+mov %3,1
+for %0=3 to %3 step -1
+    gosub *inner
+next
+for %2=1 to 3
+    break *done
+    inc %9
+next
+*done
+end
+*inner
+for %1=1 to 3
+    if %1=2 break
+    add %8,%0
+    mov %3,99
+    wait 10
+next
+return
+"#,
+    )
+    .unwrap();
+    let mut original = Vm::new(&program);
+    assert_eq!(
+        original.run(10, None, 100).unwrap(),
+        Yield::Timer { until_ms: 20 }
+    );
+    assert_eq!(original.number(8), 3);
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&original.save_state_at(15).unwrap(), 100)
+        .unwrap();
+    assert_eq!(
+        restored.run(104, None, 100).unwrap(),
+        Yield::Timer { until_ms: 105 }
+    );
+    assert_eq!(
+        restored.run(105, None, 100).unwrap(),
+        Yield::Timer { until_ms: 115 }
+    );
+    assert_eq!(
+        restored.run(115, None, 100).unwrap(),
+        Yield::Timer { until_ms: 125 }
+    );
+    assert_eq!(restored.run(125, None, 100).unwrap(), Yield::End);
+    assert_eq!(restored.number(0), 0);
+    assert_eq!(restored.number(1), 2);
+    assert_eq!(restored.number(2), 1);
+    assert_eq!(restored.number(8), 6);
+    assert_eq!(restored.number(9), 0);
+}
