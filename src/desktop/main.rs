@@ -162,6 +162,14 @@ fn run() -> HostResult<()> {
                     });
                     State::System
                 }
+                Yield::SaveSlotCaption(slot) => {
+                    let caption = saves
+                        .load_slot(usize::from(slot))
+                        .ok()
+                        .and_then(|data| vm.saved_caption(&data).ok().flatten());
+                    vm.provide_save_caption(caption);
+                    State::Budget
+                }
                 Yield::SaveSlotExists(slot) => {
                     input = Some(Input::SaveSlotExists(saves.has_slot(usize::from(slot))));
                     State::Budget

@@ -1151,3 +1151,51 @@ end
     assert_eq!(vm.run(20, None, 100).unwrap(), Yield::Advance);
     assert_eq!(vm.number(0), 7);
 }
+
+#[test]
+fn save_caption_reads_preserve_the_live_state_and_handle_unlabeled_slots() {
+    let program = Program::parse(
+        r#"*start
+savegame2 3,"Chapter 2"
+mov %0,7
+getsavestr $0,3
+mov $1,"stale"
+getsavestr $1,4
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    let unlabeled = vm.save_state().unwrap();
+    assert_eq!(
+        vm.run(0, None, 100).unwrap(),
+        Yield::SaveSlot {
+            slot: 3,
+            write: true
+        }
+    );
+    let labeled = vm.save_state().unwrap();
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::SaveSlotCaption(3)
+    );
+    assert_eq!(vm.number(0), 7);
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 20)
+        .unwrap();
+    assert_eq!(
+        restored.run(20, None, 100).unwrap(),
+        Yield::SaveSlotCaption(3)
+    );
+    restored.provide_save_caption(restored.saved_caption(&labeled).unwrap());
+    assert_eq!(
+        restored.run(20, None, 100).unwrap(),
+        Yield::SaveSlotCaption(4)
+    );
+    assert_eq!(restored.string(0), "Chapter 2");
+    assert_eq!(restored.number(0), 7);
+    restored.provide_save_caption(restored.saved_caption(&unlabeled).unwrap());
+    assert_eq!(restored.run(20, None, 100).unwrap(), Yield::End);
+    assert!(restored.string(1).is_empty());
+}

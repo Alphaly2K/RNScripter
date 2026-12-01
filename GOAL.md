@@ -20,5 +20,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - Scripts can query sprite position and visibility before publishing a frame. The desktop host measures bitmap cells and rendered text for `getspsize`. Save states retain pending measurements.
 - `savenumber` and `savename` configure the save and load menus. `savefileexist` checks the host’s save storage. The desktop host paginates up to 20 slots and verified saving in slot 12 at 320×240.
 - The desktop host executes `savegame` and `loadgame` through the same storage as the system menu. A native round trip restored script position and local variables, and a missing slot returned control to the script.
+- `savegame2` records a slot caption and `getsavestr` reads it without restoring play state. A native test round-tripped a Japanese caption and cleared the output for an empty slot.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

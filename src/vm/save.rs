@@ -100,6 +100,8 @@ impl LoopingAudio {
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
     script: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    slot_caption: Option<String>,
     pc: usize,
     calls: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -273,6 +275,10 @@ enum SavedPause {
         slot: u16,
         write: bool,
     },
+    SaveSlotCaption {
+        slot: u16,
+        destination: u16,
+    },
     SaveSlotExists {
         slot: u16,
         destination: NumberTarget,
@@ -352,9 +358,13 @@ impl SavedPause {
                 path: path.clone(),
                 destination: *destination,
             },
-            Pause::SaveSlot { slot, write } => Self::SaveSlot {
+            Pause::SaveSlot { slot, write, .. } => Self::SaveSlot {
                 slot: *slot,
                 write: *write,
+            },
+            Pause::SaveSlotCaption { slot, destination } => Self::SaveSlotCaption {
+                slot: *slot,
+                destination: *destination,
             },
             Pause::SaveSlotExists { slot, destination } => Self::SaveSlotExists {
                 slot: *slot,
@@ -434,7 +444,14 @@ impl SavedPause {
             Self::ReadCsv(path) => Pause::ReadCsv(path),
             Self::WriteCsv { path, bytes } => Pause::WriteCsv { path, bytes },
             Self::FileExists { path, destination } => Pause::FileExists { path, destination },
-            Self::SaveSlot { slot, write } => Pause::SaveSlot { slot, write },
+            Self::SaveSlot { slot, write } => Pause::SaveSlot {
+                slot,
+                write,
+                caption: None,
+            },
+            Self::SaveSlotCaption { slot, destination } => {
+                Pause::SaveSlotCaption { slot, destination }
+            }
             Self::SaveSlotExists { slot, destination } => {
                 Pause::SaveSlotExists { slot, destination }
             }
@@ -475,6 +492,14 @@ impl Vm<'_> {
         }
         let mut state = Snapshot {
             script: self.program.digest,
+            slot_caption: match &self.pause {
+                Some(Pause::SaveSlot {
+                    write: true,
+                    caption,
+                    ..
+                }) => caption.clone(),
+                _ => None,
+            },
             pc: self.pc,
             calls: self.calls.clone(),
             text_hook: self.text_hook,
@@ -645,7 +670,9 @@ impl Vm<'_> {
             }) => [Some(*target), None, None],
             Some(SavedPause::Button { slot, .. }) => [Some(*slot), None, None],
             Some(SavedPause::FileExists { destination, .. }) => [Some(*destination), None, None],
-            Some(SavedPause::SaveSlot { slot: 0, .. }) => {
+            Some(
+                SavedPause::SaveSlot { slot: 0, .. } | SavedPause::SaveSlotCaption { slot: 0, .. },
+            ) => {
                 return Err(SaveError::InvalidState("invalid save slot request"));
             }
             Some(SavedPause::SaveSlotExists { slot, destination }) => {
@@ -807,6 +834,30 @@ impl Vm<'_> {
         self.pause = state.pause.map(|pause| pause.restore(now_ms));
         self.fault = None;
         Ok(())
+    }
+
+    /// Read a caption without restoring the saved game.
+    pub fn saved_caption(&self, data: &[u8]) -> Result<Option<String>, SaveError> {
+        #[derive(Deserialize)]
+        struct Header {
+            script: [u8; 32],
+            #[serde(default)]
+            slot_caption: Option<String>,
+        }
+        let header: Header = decode(MAGIC, data)?;
+        if header.script != self.program.digest {
+            return Err(SaveError::WrongScript);
+        }
+        Ok(header.slot_caption)
+    }
+
+    /// Complete a pending caption read. Use `None` for an empty or missing slot.
+    pub fn provide_save_caption(&mut self, caption: Option<String>) {
+        if let Some(Pause::SaveSlotCaption { destination, .. }) = self.pause {
+            self.strings
+                .insert(destination, caption.unwrap_or_default());
+            self.pause = None;
+        }
     }
 
     /// Serialize the script's global variables for the host's persistent storage.
