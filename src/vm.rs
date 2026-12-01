@@ -2311,6 +2311,16 @@ impl<'a> Vm<'a> {
                 }
                 self.pc = target;
             }
+            "skip" => {
+                count(&args, 1, 1)?;
+                let offset = self.number_expr(args[0])?;
+                let offset = if offset == 0 { 1 } else { offset };
+                let target_line = line
+                    .checked_add_signed(offset as isize)
+                    .filter(|&target| (1..=self.program.source_line_count + 1).contains(&target))
+                    .ok_or("skip target is outside the script")?;
+                self.pc = self.program.ops.partition_point(|op| op.line < target_line);
+            }
             "return" => {
                 count(&args, 0, 1)?;
                 if self.current_loop().is_some() {
@@ -3525,51 +3535,57 @@ impl<'a> Vm<'a> {
     }
 
     fn conditional(&mut self, name: &str, raw: &str, line: usize, now_ms: u64) -> Exec {
-        let mut rest = raw;
-        let mut chain = None;
-        let mut any_matched = false;
-        let satisfied = loop {
-            let (value, tail) = self.comparison(rest)?;
-            rest = tail;
-            let matched = value == (name == "if");
-            any_matched |= matched;
-            let Some(join) = rest.chars().next().filter(|ch| matches!(ch, '&' | '|')) else {
-                break if chain == Some('|') {
-                    any_matched
-                } else {
-                    matched
-                };
-            };
-            if chain.is_some_and(|previous| previous != join) {
-                return Err("cannot mix & and | in a condition".into());
-            }
-            if join == '&' && !matched {
-                break false;
-            }
-            chain = Some(join);
-            rest = rest.trim_start_matches(join);
-        };
-        if satisfied {
-            let (cmd, args) = command(rest);
+        let mut pending = raw;
+        let mut expected = name == "if";
+        while let Some(tail) = self.match_condition(pending, expected)? {
+            let (cmd, args) = command(tail);
             if cmd.is_empty() {
                 return Err("condition requires an inline command".into());
             }
             let command = cmd.to_ascii_lowercase();
             let builtin = command.strip_prefix('_').unwrap_or(&command);
             if matches!(builtin, "if" | "notif") && !self.subroutines.contains(&command) {
-                return Err("nested inline condition is unsupported".into());
+                expected = builtin == "if";
+                pending = args;
+            } else {
+                return self.execute(&command, args, line, now_ms);
             }
-            self.execute(&command, args, line, now_ms)
-        } else {
-            while self
-                .program
-                .ops
-                .get(self.pc)
-                .is_some_and(|op| op.line == line)
-            {
-                self.pc += 1;
+        }
+        while self
+            .program
+            .ops
+            .get(self.pc)
+            .is_some_and(|op| op.line == line)
+        {
+            self.pc += 1;
+        }
+        Ok(())
+    }
+
+    fn match_condition<'b>(&self, mut rest: &'b str, expected: bool) -> Exec<Option<&'b str>> {
+        let mut chain = None;
+        let mut any_matched = false;
+        loop {
+            let (value, tail) = self.comparison(rest)?;
+            rest = tail;
+            let matched = value == expected;
+            any_matched |= matched;
+            let Some(join) = rest.chars().next().filter(|ch| matches!(ch, '&' | '|')) else {
+                let satisfied = if chain == Some('|') {
+                    any_matched
+                } else {
+                    matched
+                };
+                return Ok(satisfied.then_some(rest));
+            };
+            if chain.is_some_and(|previous| previous != join) {
+                return Err("cannot mix & and | in a condition".into());
             }
-            Ok(())
+            if join == '&' && !matched {
+                return Ok(None);
+            }
+            chain = Some(join);
+            rest = rest.trim_start_matches(join);
         }
     }
 

@@ -773,3 +773,52 @@ end
     let error = vm.run(0, None, 100).unwrap_err();
     assert_eq!(error.message, "cannot mix & and | in a condition");
 }
+
+#[test]
+fn skip_counts_source_lines_and_discards_same_line_commands() {
+    let program = Program::parse(
+        r#"*define
+labellog
+game
+*start
+*repeat
+inc %0
+if %0<2 skip -2
+skip 2:mov %1,99
+; The target is two source lines below the skip.
+*landing
+if lchk *landing mov %1,1
+skip 0:mov %2,99
+mov %2,2
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
+    assert_eq!([vm.number(0), vm.number(1), vm.number(2)], [2, 1, 2]);
+
+    let program = Program::parse("*start\nskip -20\nend\n").unwrap();
+    let error = Vm::new(&program).run(0, None, 100).unwrap_err();
+    assert_eq!(error.message, "skip target is outside the script");
+}
+
+#[test]
+fn nested_conditions_guard_the_rest_of_the_source_line() {
+    let program = Program::parse(
+        r#"*start
+if 1=1 notif 0=1 _if 2=2 mov %0,1:mov %1,1
+if 1=1 if 2=0 mov %2,1:mov %3,1
+if 1=0 if 1/0=0 mov %4,1:mov %5,1
+mov %6,1
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
+    assert_eq!(
+        (0..=6).map(|index| vm.number(index)).collect::<Vec<_>>(),
+        [1, 1, 0, 0, 0, 0, 1]
+    );
+}

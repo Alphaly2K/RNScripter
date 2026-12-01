@@ -45,6 +45,7 @@ impl Error for ScriptError {}
 pub struct Program {
     pub(crate) ops: Vec<Located>,
     pub(crate) labels: HashMap<String, usize>,
+    pub(crate) source_line_count: usize,
     screen_size: (u32, u32),
     pub(crate) digest: [u8; 32],
     pub(crate) global_start: u16,
@@ -151,6 +152,7 @@ impl Program {
         let mut program = Self {
             ops: Vec::new(),
             labels: HashMap::new(),
+            source_line_count: source.lines().count(),
             screen_size,
             digest,
             global_start,
