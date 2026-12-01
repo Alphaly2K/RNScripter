@@ -149,11 +149,17 @@ impl Scene {
         }
         let display_end = text.display_offset(self.visible_text().len());
         let display_text = text.text(self.text.len());
-        let mut ruby_spans = self.ruby_spans.clone();
-        for span in &mut ruby_spans {
-            span.start = text.display_offset(span.start);
-            span.end = text.display_offset(span.end);
-        }
+        let ruby_spans = self
+            .ruby_spans
+            .iter()
+            .filter(|span| !text.replaces(span.start..span.end))
+            .map(|span| RubySpan {
+                start: text.display_offset(span.start),
+                end: text.display_offset(span.end),
+                reading: span.reading.clone(),
+                style: span.style.clone(),
+            })
+            .collect::<Vec<_>>();
         window
             .position_annotated_text(
                 &display_text,

@@ -24,7 +24,7 @@ Press Enter to advance and enter `1` or `2` to choose a route. `--trace` prints 
 
 ## Translation patches
 
-Both hosts accept `--translation-patch PATH`. The patch is a UTF-8 file keyed by the original dialogue or choice text. Text without a matching entry is displayed as written. Clickable text links can be translated by matching their captions. Dialogue segments with ruby readings use their source text.
+Both hosts accept `--translation-patch PATH`. The patch is a UTF-8 file keyed by the original dialogue or choice text. Text without a matching entry is displayed as written. Clickable text links can be translated by matching their captions. For dialogue with ruby readings, match the base text without the reading.
 
 ```sh
 cargo run --locked --features desktop --bin rnscripter-play -- --translation-patch patch.json demos/crossing

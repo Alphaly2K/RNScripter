@@ -112,6 +112,11 @@ impl<'a> TranslatedText<'a> {
         source_end + (index - display_end)
     }
 
+    pub fn replaces(&self, range: Range<usize>) -> bool {
+        self.replacements()
+            .any(|(span, _)| span.start < range.end && range.start < span.end)
+    }
+
     pub fn has_replacements(&self) -> bool {
         self.spans.iter().any(|span| span.replacement.is_some())
     }

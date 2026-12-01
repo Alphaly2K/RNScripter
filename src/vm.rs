@@ -1130,13 +1130,7 @@ impl<'a> Vm<'a> {
         }
         let end = self.scene.text.len();
         let source = &self.scene.text[start..end];
-        if self.translator.is_some()
-            && self
-                .scene
-                .ruby_spans
-                .last()
-                .is_none_or(|span| span.end <= start)
-        {
+        if self.translator.is_some() {
             let mut cursor = start;
             let links = self.scene.text_buttons.ranges_from(start);
             let spans = links.chain(std::iter::once(end..end)).flat_map(|link| {

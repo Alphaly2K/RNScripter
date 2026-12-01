@@ -59,6 +59,42 @@ end
 }
 
 #[test]
+fn translated_ruby_keeps_the_original_reading_only_for_untranslated_text() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,20,3,16,16,0,2,0,0,0,#ffffff,0,0,319,239
+rubyon 8,8
+(漢字/かんじ)@(歌/うた)@
+gettext $0
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    vm.set_text_translator(|text| (text == "漢字").then(|| "Letters".into()));
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().presentation_text(), "Letters歌");
+    let mut glyphs = String::new();
+    vm.scene()
+        .position_dialogue(|glyph| {
+            glyphs.push(glyph.character);
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap();
+    assert_eq!(glyphs, "Letters歌うた");
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.string(0), "漢字歌");
+}
+
+#[test]
 fn loading_a_translated_choice_uses_current_host_settings_and_the_original_target() {
     let program = Program::parse(
         r#"*start
