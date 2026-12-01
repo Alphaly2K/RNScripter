@@ -91,7 +91,8 @@ impl Vm<'_> {
             return false;
         }
         let active = |id| {
-            self.scene.buttons.iter().any(|button| button.id == id)
+            self.scene.choice_buttons.contains_key(&id)
+                || self.scene.buttons.iter().any(|button| button.id == id)
                 || self
                     .scene
                     .sprite_buttons
@@ -117,6 +118,9 @@ impl Vm<'_> {
     }
 
     fn pose_button_sprite(&mut self, id: i32, cell: i32) {
+        if let Some(button) = self.scene.choice_buttons.get_mut(&id) {
+            button.hovered = cell != 0;
+        }
         if let Some(button) = self
             .scene
             .sprite_buttons

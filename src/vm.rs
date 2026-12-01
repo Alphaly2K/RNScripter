@@ -2,11 +2,14 @@
 
 mod animation;
 mod buttons;
+mod custom_choices;
 mod menu_bar;
 mod save;
 
 use animation::Animation;
 use buttons::SpriteControl;
+use custom_choices::CustomChoice;
+pub use custom_choices::TextChoiceButton;
 
 pub use menu_bar::{MenuBarAction, MenuBarEntry};
 pub use save::SaveError;
@@ -150,6 +153,9 @@ pub struct Scene {
     pub buttons: Vec<Button>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sprite_buttons: Vec<SpriteButton>,
+    /// Text buttons published by a custom selection, keyed by button ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub choice_buttons: BTreeMap<i32, TextChoiceButton>,
     /// Atlas slice retained by `btnwait` after a button is selected.
     pub selected_button: Option<Button>,
 }
@@ -171,6 +177,7 @@ impl Default for Scene {
             button_atlas: None,
             buttons: Vec::new(),
             sprite_buttons: Vec::new(),
+            choice_buttons: BTreeMap::new(),
             selected_button: None,
         }
     }
@@ -342,6 +349,8 @@ pub struct Vm<'a> {
     staged_standing: BTreeMap<StandingPosition, String>,
     buttons: Vec<Button>,
     sprite_buttons: Vec<SpriteButton>,
+    choice_buttons: BTreeMap<i32, TextChoiceButton>,
+    custom_choices: Vec<CustomChoice>,
     button_controls: BTreeMap<i32, Vec<SpriteControl>>,
     hovered_button: Option<i32>,
     button_timeout_ms: Option<u32>,
@@ -390,6 +399,8 @@ impl<'a> Vm<'a> {
             staged_standing: BTreeMap::new(),
             buttons: Vec::new(),
             sprite_buttons: Vec::new(),
+            choice_buttons: BTreeMap::new(),
+            custom_choices: Vec::new(),
             button_controls: BTreeMap::new(),
             hovered_button: None,
             button_timeout_ms: None,
@@ -669,7 +680,11 @@ impl<'a> Vm<'a> {
                     .sprite_buttons
                     .iter()
                     .any(|button| button.id == id);
-                if id > 0 && atlas.is_none() && !sprite_exists {
+                if id > 0
+                    && atlas.is_none()
+                    && !sprite_exists
+                    && !self.scene.choice_buttons.contains_key(&id)
+                {
                     return;
                 }
                 if id > 0 {
@@ -677,6 +692,7 @@ impl<'a> Vm<'a> {
                     if !preserve {
                         self.buttons.clear();
                         self.sprite_buttons.clear();
+                        self.choice_buttons.clear();
                         self.button_controls.clear();
                         self.scene.selected_button = atlas;
                     }
@@ -686,6 +702,7 @@ impl<'a> Vm<'a> {
                 self.hovered_button = None;
                 self.scene.buttons.clear();
                 self.scene.sprite_buttons.clear();
+                self.scene.choice_buttons.clear();
                 self.numbers.insert(slot, id);
             }
             (
@@ -738,6 +755,8 @@ impl<'a> Vm<'a> {
         self.staged_standing.clear();
         self.buttons.clear();
         self.sprite_buttons.clear();
+        self.choice_buttons.clear();
+        self.custom_choices.clear();
         self.button_controls.clear();
         self.hovered_button = None;
         self.button_timeout_ms = None;
@@ -977,6 +996,44 @@ impl<'a> Vm<'a> {
                     mode,
                 });
             }
+            "csel" => self.begin_custom_choice(&args)?,
+            "getcselnum" => {
+                count(&args, 1, 1)?;
+                let slot = self.slot(args[0], '%')?;
+                self.numbers.insert(slot, self.custom_choices.len() as i32);
+            }
+            "getcselstr" => {
+                count(&args, 2, 2)?;
+                let slot = self.slot(args[0], '$')?;
+                let caption = self
+                    .custom_choice(args[1])?
+                    .map(|choice| choice.caption.clone())
+                    .unwrap_or_default();
+                self.strings.insert(slot, caption);
+            }
+            "cselbtn" => {
+                count(&args, 4, 4)?;
+                self.add_choice_button(&args)?;
+            }
+            "cselgoto" => {
+                count(&args, 1, 1)?;
+                self.pc = self
+                    .custom_choice(args[0])?
+                    .ok_or("custom choice index out of range")?
+                    .target;
+                self.custom_choices.clear();
+                self.choice_buttons.clear();
+                self.scene.choice_buttons.clear();
+                self.clear_text();
+            }
+            "getcursorpos" => {
+                count(&args, 2, 2)?;
+                let [x, y] = self.text_cursor_position();
+                let column = self.slot(args[0], '%')?;
+                let row = self.slot(args[1], '%')?;
+                self.numbers.insert(column, x);
+                self.numbers.insert(row, y);
+            }
             "btndef" => {
                 count(&args, 1, 1)?;
                 if !args[0].eq_ignore_ascii_case("clear") {
@@ -985,11 +1042,13 @@ impl<'a> Vm<'a> {
                 }
                 self.buttons.clear();
                 self.sprite_buttons.clear();
+                self.choice_buttons.clear();
                 self.button_controls.clear();
                 self.hovered_button = None;
                 self.button_timeout_ms = None;
                 self.scene.buttons.clear();
                 self.scene.sprite_buttons.clear();
+                self.scene.choice_buttons.clear();
                 self.scene.selected_button = None;
             }
             "btn" => {
@@ -1052,10 +1111,10 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.keep_text_during_buttons = true;
             }
-            "btnwait" | "btnwait2" => {
+            "btnwait" | "btnwait2" | "selectbtnwait" => {
                 count(&args, 1, 1)?;
                 let slot = self.slot(args[0], '%')?;
-                if !self.keep_text_during_buttons {
+                if name != "selectbtnwait" && !self.keep_text_during_buttons {
                     self.scene.text_window_visible = false;
                 }
                 self.scene.sprite_buttons.clear();
@@ -1068,12 +1127,13 @@ impl<'a> Vm<'a> {
                 }
                 self.publish(self.effect(&["1"])?, now_ms);
                 self.scene.buttons.clone_from(&self.buttons);
+                self.scene.choice_buttons.clone_from(&self.choice_buttons);
                 self.scene.selected_button = None;
                 self.hovered_button = None;
                 self.apply_button_default();
                 self.pause = Some(Pause::Button {
                     slot,
-                    preserve: name == "btnwait2",
+                    preserve: name != "btnwait",
                     deadline_ms: self
                         .button_timeout_ms
                         .map(|delay| now_ms.saturating_add(u64::from(delay))),
@@ -1153,11 +1213,7 @@ impl<'a> Vm<'a> {
                 let image = self.string_expr(args[1])?;
                 let text_font_size = if TextImageSpec::is_tagged(&image) {
                     let spec = TextImageSpec::parse(&image)?;
-                    Some(spec.font_size.unwrap_or_else(|| {
-                        self.scene.text_window.as_ref().map_or([24; 2], |window| {
-                            window.font_size.map(|size| size.clamp(1, 256) as u16)
-                        })
-                    }))
+                    Some(spec.font_size.unwrap_or_else(|| self.text_font_size()))
                 } else {
                     None
                 };

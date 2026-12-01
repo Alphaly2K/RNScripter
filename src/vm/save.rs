@@ -105,6 +105,10 @@ struct Snapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sprite_buttons: Vec<SpriteButton>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    choice_buttons: BTreeMap<i32, TextChoiceButton>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    custom_choices: Vec<CustomChoice>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     button_controls: BTreeMap<i32, Vec<SpriteControl>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hovered_button: Option<i32>,
@@ -277,6 +281,8 @@ impl Vm<'_> {
             staged_standing: self.staged_standing.clone(),
             buttons: self.buttons.clone(),
             sprite_buttons: self.sprite_buttons.clone(),
+            choice_buttons: self.choice_buttons.clone(),
+            custom_choices: self.custom_choices.clone(),
             button_controls: self.button_controls.clone(),
             hovered_button: self.hovered_button,
             button_timeout_ms: self.button_timeout_ms,
@@ -345,6 +351,13 @@ impl Vm<'_> {
         {
             return Err(SaveError::InvalidState("invalid choice targets"));
         }
+        if state
+            .custom_choices
+            .iter()
+            .any(|choice| choice.target > eof)
+        {
+            return Err(SaveError::InvalidState("invalid custom choice target"));
+        }
         for sprite in state.sprites_mut() {
             if let Some(animation) = &mut sprite.animation {
                 animation
@@ -378,6 +391,8 @@ impl Vm<'_> {
         self.staged_standing = state.staged_standing;
         self.buttons = state.buttons;
         self.sprite_buttons = state.sprite_buttons;
+        self.choice_buttons = state.choice_buttons;
+        self.custom_choices = state.custom_choices;
         self.button_controls = state.button_controls;
         self.hovered_button = state.hovered_button;
         self.button_timeout_ms = state.button_timeout_ms;

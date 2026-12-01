@@ -168,7 +168,7 @@ impl Program {
                         // The choice list can be continued after a comma onto the next line.
                         let mut remaining = remaining;
                         let origin = line;
-                        if ["select", "selnum", "selgosub"]
+                        if ["select", "selnum", "selgosub", "csel"]
                             .iter()
                             .any(|choice| name.eq_ignore_ascii_case(choice))
                         {

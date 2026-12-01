@@ -22,6 +22,7 @@ use crate::assets::{Assets, HostResult};
 pub enum ButtonHit {
     Atlas(Button),
     Sprite(SpriteButton),
+    Choice(i32),
 }
 
 impl ButtonHit {
@@ -29,6 +30,7 @@ impl ButtonHit {
         match self {
             Self::Atlas(button) => button.id,
             Self::Sprite(button) => button.id,
+            Self::Choice(id) => id,
         }
     }
 }
@@ -172,8 +174,24 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             texture.set_color_mod(255, 255, 255);
             result?;
         }
-        if scene.text_window_visible && !hide_text {
-            self.text_window(canvas, scene)?;
+        if !hide_text {
+            if scene.text_window_visible {
+                self.text_window(canvas, scene)?;
+            }
+            for button in scene.choice_buttons.values() {
+                let (texture, source) =
+                    self.text_image(&button.caption, button.font_size, 0, true)?;
+                let color = if button.hovered { 255 } else { 204 };
+                texture.set_color_mod(color, color, color);
+                let [x, y] = button.position;
+                let result = canvas.copy(
+                    texture,
+                    source,
+                    Rect::new(x, y, source.width(), source.height()),
+                );
+                texture.set_color_mod(255, 255, 255);
+                result?;
+            }
         }
         Ok(())
     }
@@ -243,6 +261,13 @@ impl<'a, 'assets> Draw<'a, 'assets> {
     }
 
     pub fn hit_button(&mut self, scene: &Scene, x: i32, y: i32) -> HostResult<Option<ButtonHit>> {
+        for (&id, button) in &scene.choice_buttons {
+            let (_, size) = self.text_image(&button.caption, button.font_size, 0, true)?;
+            let [left, top] = button.position;
+            if Rect::new(left, top, size.width(), size.height()).contains_point((x, y)) {
+                return Ok(Some(ButtonHit::Choice(id)));
+            }
+        }
         for &button in &scene.sprite_buttons {
             let Some(sprite) = scene.sprites.get(&button.sprite_slot) else {
                 continue;
@@ -420,17 +445,24 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             return Ok((texture, rect, [255; 3]));
         }
         let spec = TextImageSpec::parse(&sprite.image)?;
-        let size = sprite
-            .text_font_size
-            .or(spec.font_size)
-            .unwrap_or([24; 2])
-            .map(|dimension| dimension.clamp(1, 256));
+        let size = sprite.text_font_size.or(spec.font_size).unwrap_or([24; 2]);
         let color = spec.colors[usize::from(sprite.cell).min(spec.colors.len() - 1)];
+        let (texture, rect) = self.text_image(spec.text, size, spec.spacing, spec.antialias)?;
+        Ok((texture, rect, color))
+    }
+
+    fn text_image(
+        &mut self,
+        text: &str,
+        size: [u16; 2],
+        spacing: i16,
+        antialias: bool,
+    ) -> HostResult<(&mut Texture<'a>, Rect)> {
         let key = TextImageKey {
-            text: spec.text.to_owned(),
-            size,
-            spacing: spec.spacing,
-            antialias: spec.antialias,
+            text: text.to_owned(),
+            size: size.map(|dimension| dimension.clamp(1, 256)),
+            spacing,
+            antialias,
         };
         if !self.text_images.contains_key(&key) {
             let rgba = rasterize_text_image(&self.font, &key)?;
@@ -445,7 +477,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         }
         let texture = self.text_images.get_mut(&key).expect("texture is cached");
         let query = texture.query();
-        Ok((texture, Rect::new(0, 0, query.width, query.height), color))
+        Ok((texture, Rect::new(0, 0, query.width, query.height)))
     }
 
     fn image(
