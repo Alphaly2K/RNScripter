@@ -15,5 +15,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `clickvoice` plays distinct sounds for manual click and page waits. Playback uses an interface channel. Save slots retain the sound configuration and automatic advances stay silent.
 - System menu actions confirm saving, loading, resetting, and quitting. The desktop check covered declining without creating a slot, saving after confirmation, and loading back into the saved script wait.
 - `menuselectvoice` supplies seven cues for the system menu. A native SDL run verified the configured sounds for opening, moving selection, choosing, canceling, empty slots, and both reset responses.
+- Tagged standing portraits advance their image cells during dialogue and retain animation timing in saves. The Metal renderer presented both tested cells at the same portrait anchor.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

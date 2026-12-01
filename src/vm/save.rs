@@ -142,6 +142,8 @@ struct Snapshot {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     staged_extended_sprites: BTreeMap<u16, Sprite>,
     staged_standing: BTreeMap<StandingPosition, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    staged_standing_animations: BTreeMap<StandingPosition, StandingAnimation>,
     buttons: Vec<Button>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sprite_buttons: Vec<SpriteButton>,
@@ -443,6 +445,7 @@ impl Vm<'_> {
             staged_sprites: self.staged_sprites.clone(),
             staged_extended_sprites: self.staged_extended_sprites.clone(),
             staged_standing: self.staged_standing.clone(),
+            staged_standing_animations: self.staged_standing_animations.clone(),
             buttons: self.buttons.clone(),
             sprite_buttons: self.sprite_buttons.clone(),
             choice_buttons: self.choice_buttons.clone(),
@@ -478,6 +481,14 @@ impl Vm<'_> {
         };
         for sprite in state.sprites_mut() {
             sprite.capture_animation(now_ms);
+        }
+        for portrait in state
+            .scene
+            .standing_animations
+            .values_mut()
+            .chain(state.staged_standing_animations.values_mut())
+        {
+            portrait.capture(now_ms);
         }
         encode(MAGIC, &state)
     }
@@ -604,6 +615,25 @@ impl Vm<'_> {
                     .map_err(|_| SaveError::InvalidState("invalid image animation state"))?;
             }
         }
+        for (portraits, animations) in [
+            (&state.scene.standing, &mut state.scene.standing_animations),
+            (
+                &state.staged_standing,
+                &mut state.staged_standing_animations,
+            ),
+        ] {
+            for (position, portrait) in animations {
+                if !portraits.contains_key(position) {
+                    return Err(SaveError::InvalidState(
+                        "standing animation without a portrait",
+                    ));
+                }
+                portrait
+                    .animation
+                    .rebase(portrait.cell, now_ms)
+                    .map_err(|_| SaveError::InvalidState("invalid standing animation state"))?;
+            }
+        }
         if state.globals_enabled {
             let start = self.program.global_start;
             if state.numbers.range(start..).next().is_some()
@@ -640,6 +670,7 @@ impl Vm<'_> {
         self.staged_sprites = state.staged_sprites;
         self.staged_extended_sprites = state.staged_extended_sprites;
         self.staged_standing = state.staged_standing;
+        self.staged_standing_animations = state.staged_standing_animations;
         self.buttons = state.buttons;
         self.sprite_buttons = state.sprite_buttons;
         self.choice_buttons = state.choice_buttons;

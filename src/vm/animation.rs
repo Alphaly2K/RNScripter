@@ -122,6 +122,11 @@ impl Animation {
         *cell != previous
     }
 
+    fn capture(&mut self, cell: &mut u16, now_ms: u64) {
+        self.advance(cell, now_ms);
+        self.next_ms = self.next_ms.map(|next| next.saturating_sub(now_ms));
+    }
+
     pub fn next_update(&self) -> Option<u64> {
         self.next_ms
     }
@@ -139,6 +144,22 @@ impl Animation {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct StandingAnimation {
+    pub cell: u16,
+    pub animation: Animation,
+}
+
+impl StandingAnimation {
+    pub fn advance(&mut self, now_ms: u64) -> bool {
+        self.animation.advance(&mut self.cell, now_ms)
+    }
+
+    pub fn capture(&mut self, now_ms: u64) {
+        self.animation.capture(&mut self.cell, now_ms);
+    }
+}
+
 impl Sprite {
     pub(super) fn advance_animation(&mut self, now_ms: u64) -> bool {
         self.visible
@@ -150,8 +171,7 @@ impl Sprite {
 
     pub(super) fn capture_animation(&mut self, now_ms: u64) {
         if let Some(animation) = &mut self.animation {
-            animation.advance(&mut self.cell, now_ms);
-            animation.next_ms = animation.next_ms.map(|next| next.saturating_sub(now_ms));
+            animation.capture(&mut self.cell, now_ms);
         }
     }
 }

@@ -177,7 +177,11 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             self.sprite(canvas, sprite)?;
         }
         for (&position, path) in &scene.standing {
-            let (texture, source) = self.image(path, Transparency::KeyTopLeft, 0)?;
+            let (texture, source) = self.image(
+                path,
+                Transparency::KeyTopLeft,
+                scene.standing_cell(position),
+            )?;
             let center = match position {
                 StandingPosition::Left => width / 4,
                 StandingPosition::Center => width / 2,

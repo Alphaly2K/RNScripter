@@ -308,3 +308,59 @@ end
     assert_eq!(vm.run(3, Some(Input::Advance), 100).unwrap(), Yield::End);
     assert_eq!([vm.number(4), vm.number(5)], [10, 20]);
 }
+
+#[test]
+fn standing_portrait_animation_rebases_staged_and_visible_cells() {
+    use rnscripter::StandingPosition::{Center, Left};
+
+    let program = Program::parse(
+        r#"*start
+ld l,":c/2,10,0;left.png",1
+ld c,":c/2,15,0;center.png",0
+click
+print 1
+click
+cl l,1
+click
+bg #111111,1
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(100, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().standing_cell(Left), 0);
+    assert!(!vm.scene().standing.contains_key(&Center));
+    assert_eq!(vm.next_animation_update(), Some(110));
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state_at(125).unwrap(), 1000)
+        .unwrap();
+    assert_eq!(restored.scene().standing_cell(Left), 0);
+    assert!(!restored.scene().standing.contains_key(&Center));
+    assert_eq!(restored.next_animation_update(), Some(1005));
+    assert_eq!(
+        restored.run(1000, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(restored.scene().standing.contains_key(&Center));
+    assert_eq!(restored.scene().standing_cell(Center), 1);
+    assert!(restored.update_animations(1005));
+    assert_eq!(restored.scene().standing_cell(Left), 1);
+    assert_eq!(restored.scene().standing_cell(Center), 0);
+
+    assert_eq!(
+        restored.run(1005, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(!restored.scene().standing.contains_key(&Left));
+    assert_eq!(restored.next_animation_update(), Some(1020));
+    assert_eq!(
+        restored.run(1005, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(restored.scene().standing.is_empty());
+    assert_eq!(restored.next_animation_update(), None);
+}

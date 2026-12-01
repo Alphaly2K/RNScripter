@@ -10,7 +10,7 @@ mod save;
 mod text_buttons;
 mod text_layout;
 
-use animation::Animation;
+use animation::{Animation, StandingAnimation};
 use arrays::{NumberTarget, NumericArray};
 use buttons::SpriteControl;
 use csv::CsvFile;
@@ -193,6 +193,8 @@ pub struct Scene {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extended_sprites: BTreeMap<u16, Sprite>,
     pub standing: BTreeMap<StandingPosition, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    standing_animations: BTreeMap<StandingPosition, StandingAnimation>,
     /// Ordinary sprite slots above this threshold are behind standing portraits.
     #[serde(default = "default_standing_layer")]
     pub standing_layer: u16,
@@ -234,6 +236,15 @@ pub struct Scene {
     pub selected_button: Option<Button>,
 }
 
+impl Scene {
+    /// Current zero-based image cell for a standing portrait.
+    pub fn standing_cell(&self, position: StandingPosition) -> u16 {
+        self.standing_animations
+            .get(&position)
+            .map_or(0, |state| state.cell)
+    }
+}
+
 impl Default for Scene {
     fn default() -> Self {
         Self {
@@ -241,6 +252,7 @@ impl Default for Scene {
             sprites: BTreeMap::new(),
             extended_sprites: BTreeMap::new(),
             standing: BTreeMap::new(),
+            standing_animations: BTreeMap::new(),
             standing_layer: default_standing_layer(),
             window_behind_sprites: false,
             text: String::new(),
@@ -516,6 +528,7 @@ pub struct Vm<'a> {
     staged_sprites: BTreeMap<u16, Sprite>,
     staged_extended_sprites: BTreeMap<u16, Sprite>,
     staged_standing: BTreeMap<StandingPosition, String>,
+    staged_standing_animations: BTreeMap<StandingPosition, StandingAnimation>,
     buttons: Vec<Button>,
     sprite_buttons: Vec<SpriteButton>,
     choice_buttons: BTreeMap<i32, TextChoiceButton>,
@@ -609,6 +622,7 @@ impl<'a> Vm<'a> {
             staged_sprites: BTreeMap::new(),
             staged_extended_sprites: BTreeMap::new(),
             staged_standing: BTreeMap::new(),
+            staged_standing_animations: BTreeMap::new(),
             buttons: Vec::new(),
             sprite_buttons: Vec::new(),
             choice_buttons: BTreeMap::new(),
@@ -980,7 +994,13 @@ impl<'a> Vm<'a> {
         {
             sprite.advance_animation(now_ms);
         }
+        for portrait in self.staged_standing_animations.values_mut() {
+            portrait.advance(now_ms);
+        }
         let mut changed = false;
+        for portrait in self.scene.standing_animations.values_mut() {
+            changed |= portrait.advance(now_ms);
+        }
         for sprite in self
             .scene
             .sprites
@@ -1000,6 +1020,12 @@ impl<'a> Vm<'a> {
             .chain(self.scene.extended_sprites.values())
             .filter(|sprite| sprite.visible)
             .filter_map(|sprite| sprite.animation.as_ref()?.next_update())
+            .chain(
+                self.scene
+                    .standing_animations
+                    .values()
+                    .filter_map(|portrait| portrait.animation.next_update()),
+            )
             .min()
     }
 
@@ -1354,6 +1380,7 @@ impl<'a> Vm<'a> {
         self.staged_sprites.clear();
         self.staged_extended_sprites.clear();
         self.staged_standing.clear();
+        self.staged_standing_animations.clear();
         self.buttons.clear();
         self.sprite_buttons.clear();
         self.choice_buttons.clear();
@@ -2019,6 +2046,7 @@ impl<'a> Vm<'a> {
                 let effect = self.effect(&args[1..])?;
                 self.staged_background = self.background(args[0])?;
                 self.staged_standing.clear();
+                self.staged_standing_animations.clear();
                 if !self.keep_text_during_effects {
                     self.scene.text_window_visible = false;
                 }
@@ -2029,6 +2057,12 @@ impl<'a> Vm<'a> {
                 let position = standing_position(args[0])?;
                 let image = self.string_expr(args[1])?;
                 let effect = self.effect(&args[2..])?;
+                if let Some(animation) = Animation::start(&image, now_ms)? {
+                    self.staged_standing_animations
+                        .insert(position, StandingAnimation { cell: 0, animation });
+                } else {
+                    self.staged_standing_animations.remove(&position);
+                }
                 self.staged_standing.insert(position, image);
                 if !self.keep_text_during_effects {
                     self.scene.text_window_visible = false;
@@ -2040,8 +2074,11 @@ impl<'a> Vm<'a> {
                 let effect = self.effect(&args[1..])?;
                 if args[0].eq_ignore_ascii_case("a") {
                     self.staged_standing.clear();
+                    self.staged_standing_animations.clear();
                 } else {
-                    self.staged_standing.remove(&standing_position(args[0])?);
+                    let position = standing_position(args[0])?;
+                    self.staged_standing.remove(&position);
+                    self.staged_standing_animations.remove(&position);
                 }
                 if !self.keep_text_during_effects {
                     self.scene.text_window_visible = false;
@@ -2718,6 +2755,9 @@ impl<'a> Vm<'a> {
             .extended_sprites
             .clone_from(&self.staged_extended_sprites);
         self.scene.standing.clone_from(&self.staged_standing);
+        self.scene
+            .standing_animations
+            .clone_from(&self.staged_standing_animations);
         self.scene.selected_button = None;
         self.begin_effect(effect, now_ms);
     }
