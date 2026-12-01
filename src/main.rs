@@ -95,6 +95,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             Yield::SaveSlot { .. } => {
                 return Err("scripted save slots require the desktop host".into());
             }
+            Yield::SaveSlotTime(_) => {
+                input = Some(Input::SaveSlotTime(None));
+                continue;
+            }
             Yield::SaveSlotCaption(_) => {
                 vm.provide_save_caption(None);
                 continue;

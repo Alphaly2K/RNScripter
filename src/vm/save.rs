@@ -339,6 +339,10 @@ enum SavedPause {
         slot: u16,
         write: bool,
     },
+    SaveSlotTime {
+        slot: u16,
+        fields: [NumberTarget; 4],
+    },
     SaveSlotCaption {
         slot: u16,
         destination: u16,
@@ -431,6 +435,10 @@ impl SavedPause {
             Pause::SaveSlot { slot, write, .. } => Self::SaveSlot {
                 slot: *slot,
                 write: *write,
+            },
+            Pause::SaveSlotTime { slot, fields } => Self::SaveSlotTime {
+                slot: *slot,
+                fields: *fields,
             },
             Pause::SaveSlotCaption { slot, destination } => Self::SaveSlotCaption {
                 slot: *slot,
@@ -525,6 +533,7 @@ impl SavedPause {
                 write,
                 caption: None,
             },
+            Self::SaveSlotTime { slot, fields } => Pause::SaveSlotTime { slot, fields },
             Self::SaveSlotCaption { slot, destination } => {
                 Pause::SaveSlotCaption { slot, destination }
             }
@@ -784,19 +793,24 @@ impl Vm<'_> {
             Some(SavedPause::Choice {
                 mode: ChoiceMode::Number(target),
                 ..
-            }) => [Some(*target), None, None],
-            Some(SavedPause::Button { slot, .. }) => [Some(*slot), None, None],
-            Some(SavedPause::FileExists { destination, .. }) => [Some(*destination), None, None],
+            }) => [Some(*target), None, None, None],
+            Some(SavedPause::Button { slot, .. }) => [Some(*slot), None, None, None],
+            Some(SavedPause::FileExists { destination, .. }) => {
+                [Some(*destination), None, None, None]
+            }
             Some(
-                SavedPause::SaveSlot { slot: 0, .. } | SavedPause::SaveSlotCaption { slot: 0, .. },
+                SavedPause::SaveSlot { slot: 0, .. }
+                | SavedPause::SaveSlotCaption { slot: 0, .. }
+                | SavedPause::SaveSlotTime { slot: 0, .. },
             ) => {
                 return Err(SaveError::InvalidState("invalid save slot request"));
             }
+            Some(SavedPause::SaveSlotTime { fields, .. }) => fields.map(Some),
             Some(SavedPause::SaveSlotExists { slot, destination }) => {
                 if *slot == 0 {
                     return Err(SaveError::InvalidState("invalid save slot request"));
                 }
-                [Some(*destination), None, None]
+                [Some(*destination), None, None, None]
             }
             Some(SavedPause::SpriteSize {
                 sprite,
@@ -811,9 +825,9 @@ impl Vm<'_> {
                 {
                     return Err(SaveError::InvalidState("invalid sprite size request"));
                 }
-                [Some(*width), Some(*height), *cells]
+                [Some(*width), Some(*height), *cells, None]
             }
-            _ => [None; 3],
+            _ => [None; 4],
         };
         if pending_targets.into_iter().flatten().any(|target| {
             let NumberTarget::Array { slot, index } = target else {

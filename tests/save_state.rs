@@ -1366,3 +1366,57 @@ end
         .unwrap();
     assert_eq!(restored.take_audio(), [AudioEvent::StopAll]);
 }
+
+#[test]
+fn save_time_query_restores_its_destinations_and_marks_empty_slots() {
+    let program = Program::parse(
+        r#"*start
+dim ?0[3]
+savetime 2,?0[0],?0[1],?0[2],?0[3]
+mov %0,?0[0]
+mov %1,?0[1]
+mov %2,?0[2]
+mov %3,?0[3]
+savetime 3,%0,%1,%2,%3
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::SaveSlotTime(2));
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(restored.run(10, None, 100).unwrap(), Yield::SaveSlotTime(2));
+    assert_eq!(
+        restored
+            .run(10, Some(Input::SaveSlotTime(Some([2, 29, 23, 49]))), 100)
+            .unwrap(),
+        Yield::SaveSlotTime(3)
+    );
+    assert_eq!(
+        [
+            restored.number(0),
+            restored.number(1),
+            restored.number(2),
+            restored.number(3)
+        ],
+        [2, 29, 23, 49]
+    );
+    assert_eq!(
+        restored
+            .run(10, Some(Input::SaveSlotTime(None)), 100)
+            .unwrap(),
+        Yield::End
+    );
+    assert_eq!(
+        [
+            restored.number(0),
+            restored.number(1),
+            restored.number(2),
+            restored.number(3)
+        ],
+        [0, 29, 23, 49]
+    );
+}

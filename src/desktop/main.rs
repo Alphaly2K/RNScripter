@@ -166,6 +166,10 @@ fn run() -> HostResult<()> {
                     });
                     State::System
                 }
+                Yield::SaveSlotTime(slot) => {
+                    input = Some(Input::SaveSlotTime(saves.slot_time(usize::from(slot))));
+                    State::Budget
+                }
                 Yield::SaveSlotCaption(slot) => {
                     let caption = saves
                         .load_slot(usize::from(slot))

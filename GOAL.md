@@ -30,5 +30,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `btntime2` and `btime` with voice timing complete when the active voice ends. The existing timer applies if no voice plays. Native audio checks covered voice clips shorter and longer than the timer.
 - A BGM path can specify a repeat point in seconds. Timing is preserved in saves. Native checks verified WAV sample alignment and MIDI loop positions on macOS.
 - `dwaveload` decodes an idle channel before `dwaveplay` or `dwaveplayloop`. Saves restore idle preloads and restart loops. A native audio check removed the source after preloading and verified playback from memory.
+- `savetime` queries the host’s local modification time for a save slot. Native verification covered timezone conversion across midnight, a leap day, and an empty slot.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

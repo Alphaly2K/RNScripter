@@ -421,6 +421,8 @@ pub enum Input {
     FileExists(bool),
     SpriteSize([u32; 2]),
     SaveSlotExists(bool),
+    /// Local month, day, hour, and minute for the slot, if available.
+    SaveSlotTime(Option<[u8; 4]>),
     /// Zero-based index into the current choice list.
     Choose(usize),
     /// Script button ID, zero for a click outside, or negative one for cancel.
@@ -449,6 +451,8 @@ pub enum Yield<'a> {
     SaveSlotExists(u16),
     /// Read a slot caption and answer with `Vm::provide_save_caption`.
     SaveSlotCaption(u16),
+    /// Return the slot modification time with `Input::SaveSlotTime`.
+    SaveSlotTime(u16),
     /// Save or load the requested host slot. Resume with `Input::Advance` after writing or if loading fails.
     SaveSlot {
         slot: u16,
@@ -546,6 +550,10 @@ enum Pause {
         slot: u16,
         write: bool,
         caption: Option<String>,
+    },
+    SaveSlotTime {
+        slot: u16,
+        fields: [NumberTarget; 4],
     },
     SaveSlotCaption {
         slot: u16,
@@ -895,6 +903,7 @@ impl<'a> Vm<'a> {
                 slot: *slot,
                 write: *write,
             },
+            Some(Pause::SaveSlotTime { slot, .. }) => Yield::SaveSlotTime(*slot),
             Some(Pause::SaveSlotCaption { slot, .. }) => Yield::SaveSlotCaption(*slot),
             Some(Pause::SaveSlotExists { slot, .. }) => Yield::SaveSlotExists(*slot),
             Some(Pause::MovePointer(position)) => Yield::MovePointer(*position),
@@ -1303,6 +1312,16 @@ impl<'a> Vm<'a> {
                 self.write_number(*destination, i32::from(exists));
             }
 
+            (Some(Pause::SaveSlotTime { fields, .. }), Some(Input::SaveSlotTime(time))) => {
+                let fields = *fields;
+                if let Some(time) = time {
+                    for (field, number) in fields.into_iter().zip(time) {
+                        self.write_number(field, i32::from(number));
+                    }
+                } else {
+                    self.write_number(fields[0], 0);
+                }
+            }
             (
                 Some(Pause::SpriteSize {
                     sprite,
@@ -1777,6 +1796,21 @@ impl<'a> Vm<'a> {
                     write: name != "loadgame",
                     caption: args.get(1).map(|arg| self.string_expr(arg)).transpose()?,
                 });
+            }
+            "savetime" => {
+                count(&args, 5, 5)?;
+                let fields = [
+                    self.number_target(args[1])?,
+                    self.number_target(args[2])?,
+                    self.number_target(args[3])?,
+                    self.number_target(args[4])?,
+                ];
+                match u16::try_from(self.number_expr(args[0])?) {
+                    Ok(slot) if slot != 0 => {
+                        self.pause = Some(Pause::SaveSlotTime { slot, fields })
+                    }
+                    _ => self.write_number(fields[0], 0),
+                }
             }
             "getsavestr" => {
                 count(&args, 2, 2)?;
