@@ -153,7 +153,8 @@ impl Program {
                     Some(c)
                         if !c.is_ascii()
                             || c.is_ascii_digit()
-                            || matches!(c, '@' | '\\' | '%' | '$') =>
+                            || matches!(c, '@' | '\\' | '%' | '$')
+                            || (c == '(' && ruby_prefix(rest).is_some()) =>
                     {
                         program.text(line, rest, false);
                         break;
@@ -266,6 +267,16 @@ impl Program {
             },
         });
     }
+}
+
+pub(crate) fn ruby_prefix(text: &str) -> Option<(&str, &str, &str)> {
+    let text = text.strip_prefix('(')?;
+    let end = text.find(['(', ')', '\n', '@', '\\'])?;
+    if text.as_bytes()[end] != b')' {
+        return None;
+    }
+    let (base, reading) = text[..end].split_once('/')?;
+    (!base.is_empty() && !reading.is_empty()).then_some((base, reading, &text[end + 1..]))
 }
 
 pub(crate) fn command(raw: &str) -> (&str, &str) {

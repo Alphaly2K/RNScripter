@@ -423,3 +423,61 @@ fn text_hook_resumes_inline_dialogue_and_clears_pages_after_restore() {
     assert!(restored.scene().text.is_empty());
     assert!(restored.saving_allowed());
 }
+
+#[test]
+fn ruby_preserves_visible_readings_and_the_next_cursor_across_save() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,30,4,3,20,16,0,8,0,0,0,#ffffff,0,0,120,120
+rubyon 12,8,"reading.ttf"
+(字/あいう)文@/
+getcursorpos %0,%1
+br
+(漢/かん)@
+rubyoff
+(音/おと)@
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 100)
+        .unwrap();
+    assert_eq!(
+        restored.run(100, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!([restored.number(0), restored.number(1)], [66, 30]);
+    assert_eq!(
+        restored.run(100, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().text, "字文\n漢\n音");
+    let mut readings = Vec::new();
+    restored
+        .scene()
+        .position_dialogue(|glyph| {
+            if let Some(font) = glyph.font {
+                readings.push((glyph.character, glyph.origin, glyph.size, font.to_owned()));
+            }
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap();
+    let readings: Vec<_> = readings
+        .iter()
+        .map(|(ch, xy, size, font)| (*ch, *xy, *size, font.as_str()))
+        .collect();
+    assert_eq!(
+        readings,
+        [
+            ('あ', [10, 22], [12, 8], "reading.ttf"),
+            ('い', [22, 22], [12, 8], "reading.ttf"),
+            ('う', [34, 22], [12, 8], "reading.ttf"),
+            ('か', [10, 46], [12, 8], "reading.ttf"),
+            ('ん', [22, 46], [12, 8], "reading.ttf"),
+        ]
+    );
+}

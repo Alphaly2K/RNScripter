@@ -342,6 +342,21 @@ impl Vm<'_> {
         if state.script != self.program.digest {
             return Err(SaveError::WrongScript);
         }
+        let mut previous_end = 0;
+        for span in &state.scene.ruby_spans {
+            if span.start < previous_end
+                || span.start >= span.end
+                || span.reading.is_empty()
+                || state
+                    .scene
+                    .text
+                    .get(span.start..span.end)
+                    .is_none_or(|base| base.contains('\n'))
+            {
+                return Err(SaveError::InvalidState("invalid ruby annotation"));
+            }
+            previous_end = span.end;
+        }
         let eof = self.program.ops.len();
         if state.pc > eof || state.calls.iter().any(|&target| target > eof) {
             return Err(SaveError::InvalidState("instruction address out of range"));

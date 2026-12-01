@@ -78,16 +78,8 @@ impl Vm<'_> {
     }
 
     pub(super) fn text_cursor_position(&self) -> [i32; 2] {
-        let Some(window) = &self.scene.text_window else {
-            return self.scene.text_cursor;
-        };
-        window
-            .position_text(
-                &self.scene.text,
-                self.scene.text_cursor,
-                self.scene.text_direction,
-                |_, _| Ok::<(), std::convert::Infallible>(()),
-            )
+        self.scene
+            .position_dialogue(|_| Ok::<(), std::convert::Infallible>(()))
             .unwrap_or_else(|never| match never {})
     }
 }

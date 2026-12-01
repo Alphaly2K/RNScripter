@@ -40,10 +40,12 @@ pub struct Draw<'a, 'assets> {
     creator: &'a TextureCreator<WindowContext>,
     assets: &'a Assets<'assets>,
     images: HashMap<(String, Transparency, u16), Texture<'a>>,
-    glyphs: HashMap<(char, u16), Glyph<'a>>,
+    glyphs: HashMap<(char, u16, Option<usize>), Glyph<'a>>,
     text_images: HashMap<TextImageKey, Texture<'a>>,
     text_image_pixels: u32,
     font: Font,
+    ruby_fonts: Vec<Font>,
+    ruby_font_ids: HashMap<String, Option<usize>>,
     size: (u32, u32),
 }
 
@@ -92,6 +94,8 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             text_images: HashMap::new(),
             text_image_pixels: 0,
             font: Font::from_bytes(load_font(assets, font)?, FontSettings::default())?,
+            ruby_fonts: Vec::new(),
+            ruby_font_ids: HashMap::new(),
             size,
         })
     }
@@ -273,12 +277,19 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 shadow: window.shadow,
                 bold: window.bold,
             };
-            window.position_text(
-                &scene.text,
-                scene.text_cursor,
-                style.direction,
-                |ch, origin| self.draw_window_glyph(canvas, ch, origin, style),
-            )?;
+            scene.position_dialogue(|glyph| {
+                let font = glyph.font.and_then(|name| self.ruby_font_id(name));
+                self.draw_window_glyph(
+                    canvas,
+                    glyph.character,
+                    glyph.origin,
+                    WindowGlyphStyle {
+                        font_size: glyph.size.map(|size| size.clamp(1, 256)),
+                        ..style
+                    },
+                    font,
+                )
+            })?;
             return Ok(());
         }
         let panel = Rect::new(
@@ -314,8 +325,9 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             shadow,
             bold,
         }: WindowGlyphStyle,
+        font: Option<usize>,
     ) -> HostResult<()> {
-        let glyph = self.glyph(ch, font_size[1] as u16)?;
+        let glyph = self.glyph(ch, font_size[1] as u16, font)?;
         let Some(texture) = &mut glyph.texture else {
             return Ok(());
         };
@@ -481,7 +493,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 y = y.saturating_add(line_height);
                 continue;
             }
-            let glyph = self.glyph(ch, font)?;
+            let glyph = self.glyph(ch, font, None)?;
             let advance = ((glyph.metrics.advance_width * horizontal_scale).ceil() as i32)
                 .saturating_add(spacing)
                 .max(1);
@@ -524,14 +536,30 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         Ok(())
     }
 
-    fn glyph(&mut self, ch: char, size: u16) -> HostResult<&mut Glyph<'a>> {
-        if self.glyphs.len() >= 4096 && !self.glyphs.contains_key(&(ch, size)) {
+    fn ruby_font_id(&mut self, name: &str) -> Option<usize> {
+        if let Some(&id) = self.ruby_font_ids.get(name) {
+            return id;
+        }
+        let id = self.assets.read(name).ok().and_then(|bytes| {
+            let font = Font::from_bytes(bytes, FontSettings::default()).ok()?;
+            let id = self.ruby_fonts.len();
+            self.ruby_fonts.push(font);
+            Some(id)
+        });
+        self.ruby_font_ids.insert(name.to_owned(), id);
+        id
+    }
+
+    fn glyph(&mut self, ch: char, size: u16, font: Option<usize>) -> HostResult<&mut Glyph<'a>> {
+        let key = (ch, size, font);
+        if self.glyphs.len() >= 4096 && !self.glyphs.contains_key(&key) {
             self.glyphs.clear();
         }
-        match self.glyphs.entry((ch, size)) {
+        match self.glyphs.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => Ok(entry.into_mut()),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let (metrics, coverage) = self.font.rasterize(ch, f32::from(size));
+                let font = font.map_or(&self.font, |id| &self.ruby_fonts[id]);
+                let (metrics, coverage) = font.rasterize(ch, f32::from(size));
                 let texture = if metrics.width > 0 && metrics.height > 0 {
                     let pixels: Vec<_> = coverage
                         .iter()

@@ -14,14 +14,15 @@ pub use custom_choices::TextChoiceButton;
 
 pub use menu_bar::{MenuBarAction, MenuBarEntry, MenuWindowStyle};
 pub use save::SaveError;
-pub use text_layout::TextDirection;
+pub use text_layout::{DialogueGlyph, TextDirection};
+use text_layout::{RubySpan, RubyStyle};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
 use crate::image::{ImageSpec, ImageTransparency, TextImageSpec};
-use crate::script::{Op, Program, TextWait, command};
+use crate::script::{Op, Program, TextWait, command, ruby_prefix};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +161,10 @@ pub struct Scene {
     pub text_cursor: [i32; 2],
     #[serde(default)]
     pub text_direction: TextDirection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ruby_style: Option<RubyStyle>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ruby_spans: Vec<RubySpan>,
     pub effect: Option<Effect>,
     pub shake: Option<Shake>,
     pub button_atlas: Option<String>,
@@ -189,6 +194,8 @@ impl Default for Scene {
             window_effect: None,
             text_cursor: [0, 0],
             text_direction: TextDirection::Horizontal,
+            ruby_style: None,
+            ruby_spans: Vec::new(),
             effect: None,
             shake: None,
             button_atlas: None,
@@ -574,11 +581,17 @@ impl<'a> Vm<'a> {
 
     fn show_text(&mut self, text: &str, wait: TextWait, literal: bool) -> Exec {
         self.scene.text_window_visible = true;
-        if literal || !text.contains(['%', '$']) {
+        let expanded;
+        let text = if literal || !text.contains(['%', '$']) {
+            text
+        } else {
+            expanded = self.expand_text(text)?;
+            &expanded
+        };
+        if literal && self.scene.ruby_style.is_none() {
             self.scene.text.push_str(text);
         } else {
-            let expanded = self.expand_text(text)?;
-            self.scene.text.push_str(&expanded);
+            self.append_annotated_text(text);
         }
         let wait = if self.linepage && wait == TextWait::None && !text.is_empty() {
             TextWait::Page
@@ -601,6 +614,30 @@ impl<'a> Vm<'a> {
             }
         }
         Ok(())
+    }
+
+    fn append_annotated_text(&mut self, mut text: &str) {
+        while let Some(start) = text.find('(') {
+            self.scene.text.push_str(&text[..start]);
+            text = &text[start..];
+            if let Some((base, reading, remaining)) = ruby_prefix(text) {
+                let start = self.scene.text.len();
+                self.scene.text.push_str(base);
+                if let Some(style) = &self.scene.ruby_style {
+                    self.scene.ruby_spans.push(RubySpan {
+                        start,
+                        end: self.scene.text.len(),
+                        reading: reading.to_owned(),
+                        style: style.clone(),
+                    });
+                }
+                text = remaining;
+            } else {
+                self.scene.text.push('(');
+                text = &text[1..];
+            }
+        }
+        self.scene.text.push_str(text);
     }
 
     fn expand_text(&self, mut remaining: &str) -> Exec<String> {
@@ -789,6 +826,7 @@ impl<'a> Vm<'a> {
 
     fn clear_text(&mut self) {
         self.scene.text.clear();
+        self.scene.ruby_spans.clear();
         self.scene.text_cursor = self.text_start_cursor();
     }
 
@@ -1281,6 +1319,21 @@ impl<'a> Vm<'a> {
             "textshow" | "texthide" => {
                 count(&args, 0, 0)?;
                 self.scene.text_window_visible = name == "textshow";
+            }
+            "rubyon" => {
+                let mut style = RubyStyle::default();
+                if !args.is_empty() {
+                    count(&args, 2, 3)?;
+                    style.size = [self.number_expr(args[0])?, self.number_expr(args[1])?];
+                    if let Some(font) = args.get(2) {
+                        style.font = Some(self.string_expr(font)?).filter(|name| !name.is_empty());
+                    }
+                }
+                self.scene.ruby_style = Some(style);
+            }
+            "rubyoff" => {
+                count(&args, 0, 0)?;
+                self.scene.ruby_style = None;
             }
             "tateyoko" => {
                 count(&args, 1, 1)?;
