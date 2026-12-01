@@ -1888,3 +1888,53 @@ return
         assert!(restored.lookback_pages().any(|page| page == "\n文。"));
     }
 }
+
+#[test]
+fn clickstr_and_text_hooks_resume_after_real_waits_when_explicit_waits_are_escaped() {
+    let program = Program::parse(
+        r#"*define
+pretextgosub *before
+textgosub *hook
+clickstr "。",0
+game
+*start
+[名前_@]文。_@次_\章@続
+end
+*before
+gettag $8
+inc %8
+return
+*hook
+inc %9
+ispage %10
+textbtnwait %1
+texec
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.scene().text, "文。");
+    assert_eq!((vm.number(8), vm.number(9), vm.number(10)), (1, 1, 0));
+    assert_eq!(vm.string(8), "名前_@");
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 0)
+        .unwrap();
+    assert_eq!(
+        restored.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(restored.scene().text, "文。次章");
+    assert_eq!(
+        (restored.number(8), restored.number(9), restored.number(10)),
+        (1, 2, 0)
+    );
+    assert_eq!(
+        restored.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(restored.scene().text, "文。次章続\n");
+}

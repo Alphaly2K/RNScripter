@@ -58,6 +58,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `jumpf` continues after the next `~` marker. `jumpb` returns to the last marker reached in normal execution, including after loading a save.
 - `cmp` returns the ordering of the two strings in the script’s byte encoding.
 - `clickstr` pauses after configured punctuation and starts a new page near the end of the dialogue grid. Adjacent marks share one pause. Explicit waits take precedence, and `_` suppresses a configured mark’s pause. Saves preserve the unread dialogue through timed reveals and script callbacks.
+- `_@` and `_\` suppress explicit dialogue waits and leave the rest of the line intact. Text callbacks resume after the next actual wait. Save slots written before this change use the previous interpretation for scripts that contain these escapes.
 - String operands can join literals, variables, and aliases with `+`. Tests cover assignments, comparisons, dynamic labels, and file log checks, including continuation after loading a save.
 - `if` and `notif` accept `|` or `||` for alternatives. `notif` negates each comparison before combining the results, and conjunctions stop at the first failed comparison. The terminal host ran a script that exercised both behaviors.
 - Verify MIDI playback on additional platforms.

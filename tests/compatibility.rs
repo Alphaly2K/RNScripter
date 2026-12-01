@@ -941,3 +941,33 @@ end
         assert_eq!(restored.scene().text, "あ？！次。は。後!終\n次!行\n");
     }
 }
+
+#[test]
+fn explicit_wait_escapes_preserve_text_and_variable_boundaries_in_both_encodings() {
+    use rnscripter::{ScriptEncoding, ScriptFormat};
+
+    for (encoding, formatted) in [
+        (ScriptEncoding::Utf8, "7"),
+        (ScriptEncoding::ShiftJis, "７"),
+    ] {
+        let source = r#"*start
+numalias slot_,2
+mov %2,7
+_@ソ_\続
+`left_@center_\right_keep
+前%2_@3%slot_@後
+end
+"#;
+        let bytes = match encoding {
+            ScriptEncoding::Utf8 => source.as_bytes().to_vec(),
+            ScriptEncoding::ShiftJis => encoding_rs::SHIFT_JIS.encode(source).0.into_owned(),
+        };
+        let program = Program::from_bytes(&bytes, ScriptFormat::Plain, encoding).unwrap();
+        let mut vm = Vm::new(&program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+        let prefix = format!("ソ続\nleftcenterright_keep\n前{formatted}3{formatted}");
+        assert_eq!(vm.scene().text, prefix);
+        assert_eq!(vm.run(0, Some(Input::Advance), 100).unwrap(), Yield::End);
+        assert_eq!(vm.scene().text, format!("{prefix}後\n"));
+    }
+}

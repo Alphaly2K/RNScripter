@@ -44,7 +44,7 @@ use std::sync::Arc;
 use crate::image::{ImageSpec, ImageTransparency, TextImageSpec};
 use crate::script::{
     Op, Program, ScriptEncoding, TextWait, command, dialogue_assignment_prefix,
-    dialogue_tag_prefix, ruby_prefix,
+    dialogue_tag_prefix, dialogue_variable_length, explicit_wait_escape, ruby_prefix,
 };
 use serde::{Deserialize, Serialize};
 
@@ -643,18 +643,57 @@ impl ForLoop {
 }
 
 #[derive(Clone)]
-enum ProgramHandle<'a> {
+enum ProgramSource<'a> {
     Borrowed(&'a Program),
     Owned(Arc<Program>),
+}
+
+#[derive(Clone)]
+struct ProgramHandle<'a> {
+    source: ProgramSource<'a>,
+    legacy_waits: bool,
+}
+
+impl<'a> ProgramHandle<'a> {
+    fn new(source: ProgramSource<'a>) -> Self {
+        Self {
+            source,
+            legacy_waits: false,
+        }
+    }
+
+    fn root(&self) -> &Program {
+        match &self.source {
+            ProgramSource::Borrowed(program) => program,
+            ProgramSource::Owned(program) => program,
+        }
+    }
+
+    fn for_save(&self, wait_escapes: bool) -> Option<Self> {
+        let program = self.root();
+        let legacy_waits = program.has_wait_escapes != wait_escapes;
+        if legacy_waits && (wait_escapes || program.legacy_wait_layout.is_none()) {
+            return None;
+        }
+        Some(Self {
+            source: self.source.clone(),
+            legacy_waits,
+        })
+    }
 }
 
 impl Deref for ProgramHandle<'_> {
     type Target = Program;
 
     fn deref(&self) -> &Program {
-        match self {
-            Self::Borrowed(program) => program,
-            Self::Owned(program) => program,
+        let program = self.root();
+        if self.legacy_waits {
+            program
+                .legacy_wait_layout
+                .as_deref()
+                .expect("validated legacy instructions")
+        } else {
+            program
         }
     }
 }
@@ -778,12 +817,15 @@ impl<'a> Vm<'a> {
 
     /// Start the script with randomness supplied by the host.
     pub fn with_seed(program: &'a Program, seed: u64) -> Self {
-        Self::with_program(ProgramHandle::Borrowed(program), seed)
+        Self::with_program(ProgramHandle::new(ProgramSource::Borrowed(program)), seed)
     }
 
     /// Create a VM that owns the script and uses a fixed seed for reproducible runs.
     pub fn from_owned(program: Program) -> Self {
-        Self::with_program(ProgramHandle::Owned(Arc::new(program)), 0)
+        Self::with_program(
+            ProgramHandle::new(ProgramSource::Owned(Arc::new(program))),
+            0,
+        )
     }
 
     fn with_program(program: ProgramHandle<'a>, seed: u64) -> Self {
@@ -1322,12 +1364,17 @@ impl<'a> Vm<'a> {
     }
 
     fn append_text(&mut self, text: &str, literal: bool) {
-        if !literal {
-            self.append_dialogue(text);
-        } else if self.scene.ruby_style.is_some() {
-            self.append_annotated_text(text);
+        let text = if self.program.legacy_waits {
+            Cow::Borrowed(text)
         } else {
-            self.scene.text.push_str(text);
+            remove_wait_escapes(text)
+        };
+        if !literal {
+            self.append_dialogue(&text);
+        } else if self.scene.ruby_style.is_some() {
+            self.append_annotated_text(&text);
+        } else {
+            self.scene.text.push_str(&text);
         }
     }
 
@@ -1348,9 +1395,9 @@ impl<'a> Vm<'a> {
 
     fn expand_dialogue_segment(&mut self, text: &str) -> Exec {
         if text.contains(['%', '$']) {
-            self.append_dialogue(&self.expand_text(text)?);
+            self.append_text(&self.expand_text(text)?, false);
         } else {
-            self.append_dialogue(text);
+            self.append_text(text, false);
         }
         Ok(())
     }
@@ -1412,11 +1459,7 @@ impl<'a> Vm<'a> {
             remaining = &remaining[index..];
             let sigil = char::from(remaining.as_bytes()[0]);
             let name = &remaining[1..];
-            let len = if name.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                name.bytes().take_while(u8::is_ascii_digit).count()
-            } else {
-                name.bytes().take_while(|&byte| ident_byte(byte)).count()
-            };
+            let len = dialogue_variable_length(name);
             if len == 0 {
                 expanded.push(sigil);
                 remaining = name;
@@ -4146,6 +4189,25 @@ impl<'a> Vm<'a> {
             }
         }
     }
+}
+
+fn remove_wait_escapes(text: &str) -> Cow<'_, str> {
+    let mut escapes = text.match_indices(['@', '\\']).filter_map(|(index, _)| {
+        index
+            .checked_sub(1)
+            .filter(|&start| text.as_bytes()[start] == b'_')
+    });
+    let Some(first) = escapes.next() else {
+        return Cow::Borrowed(text);
+    };
+    let mut clean = String::from(&text[..first]);
+    let mut start = first + 2;
+    for escape in escapes {
+        clean.push_str(&text[start..escape]);
+        start = escape + 2;
+    }
+    clean.push_str(&text[start..]);
+    Cow::Owned(clean)
 }
 
 fn script_bytes(text: &str, encoding: ScriptEncoding) -> Exec<Cow<'_, [u8]>> {

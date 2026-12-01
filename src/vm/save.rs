@@ -159,6 +159,8 @@ pub(super) struct LoadReturn {
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Snapshot {
     script: [u8; 32],
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    wait_escapes: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     slot_caption: Option<String>,
     pc: usize,
@@ -766,6 +768,7 @@ impl Vm<'_> {
         }
         let mut state = Snapshot {
             script: self.program.digest,
+            wait_escapes: self.program.has_wait_escapes,
             slot_caption: self.pending_save_caption(),
             pc: self.pc,
             last_jump_marker: self.last_jump_marker,
@@ -879,6 +882,12 @@ impl Vm<'_> {
         if state.script != self.program.digest {
             return Err(SaveError::WrongScript);
         }
+        let program = self
+            .program
+            .for_save(state.wait_escapes)
+            .ok_or(SaveError::InvalidState(
+                "incompatible dialogue instructions",
+            ))?;
         if (!state.file_log_enabled && !state.pending_image_reads.is_empty())
             || state.pending_image_reads.iter().any(String::is_empty)
         {
@@ -888,6 +897,7 @@ impl Vm<'_> {
             state.saving_allowed
                 || !checkpoint.saving_allowed
                 || checkpoint.script != state.script
+                || checkpoint.wait_escapes != state.wait_escapes
                 || checkpoint.save_checkpoint.is_some()
         }) {
             return Err(SaveError::InvalidState("invalid save checkpoint"));
@@ -931,7 +941,7 @@ impl Vm<'_> {
                 "invalid dialogue translation range",
             ));
         }
-        let eof = self.program.ops.len();
+        let eof = program.ops.len();
         if state.pc > eof || state.calls.iter().any(|&target| target > eof) {
             return Err(SaveError::InvalidState("instruction address out of range"));
         }
@@ -943,10 +953,7 @@ impl Vm<'_> {
             };
             address != Some(deferred.address)
                 || !matches!(
-                    self.program
-                        .ops
-                        .get(deferred.address)
-                        .map(|located| &located.op),
+                    program.ops.get(deferred.address).map(|located| &located.op),
                     Some(Op::Text { .. })
                 )
         }) {
@@ -954,7 +961,7 @@ impl Vm<'_> {
         }
         if state.last_jump_marker.is_some_and(|marker| {
             !matches!(
-                self.program.ops.get(marker).map(|located| &located.op),
+                program.ops.get(marker).map(|located| &located.op),
                 Some(Op::JumpMarker)
             )
         }) {
@@ -967,7 +974,7 @@ impl Vm<'_> {
             || state.pretext_depth.is_some_and(|depth| {
                 depth == 0
                     || depth > state.calls.len()
-                    || Self::pretext_line(&self.program, state.calls[depth - 1]).is_none()
+                    || Self::pretext_line(&program, state.calls[depth - 1]).is_none()
             })
         {
             return Err(SaveError::InvalidState("invalid pretext callback"));
@@ -1077,6 +1084,7 @@ impl Vm<'_> {
             state.numbers.append(&mut self.numbers.split_off(&start));
             state.strings.append(&mut self.strings.split_off(&start));
         }
+        self.program = program;
         self.pc = state.pc;
         self.last_jump_marker = state.last_jump_marker;
         self.calls = state.calls;
@@ -1368,4 +1376,51 @@ fn decode<T: serde::de::DeserializeOwned>(magic: &[u8], data: &[u8]) -> Result<T
         return Err(SaveError::UnsupportedVersion(version));
     }
     serde_json::from_slice(body).map_err(SaveError::Format)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loading_an_older_slot_uses_the_addresses_it_was_saved_with() {
+        let program = Program::parse(
+            "*define\nloadgosub *loaded\ngame\n*start\n`left_@right\nclick\nmov %0,42\nend\n*loaded\ninc %1\nreturn\n",
+        )
+        .unwrap();
+        let earlier_slot = {
+            let legacy = program.legacy_wait_layout.as_deref().unwrap();
+            let mut earlier = Vm::new(legacy);
+            assert_eq!(earlier.run(0, None, 100).unwrap(), Yield::Advance);
+            assert_eq!(earlier.scene().text, "left_");
+            earlier.save_state().unwrap()
+        };
+
+        let mut vm = Vm::from_owned(program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+        assert_eq!(vm.scene().text, "leftright\n");
+        let current_slot = vm.save_state().unwrap();
+
+        vm.load_game_at(&earlier_slot, 0).unwrap();
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+        assert_eq!(vm.number(1), 1);
+        assert_eq!(
+            vm.run(0, Some(Input::Advance), 100).unwrap(),
+            Yield::Advance
+        );
+        assert_eq!(vm.scene().text, "left_right\n");
+        assert_eq!(vm.run(0, Some(Input::Advance), 100).unwrap(), Yield::End);
+        assert_eq!(vm.number(0), 42);
+
+        vm.reset_game().unwrap();
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+        assert_eq!(vm.scene().text, "left_");
+
+        vm.load_game_at(&current_slot, 0).unwrap();
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+        assert_eq!(vm.scene().text, "leftright\n");
+        assert_eq!(vm.number(1), 1);
+        assert_eq!(vm.run(0, Some(Input::Advance), 100).unwrap(), Yield::End);
+        assert_eq!(vm.number(0), 42);
+    }
 }

@@ -46,6 +46,8 @@ pub struct Program {
     pub(crate) ops: Vec<Located>,
     pub(crate) labels: HashMap<String, usize>,
     pub(crate) source_line_count: usize,
+    pub(crate) has_wait_escapes: bool,
+    pub(crate) legacy_wait_layout: Option<Box<Program>>,
     screen_size: (u32, u32),
     pub(crate) digest: [u8; 32],
     pub(crate) global_start: u16,
@@ -114,6 +116,9 @@ impl Program {
         })?;
         let mut program = Self::parse(&text)?;
         program.encoding = encoding;
+        if let Some(legacy) = &mut program.legacy_wait_layout {
+            legacy.encoding = encoding;
+        }
         Ok(program)
     }
 
@@ -123,6 +128,15 @@ impl Program {
     }
 
     pub fn parse(source: &str) -> Result<Self, ScriptError> {
+        let mut program = Self::compile(source, true)?;
+        if program.has_wait_escapes {
+            // Save slots written before wait escapes use the earlier instruction offsets.
+            program.legacy_wait_layout = Self::compile(source, false).ok().map(Box::new);
+        }
+        Ok(program)
+    }
+
+    fn compile(source: &str, wait_escapes: bool) -> Result<Self, ScriptError> {
         let digest = Sha256::digest(source.as_bytes()).into();
         let source = source.trim_start_matches('\u{feff}');
         let screen_size = source
@@ -154,6 +168,8 @@ impl Program {
             ops: Vec::new(),
             labels: HashMap::new(),
             source_line_count: source.lines().count(),
+            has_wait_escapes: false,
+            legacy_wait_layout: None,
             screen_size,
             digest,
             global_start,
@@ -189,23 +205,30 @@ impl Program {
                     }
                     Some('`') => {
                         let text = &rest[1..];
-                        program.text(line, text, true, wide_tags);
+                        program.text(line, text, true, wide_tags, wait_escapes);
                         break;
                     }
                     Some('>') if english => {
-                        program.text(line, &rest[1..].replace('\t', ""), true, wide_tags);
+                        program.text(
+                            line,
+                            &rest[1..].replace('\t', ""),
+                            true,
+                            wide_tags,
+                            wait_escapes,
+                        );
                         break;
                     }
                     Some(c)
                         if !c.is_ascii()
                             || c.is_ascii_digit()
                             || matches!(c, '@' | '\\' | '%' | '$')
+                            || (wait_escapes && explicit_wait_escape(rest))
                             || (c == '[' && dialogue_tag_prefix(rest, wide_tags).is_some())
                             || (c == '(' && ruby_prefix(rest).is_some())
                             || (c == '<' && text_button_prefix(rest).is_some())
                             || (c == '{' && dialogue_assignment_prefix(rest).is_some()) =>
                     {
-                        program.text(line, rest, false, wide_tags);
+                        program.text(line, rest, false, wide_tags, wait_escapes);
                         break;
                     }
                     Some(_) => {
@@ -312,15 +335,26 @@ impl Program {
         Ok((name, remaining))
     }
 
-    fn text(&mut self, line: usize, mut text: &str, literal: bool, wide_tags: bool) {
+    fn text(
+        &mut self,
+        line: usize,
+        mut text: &str,
+        literal: bool,
+        wide_tags: bool,
+        wait_escapes: bool,
+    ) {
         let mut starts_line = true;
         let mut offset = if literal {
             0
         } else {
             dialogue_tag_prefix(text, wide_tags).map_or(0, |(_, tail)| text.len() - tail.len())
         };
-        while let Some(index) = dialogue_wait_index(&text[offset..], literal) {
-            let index = offset + index;
+        loop {
+            let (index, escaped) = dialogue_wait_index(&text[offset..], literal, wait_escapes);
+            self.has_wait_escapes |= escaped;
+            let Some(index) = index.map(|index| index + offset) else {
+                break;
+            };
             let wait = if text.as_bytes()[index] == b'@' {
                 TextWait::Click
             } else {
@@ -387,20 +421,41 @@ pub(crate) fn dialogue_tag_prefix(text: &str, wide_tags: bool) -> Option<(&str, 
     }
 }
 
-fn dialogue_wait_index(text: &str, literal: bool) -> Option<usize> {
-    if literal {
-        return text.find(['@', '\\']);
+pub(crate) fn explicit_wait_escape(text: &str) -> bool {
+    matches!(text.as_bytes(), [b'_', b'@' | b'\\', ..])
+}
+
+pub(crate) fn dialogue_variable_length(name: &str) -> usize {
+    if name.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        name.bytes().take_while(u8::is_ascii_digit).count()
+    } else {
+        name.bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+            .count()
     }
+}
+
+fn dialogue_wait_index(text: &str, literal: bool, wait_escapes: bool) -> (Option<usize>, bool) {
     let mut offset = 0;
-    while let Some(index) = text[offset..].find(['@', '\\', '{']) {
+    let mut escaped = false;
+    while let Some(index) = text[offset..].find(['@', '\\', '_', '{', '$', '%']) {
         let index = offset + index;
-        if text.as_bytes()[index] != b'{' {
-            return Some(index);
-        }
-        offset = dialogue_assignment_prefix(&text[index..])
-            .map_or(index + 1, |(_, tail)| text.len() - tail.len());
+        let tail = &text[index..];
+        offset = match tail.as_bytes()[0] {
+            b'@' | b'\\' => return (Some(index), escaped),
+            b'_' if wait_escapes && explicit_wait_escape(tail) => {
+                escaped = true;
+                index + 2
+            }
+            b'$' | b'%' if wait_escapes && !literal => {
+                index + 1 + dialogue_variable_length(&tail[1..])
+            }
+            b'{' if !literal => dialogue_assignment_prefix(tail)
+                .map_or(index + 1, |(_, tail)| text.len() - tail.len()),
+            _ => index + 1,
+        };
     }
-    None
+    (None, escaped)
 }
 
 pub(crate) fn dialogue_assignment_prefix(text: &str) -> Option<(&str, &str)> {
@@ -417,7 +472,7 @@ pub(crate) fn dialogue_assignment_prefix(text: &str) -> Option<(&str, &str)> {
 
 pub(crate) fn ruby_prefix(text: &str) -> Option<(&str, &str, &str)> {
     let text = text.strip_prefix('(')?;
-    let end = text.find(['(', ')', '\n', '@', '\\'])?;
+    let end = dialogue_markup_end(text, ['(', ')', '\n', '@', '\\'])?;
     if text.as_bytes()[end] != b')' {
         return None;
     }
@@ -427,7 +482,7 @@ pub(crate) fn ruby_prefix(text: &str) -> Option<(&str, &str, &str)> {
 
 pub(crate) fn text_button_prefix(text: &str) -> Option<(Option<i32>, &str, &str)> {
     let text = text.strip_prefix('<')?;
-    let end = text.find(['<', '>', '\n', '@', '\\'])?;
+    let end = dialogue_markup_end(text, ['<', '>', '\n', '@', '\\'])?;
     if text.as_bytes()[end] != b'>' {
         return None;
     }
@@ -440,6 +495,14 @@ pub(crate) fn text_button_prefix(text: &str) -> Option<(Option<i32>, &str, &str)
     };
     let caption = &field[digits..];
     (!caption.is_empty()).then_some((id, caption, &text[end + 1..]))
+}
+
+fn dialogue_markup_end(text: &str, delimiters: [char; 5]) -> Option<usize> {
+    text.match_indices(delimiters)
+        .find(|&(index, mark)| {
+            !matches!(mark, "@" | "\\") || index == 0 || text.as_bytes()[index - 1] != b'_'
+        })
+        .map(|(index, _)| index)
 }
 
 pub(crate) fn command(raw: &str) -> (&str, &str) {

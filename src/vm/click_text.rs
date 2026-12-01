@@ -27,12 +27,16 @@ impl ClickText {
         literal: bool,
         ruby: bool,
         explicit_wait: bool,
+        legacy_waits: bool,
     ) -> (String, Option<&'a str>) {
         let mut head = String::new();
         while let Some(ch) = text.chars().next() {
             let original = text;
             text = &text[ch.len_utf8()..];
-            if (ruby && ch == '(' || !literal && ch == '<')
+            if !legacy_waits && explicit_wait_escape(original) {
+                head.push_str(&original[..2]);
+                text = &original[2..];
+            } else if (ruby && ch == '(' || !literal && ch == '<')
                 && let Some(tail) = if ch == '(' {
                     ruby_prefix(original).map(|(_, _, tail)| tail)
                 } else {
@@ -98,6 +102,7 @@ impl Vm<'_> {
                 literal,
                 self.scene.ruby_style.is_some() || !literal,
                 explicit_wait,
+                self.program.legacy_waits,
             );
             self.append_text(&head, literal);
             if let Some(tail) = tail {
