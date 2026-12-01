@@ -5,6 +5,7 @@ mod arrays;
 mod buttons;
 mod csv;
 mod custom_choices;
+mod dialogue_log;
 mod menu_bar;
 mod save;
 mod text_buttons;
@@ -17,6 +18,7 @@ use buttons::{ButtonKeys, SpriteControl};
 use csv::CsvFile;
 use custom_choices::CustomChoice;
 pub use custom_choices::TextChoiceButton;
+use dialogue_log::DialogueLog;
 
 pub use menu_bar::{
     MenuBarAction, MenuBarEntry, MenuSelectColors, MenuSound, MenuWindowStyle, SaveMenu, TextSpeed,
@@ -634,6 +636,7 @@ pub struct Vm<'a> {
     pretext_hook: Option<usize>,
     pretext_depth: Option<usize>,
     dialogue_continued: bool,
+    dialogue_log: DialogueLog,
     load_hook: Option<usize>,
     load_return: Option<LoadReturn>,
     text_waits: BTreeMap<usize, bool>,
@@ -748,6 +751,7 @@ impl<'a> Vm<'a> {
             pretext_hook: None,
             pretext_depth: None,
             dialogue_continued: false,
+            dialogue_log: DialogueLog::default(),
             load_hook: None,
             load_return: None,
             text_waits: BTreeMap::new(),
@@ -946,7 +950,10 @@ impl<'a> Vm<'a> {
                         && *starts_line
                         && !self.dialogue_continued
                         && self.pretext_depth.is_none()
+                        && (!self.dialogue_log.pagetag || self.dialogue_log.tag.is_none())
                     {
+                        let tag = dialogue_tag_prefix(text).map_or("", |(tag, _)| tag);
+                        self.dialogue_log.tag = Some(tag.to_owned());
                         self.calls.push(self.pc);
                         self.pretext_depth = Some(self.calls.len());
                         self.pc = target;
@@ -1501,7 +1508,7 @@ impl<'a> Vm<'a> {
                     self.dialogue_characters = 0;
                 }
                 if *clear_page {
-                    self.clear_text();
+                    self.advance_page();
                 }
             }
             (
@@ -1527,7 +1534,7 @@ impl<'a> Vm<'a> {
                         self.write_number(slot, target as i32);
                     }
                 }
-                self.clear_text();
+                self.advance_page();
             }
             (
                 Some(Pause::Button {
@@ -1682,7 +1689,14 @@ impl<'a> Vm<'a> {
             .is_some_and(|(_, page)| *page)
     }
 
+    fn advance_page(&mut self) {
+        self.dialogue_log
+            .advance(std::mem::take(&mut self.scene.text));
+        self.clear_text();
+    }
+
     fn clear_text(&mut self) {
+        self.dialogue_log.tag = None;
         self.dialogue_continued = false;
         self.scene.text.clear();
         self.dialogue_characters = 0;
@@ -1759,6 +1773,7 @@ impl<'a> Vm<'a> {
         self.button_keys = ButtonKeys::default();
         self.last_button_wait_ms = 0;
         self.return_value = 0;
+        self.dialogue_log.clear();
         self.lookback_flush_pending = true;
         self.audio
             .retain(|event| matches!(event, AudioEvent::Volume { .. }));
@@ -1932,6 +1947,10 @@ impl<'a> Vm<'a> {
                 let tag = dialogue_tag_prefix(text).map_or("", |(tag, _)| tag);
                 self.assign_fields(&args, tag.split('/'))?;
             }
+            "pagetag" => {
+                count(&args, 0, 0)?;
+                self.dialogue_log.pagetag = true;
+            }
             "ispage" => {
                 count(&args, 1, 1)?;
                 let destination = self.number_target(args[0])?;
@@ -1940,7 +1959,7 @@ impl<'a> Vm<'a> {
             "texec" => {
                 count(&args, 0, 0)?;
                 if self.text_hook_is_page() {
-                    self.clear_text();
+                    self.advance_page();
                 }
                 self.saving_allowed = true;
                 self.save_checkpoint = None;
@@ -2037,8 +2056,16 @@ impl<'a> Vm<'a> {
                     self.saving_allowed = false;
                 }
             }
+            "maxkaisoupage" => {
+                count(&args, 1, 1)?;
+                let limit = usize::try_from(self.number_expr(args[0])?)
+                    .map_err(|_| "maxkaisoupage requires a nonnegative page count")?;
+                self.dialogue_log.set_limit(limit);
+            }
             "lookbackflush" => {
                 count(&args, 0, 0)?;
+                self.dialogue_log.clear();
+                self.clear_text();
                 self.lookback_flush_pending = true;
             }
             "systemcall" => {
@@ -2321,12 +2348,29 @@ impl<'a> Vm<'a> {
                 let text = self.scene.visible_text().replace('\n', "");
                 self.strings.insert(destination, text);
             }
+            "getlog" | "getlogtext" | "gettaglog" => {
+                count(&args, 2, 2)?;
+                let destination = self.slot(args[0], '$')?;
+                let previous = self.number_expr(args[1])?.max(0) as usize;
+                let text = match name {
+                    "gettaglog" => self.dialogue_log.tag(previous),
+                    _ if previous == 0 => self.scene.visible_text(),
+                    _ => self.dialogue_log.text(previous),
+                };
+                let text = if name == "getlogtext" {
+                    text.replace('\n', "")
+                } else {
+                    text.to_owned()
+                };
+                self.strings.insert(destination, text);
+            }
             "br" | "textclear" => {
                 count(&args, 0, 0)?;
                 if name == "br" {
                     self.scene.text.push('\n');
+                    self.dialogue_continued = false;
                 } else {
-                    self.clear_text();
+                    self.advance_page();
                 }
             }
             "select" | "selgosub" | "selnum" => {
@@ -2411,7 +2455,7 @@ impl<'a> Vm<'a> {
                 self.custom_choices.clear();
                 self.choice_buttons.clear();
                 self.scene.choice_buttons.clear();
-                self.clear_text();
+                self.advance_page();
             }
             "movemousecursor" => {
                 count(&args, 2, 2)?;
@@ -2629,6 +2673,7 @@ impl<'a> Vm<'a> {
             "setwindow" | "setwindow3" => {
                 self.set_window(&args)?;
                 if name == "setwindow" {
+                    self.dialogue_log.clear();
                     self.lookback_flush_pending = true;
                 }
             }

@@ -247,6 +247,75 @@ end
 }
 
 #[test]
+fn page_tag_history_restores_the_current_tag_and_eviction_order() {
+    let program = Program::parse(
+        r#"*define
+pretextgosub *before
+pagetag
+maxkaisoupage 1
+game
+*start
+[花子/01]一行目
+[次郎/02]二行目\
+[太郎/03]その次
+同じ頁\
+[桜/04]現在@
+gettaglog $1,0
+gettaglog $2,1
+gettaglog $3,2
+getlog $4,1
+getlogtext $5,1
+click
+lookbackflush
+gettaglog $6,1
+getlog $7,0
+end
+*before
+ inc %0
+ saveon
+ return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().visible_text(), "一行目\n二行目");
+    assert_eq!(vm.number(0), 1);
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().visible_text(), "その次\n同じ頁");
+    assert_eq!(vm.number(0), 2);
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().visible_text(), "現在");
+    assert_eq!(vm.number(0), 3);
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(
+        restored.run(10, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.string(1), "桜/04");
+    assert_eq!(restored.string(2), "太郎/03");
+    assert_eq!(restored.string(3), "");
+    assert_eq!(restored.string(4), "その次\n同じ頁");
+    assert_eq!(restored.string(5), "その次同じ頁");
+    assert_eq!(
+        restored.run(10, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(restored.string(6), "");
+    assert_eq!(restored.string(7), "");
+}
+
+#[test]
 fn setwindow3_keeps_lookback_while_resetting_the_current_page() {
     let program = Program::parse(
         r#"*start
