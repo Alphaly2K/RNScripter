@@ -13,7 +13,8 @@ serde_json = "1"
 sha2 = "0.10"
 
 [features]
-desktop = ["dep:chrono", "dep:sdl2", "dep:fontdb", "dep:fontdue", "dep:image", "dep:symphonia"]
+image-decoding = ["dep:image"]
+desktop = ["dep:chrono", "dep:sdl2", "dep:fontdb", "dep:fontdue", "image-decoding", "dep:symphonia"]
 
 [dependencies.chrono]
 version = "0.4.45"

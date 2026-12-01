@@ -5,12 +5,16 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "image-decoding")]
+mod decode_image;
 mod image;
 mod nsa;
 mod script;
 mod script_bundle;
 mod vm;
 
+#[cfg(feature = "image-decoding")]
+pub use decode_image::decode_image;
 pub use image::{ImageSpec, ImageTransparency, TextImageSpec};
 pub use nsa::{Ns2Archive, NsaArchive, NsaError, SarArchive};
 pub use script::{Program, ScriptEncoding, ScriptError, ScriptFormat, TextWait};
