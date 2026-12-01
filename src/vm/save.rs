@@ -106,6 +106,8 @@ struct Snapshot {
     text_waits: BTreeMap<usize, bool>,
     #[serde(default)]
     linepage: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    autoclick_ms: Option<u32>,
     #[serde(default = "default_saving_allowed")]
     saving_allowed: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -193,6 +195,8 @@ struct Globals {
 enum SavedPause {
     Advance {
         clear_page: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remaining_ms: Option<u64>,
     },
     Choice {
         options: Vec<String>,
@@ -207,6 +211,8 @@ enum SavedPause {
         remaining_ms: Option<u64>,
         #[serde(default)]
         elapsed_ms: u64,
+        #[serde(default)]
+        timeout_advances_text: bool,
         #[serde(default)]
         text_wait: bool,
     },
@@ -229,8 +235,12 @@ enum SavedPause {
 impl SavedPause {
     fn capture(pause: &Pause, now_ms: u64) -> Self {
         match pause {
-            Pause::Advance { clear_page } => Self::Advance {
+            Pause::Advance {
+                clear_page,
+                deadline_ms,
+            } => Self::Advance {
                 clear_page: *clear_page,
+                remaining_ms: deadline_ms.map(|at| at.saturating_sub(now_ms)),
             },
             Pause::Choice {
                 options,
@@ -246,6 +256,7 @@ impl SavedPause {
                 preserve,
                 deadline_ms,
                 started_ms,
+                timeout_advances_text,
                 text_wait,
             } => Self::Button {
                 slot: *slot,
@@ -253,6 +264,7 @@ impl SavedPause {
                 text_wait: *text_wait,
                 remaining_ms: deadline_ms.map(|deadline| deadline.saturating_sub(now_ms)),
                 elapsed_ms: super::elapsed_ms(now_ms, *started_ms),
+                timeout_advances_text: *timeout_advances_text,
             },
             Pause::Timer {
                 until_ms,
@@ -276,7 +288,13 @@ impl SavedPause {
 
     fn restore(self, now_ms: u64) -> Pause {
         match self {
-            Self::Advance { clear_page } => Pause::Advance { clear_page },
+            Self::Advance {
+                clear_page,
+                remaining_ms,
+            } => Pause::Advance {
+                clear_page,
+                deadline_ms: remaining_ms.map(|remaining| now_ms.saturating_add(remaining)),
+            },
             Self::Choice {
                 options,
                 targets,
@@ -291,6 +309,7 @@ impl SavedPause {
                 preserve,
                 remaining_ms,
                 elapsed_ms,
+                timeout_advances_text,
                 text_wait,
             } => Pause::Button {
                 slot,
@@ -298,6 +317,7 @@ impl SavedPause {
                 text_wait,
                 deadline_ms: remaining_ms.map(|remaining| now_ms.saturating_add(remaining)),
                 started_ms: i128::from(now_ms) - i128::from(elapsed_ms),
+                timeout_advances_text,
             },
             Self::Timer {
                 remaining_ms,
@@ -339,6 +359,7 @@ impl Vm<'_> {
             text_hook: self.text_hook,
             text_waits: self.text_waits.clone(),
             linepage: self.linepage,
+            autoclick_ms: self.autoclick_ms,
             saving_allowed: self.saving_allowed,
             subroutines: self.subroutines.clone(),
             call_arguments: self.call_arguments.clone(),
@@ -502,6 +523,7 @@ impl Vm<'_> {
         self.text_hook = state.text_hook;
         self.text_waits = state.text_waits;
         self.linepage = state.linepage;
+        self.autoclick_ms = state.autoclick_ms;
         self.saving_allowed = state.saving_allowed;
         self.subroutines = state.subroutines;
         self.call_arguments = state.call_arguments;

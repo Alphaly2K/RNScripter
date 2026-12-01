@@ -156,10 +156,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
         } else {
-            let Some(_) = console.prompt("[Enter] ", None)? else {
-                return Ok(());
-            };
-            Some(Input::Advance)
+            let timeout = vm.input_wait_deadline().map(|deadline| {
+                let now = start.elapsed().as_millis() as u64;
+                Duration::from_millis(deadline.saturating_sub(now))
+            });
+            match console.prompt("[Enter] ", timeout) {
+                Ok(Some(_)) => Some(Input::Advance),
+                Ok(None) => return Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => None,
+                Err(error) => return Err(error.into()),
+            }
         };
     }
     Ok(())
@@ -212,6 +218,7 @@ impl Console {
     fn prompt(&self, message: &str, timeout: Option<Duration>) -> io::Result<Option<String>> {
         print!("{message}");
         io::stdout().flush()?;
+        let waiting_since = Instant::now();
         let result = match timeout {
             Some(timeout) => self.lines.recv_timeout(timeout),
             None => self
@@ -221,7 +228,13 @@ impl Console {
         };
         match result {
             Ok(line) => line.map(Some),
-            Err(RecvTimeoutError::Disconnected) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => match timeout {
+                Some(timeout) => {
+                    std::thread::sleep(timeout.saturating_sub(waiting_since.elapsed()));
+                    Err(io::ErrorKind::TimedOut.into())
+                }
+                None => Ok(None),
+            },
             Err(RecvTimeoutError::Timeout) => Err(io::ErrorKind::TimedOut.into()),
         }
     }

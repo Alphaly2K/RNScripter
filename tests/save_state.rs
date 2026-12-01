@@ -711,3 +711,38 @@ end
     );
     assert_eq!(restored.number(0), 1);
 }
+
+#[test]
+fn autoclick_rebases_dialogue_and_advances_through_text_hooks() {
+    let program = Program::parse(
+        r#"*start
+autoclick 120
+`First\
+textgosub *wait_for_text
+`Second\
+click
+end
+*wait_for_text
+textbtnwait %0
+texec
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.input_wait_deadline(), Some(120));
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state_at(80).unwrap(), 1000)
+        .unwrap();
+    assert_eq!(restored.input_wait_deadline(), Some(1040));
+    assert_eq!(restored.run(1039, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(restored.run(1040, None, 100).unwrap(), Yield::Button);
+    assert_eq!(restored.scene().text, "Second");
+    assert_eq!(restored.input_wait_deadline(), Some(1160));
+    assert_eq!(restored.run(1160, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(restored.number(0), 0);
+    assert!(restored.scene().text.is_empty());
+    assert_eq!(restored.input_wait_deadline(), None);
+}

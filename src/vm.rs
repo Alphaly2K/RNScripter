@@ -382,6 +382,7 @@ impl ChoiceMode {
 enum Pause {
     Advance {
         clear_page: bool,
+        deadline_ms: Option<u64>,
     },
     Choice {
         options: Vec<String>,
@@ -393,6 +394,7 @@ enum Pause {
         preserve: bool,
         deadline_ms: Option<u64>,
         started_ms: i128,
+        timeout_advances_text: bool,
         text_wait: bool,
     },
     Timer {
@@ -433,6 +435,7 @@ pub struct Vm<'a> {
     text_hook: Option<usize>,
     text_waits: BTreeMap<usize, bool>,
     linepage: bool,
+    autoclick_ms: Option<u32>,
     saving_allowed: bool,
     subroutines: BTreeSet<String>,
     call_arguments: BTreeMap<usize, Vec<String>>,
@@ -505,6 +508,7 @@ impl<'a> Vm<'a> {
             text_hook: None,
             text_waits: BTreeMap::new(),
             linepage: false,
+            autoclick_ms: None,
             saving_allowed: true,
             subroutines: BTreeSet::new(),
             call_arguments: BTreeMap::new(),
@@ -659,7 +663,7 @@ impl<'a> Vm<'a> {
                     text,
                     wait,
                     literal,
-                } => self.show_text(text, *wait, *literal),
+                } => self.show_text(text, *wait, *literal, now_ms),
             };
             if let Err(message) = result {
                 let error = VmError {
@@ -685,7 +689,7 @@ impl<'a> Vm<'a> {
         })
     }
 
-    fn show_text(&mut self, text: &str, wait: TextWait, literal: bool) -> Exec {
+    fn show_text(&mut self, text: &str, wait: TextWait, literal: bool, now_ms: u64) -> Exec {
         self.scene.text_window_visible = true;
         if literal {
             if self.scene.ruby_style.is_some() {
@@ -712,7 +716,12 @@ impl<'a> Vm<'a> {
                     self.saving_allowed = false;
                     self.pc = target;
                 } else {
-                    self.pause = Some(Pause::Advance { clear_page });
+                    self.pause = Some(Pause::Advance {
+                        clear_page,
+                        deadline_ms: self
+                            .autoclick_ms
+                            .map(|delay| now_ms.saturating_add(u64::from(delay))),
+                    });
                 }
             }
         }
@@ -876,6 +885,14 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// A pending dialogue or button wait can complete without input at this time.
+    pub fn input_wait_deadline(&self) -> Option<u64> {
+        match &self.pause {
+            Some(Pause::Advance { deadline_ms, .. }) => *deadline_ms,
+            _ => self.button_wait_deadline(),
+        }
+    }
+
     fn resume(&mut self, now_ms: u64, input: Option<Input>) {
         match (&self.pause, input) {
             (Some(Pause::FileExists { destination, .. }), Some(Input::FileExists(exists))) => {
@@ -883,7 +900,13 @@ impl<'a> Vm<'a> {
             }
 
             (Some(Pause::System(_) | Pause::Message { .. }), Some(Input::Advance)) => {}
-            (Some(Pause::Advance { clear_page }), Some(Input::Advance)) => {
+            (
+                Some(Pause::Advance {
+                    clear_page,
+                    deadline_ms,
+                }),
+                input,
+            ) if input == Some(Input::Advance) || deadline_ms.is_some_and(|at| now_ms >= at) => {
                 if *clear_page {
                     self.clear_text();
                 }
@@ -910,13 +933,20 @@ impl<'a> Vm<'a> {
                     preserve,
                     deadline_ms,
                     started_ms,
+                    timeout_advances_text,
                     text_wait,
                 }),
                 _,
             ) => {
                 let (slot, preserve) = (*slot, *preserve);
                 let id = if deadline_ms.is_some_and(|deadline| now_ms >= deadline) {
-                    if self.button_wheel_enabled { -5 } else { -2 }
+                    if *timeout_advances_text {
+                        0
+                    } else if self.button_wheel_enabled {
+                        -5
+                    } else {
+                        -2
+                    }
                 } else {
                     match input {
                         Some(Input::Button(id @ -1..)) => id,
@@ -1322,9 +1352,18 @@ impl<'a> Vm<'a> {
             "add" | "sub" | "mul" | "div" | "mod" | "inc" | "dec" => {
                 self.arithmetic(name, &args)?
             }
+            "autoclick" => {
+                count(&args, 1, 1)?;
+                self.autoclick_ms = u32::try_from(self.number_expr(args[0])?)
+                    .ok()
+                    .filter(|&delay| delay > 0);
+            }
             "click" => {
                 count(&args, 0, 0)?;
-                self.pause = Some(Pause::Advance { clear_page: false });
+                self.pause = Some(Pause::Advance {
+                    clear_page: false,
+                    deadline_ms: None,
+                });
             }
             "br" | "textclear" => {
                 count(&args, 0, 0)?;
@@ -1540,13 +1579,19 @@ impl<'a> Vm<'a> {
                 self.hovered_button = None;
                 self.scene.text_buttons.enable(name == "textbtnwait");
                 self.apply_button_default();
+                let text_wait = name == "textbtnwait";
+                let autoclick = self
+                    .autoclick_ms
+                    .filter(|_| text_wait && self.button_timeout_ms.is_none());
                 self.pause = Some(Pause::Button {
                     slot,
                     preserve: !matches!(name, "btnwait" | "textbtnwait"),
-                    text_wait: name == "textbtnwait",
+                    text_wait,
                     started_ms: i128::from(now_ms),
+                    timeout_advances_text: autoclick.is_some(),
                     deadline_ms: self
                         .button_timeout_ms
+                        .or(autoclick)
                         .map(|delay| now_ms.saturating_add(u64::from(delay))),
                 });
             }
