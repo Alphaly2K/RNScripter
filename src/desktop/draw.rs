@@ -176,7 +176,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         {
             self.sprite(canvas, sprite)?;
         }
-        for (&position, path) in &scene.standing {
+        for (position, path) in scene.standing_back_to_front() {
             let (texture, source) = self.image(
                 path,
                 Transparency::KeyTopLeft,
@@ -189,7 +189,10 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             } as i32;
             let dst = Rect::new(
                 center - source.width() as i32 / 2,
-                height as i32 - source.height() as i32,
+                scene
+                    .standing_baseline(position)
+                    .unwrap_or(height as i32)
+                    .saturating_sub(source.height() as i32),
                 source.width(),
                 source.height(),
             );

@@ -364,3 +364,58 @@ end
     assert!(restored.scene().standing.is_empty());
     assert_eq!(restored.next_animation_update(), None);
 }
+
+#[test]
+fn standing_order_and_load_time_baselines_survive_save() {
+    use rnscripter::StandingPosition::{Center, Left, Right};
+
+    let program = Program::parse(
+        r#"*start
+underline 100
+ld l,"left.png",1
+underline 120
+ld c,"center.png",1
+underline 140
+ld r,"right.png",1
+humanorder "l-r",0
+click
+print 1
+click
+ld c,"new-center.png",1
+humanorder "clr",1
+click
+end
+"#,
+    )
+    .unwrap();
+    let order = |vm: &Vm<'_>| {
+        vm.scene()
+            .standing_back_to_front()
+            .map(|(position, _)| position)
+            .collect::<Vec<_>>()
+    };
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(1, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(order(&vm), [Left, Center, Right]);
+    assert_eq!(vm.scene().standing_baseline(Left), Some(100));
+    assert_eq!(vm.scene().standing_baseline(Center), Some(120));
+    assert_eq!(vm.scene().standing_baseline(Right), Some(140));
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(order(&restored), [Left, Center, Right]);
+    assert_eq!(
+        restored.run(10, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(order(&restored), [Right, Left]);
+    assert_eq!(restored.scene().standing_baseline(Center), Some(120));
+    assert_eq!(
+        restored.run(10, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(order(&restored), [Right, Left, Center]);
+    assert_eq!(restored.scene().standing_baseline(Center), Some(140));
+}

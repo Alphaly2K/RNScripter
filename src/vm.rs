@@ -184,6 +184,14 @@ const fn default_standing_layer() -> u16 {
     499
 }
 
+const fn default_standing_order() -> [Option<StandingPosition>; 3] {
+    [
+        Some(StandingPosition::Right),
+        Some(StandingPosition::Center),
+        Some(StandingPosition::Left),
+    ]
+}
+
 /// The published frame in script coordinates. Paint sprites from largest slot to smallest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scene {
@@ -195,6 +203,10 @@ pub struct Scene {
     pub standing: BTreeMap<StandingPosition, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     standing_animations: BTreeMap<StandingPosition, StandingAnimation>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    standing_baselines: BTreeMap<StandingPosition, i32>,
+    #[serde(default = "default_standing_order")]
+    standing_order: [Option<StandingPosition>; 3],
     /// Ordinary sprite slots above this threshold are behind standing portraits.
     #[serde(default = "default_standing_layer")]
     pub standing_layer: u16,
@@ -237,6 +249,24 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Loaded portraits in the order the host should paint them.
+    pub fn standing_back_to_front(&self) -> impl Iterator<Item = (StandingPosition, &str)> {
+        self.standing_order
+            .iter()
+            .rev()
+            .flatten()
+            .filter_map(|&position| {
+                self.standing
+                    .get(&position)
+                    .map(|image| (position, image.as_str()))
+            })
+    }
+
+    /// Bottom edge of a portrait in script coordinates, if set by `underline`.
+    pub fn standing_baseline(&self, position: StandingPosition) -> Option<i32> {
+        self.standing_baselines.get(&position).copied()
+    }
+
     /// Current zero-based image cell for a standing portrait.
     pub fn standing_cell(&self, position: StandingPosition) -> u16 {
         self.standing_animations
@@ -253,6 +283,8 @@ impl Default for Scene {
             extended_sprites: BTreeMap::new(),
             standing: BTreeMap::new(),
             standing_animations: BTreeMap::new(),
+            standing_baselines: BTreeMap::new(),
+            standing_order: default_standing_order(),
             standing_layer: default_standing_layer(),
             window_behind_sprites: false,
             text: String::new(),
@@ -529,6 +561,9 @@ pub struct Vm<'a> {
     staged_extended_sprites: BTreeMap<u16, Sprite>,
     staged_standing: BTreeMap<StandingPosition, String>,
     staged_standing_animations: BTreeMap<StandingPosition, StandingAnimation>,
+    staged_standing_baselines: BTreeMap<StandingPosition, i32>,
+    staged_standing_order: [Option<StandingPosition>; 3],
+    standing_baseline: Option<i32>,
     buttons: Vec<Button>,
     sprite_buttons: Vec<SpriteButton>,
     choice_buttons: BTreeMap<i32, TextChoiceButton>,
@@ -623,6 +658,9 @@ impl<'a> Vm<'a> {
             staged_extended_sprites: BTreeMap::new(),
             staged_standing: BTreeMap::new(),
             staged_standing_animations: BTreeMap::new(),
+            staged_standing_baselines: BTreeMap::new(),
+            staged_standing_order: default_standing_order(),
+            standing_baseline: None,
             buttons: Vec::new(),
             sprite_buttons: Vec::new(),
             choice_buttons: BTreeMap::new(),
@@ -1379,8 +1417,8 @@ impl<'a> Vm<'a> {
         self.staged_background = Background::Color([0; 3]);
         self.staged_sprites.clear();
         self.staged_extended_sprites.clear();
-        self.staged_standing.clear();
-        self.staged_standing_animations.clear();
+        self.clear_staged_standing();
+        self.staged_standing_order = default_standing_order();
         self.buttons.clear();
         self.sprite_buttons.clear();
         self.choice_buttons.clear();
@@ -1965,6 +2003,26 @@ impl<'a> Vm<'a> {
                 count(&args, 1, 1)?;
                 self.keep_text_during_effects = self.number_expr(args[0])? == 0;
             }
+            "underline" => {
+                count(&args, 1, 1)?;
+                self.standing_baseline = Some(self.number_expr(args[0])?);
+            }
+            "humanorder" => {
+                count(&args, 2, 4)?;
+                let order = self.string_expr(args[0])?;
+                let effect = self.effect(&args[1..])?;
+                let mut positions = order.chars();
+                self.staged_standing_order = std::array::from_fn(|_| match positions.next() {
+                    Some('l') => Some(StandingPosition::Left),
+                    Some('c') => Some(StandingPosition::Center),
+                    Some('r') => Some(StandingPosition::Right),
+                    _ => None,
+                });
+                if !self.keep_text_during_effects {
+                    self.scene.text_window_visible = false;
+                }
+                self.publish(effect, now_ms);
+            }
             "humanz" => {
                 count(&args, 1, 1)?;
                 self.scene.standing_layer = self.sprite_slot(args[0])?;
@@ -2045,8 +2103,7 @@ impl<'a> Vm<'a> {
                 count(&args, 2, 4)?;
                 let effect = self.effect(&args[1..])?;
                 self.staged_background = self.background(args[0])?;
-                self.staged_standing.clear();
-                self.staged_standing_animations.clear();
+                self.clear_staged_standing();
                 if !self.keep_text_during_effects {
                     self.scene.text_window_visible = false;
                 }
@@ -2063,6 +2120,11 @@ impl<'a> Vm<'a> {
                 } else {
                     self.staged_standing_animations.remove(&position);
                 }
+                if let Some(baseline) = self.standing_baseline {
+                    self.staged_standing_baselines.insert(position, baseline);
+                } else {
+                    self.staged_standing_baselines.remove(&position);
+                }
                 self.staged_standing.insert(position, image);
                 if !self.keep_text_during_effects {
                     self.scene.text_window_visible = false;
@@ -2073,12 +2135,12 @@ impl<'a> Vm<'a> {
                 count(&args, 2, 4)?;
                 let effect = self.effect(&args[1..])?;
                 if args[0].eq_ignore_ascii_case("a") {
-                    self.staged_standing.clear();
-                    self.staged_standing_animations.clear();
+                    self.clear_staged_standing();
                 } else {
                     let position = standing_position(args[0])?;
                     self.staged_standing.remove(&position);
                     self.staged_standing_animations.remove(&position);
+                    self.staged_standing_baselines.remove(&position);
                 }
                 if !self.keep_text_during_effects {
                     self.scene.text_window_visible = false;
@@ -2747,6 +2809,12 @@ impl<'a> Vm<'a> {
         }
     }
 
+    fn clear_staged_standing(&mut self) {
+        self.staged_standing.clear();
+        self.staged_standing_animations.clear();
+        self.staged_standing_baselines.clear();
+    }
+
     fn publish(&mut self, effect: Option<Effect>, now_ms: u64) {
         let Some(effect) = effect else { return };
         self.scene.background.clone_from(&self.staged_background);
@@ -2758,6 +2826,10 @@ impl<'a> Vm<'a> {
         self.scene
             .standing_animations
             .clone_from(&self.staged_standing_animations);
+        self.scene
+            .standing_baselines
+            .clone_from(&self.staged_standing_baselines);
+        self.scene.standing_order = self.staged_standing_order;
         self.scene.selected_button = None;
         self.begin_effect(effect, now_ms);
     }

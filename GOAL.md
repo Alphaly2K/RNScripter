@@ -16,5 +16,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - System menu actions confirm saving, loading, resetting, and quitting. The desktop check covered declining without creating a slot, saving after confirmation, and loading back into the saved script wait.
 - `menuselectvoice` supplies seven cues for the system menu. A native SDL run verified the configured sounds for opening, moving selection, choosing, canceling, empty slots, and both reset responses.
 - Tagged standing portraits advance their image cells during dialogue and retain animation timing in saves. The Metal renderer presented both tested cells at the same portrait anchor.
+- `underline` sets the ground line for newly loaded portraits. `humanorder` controls which portraits are visible and their stacking order. Saves retain both settings and native Metal readback covered their effect on overlapping portraits.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

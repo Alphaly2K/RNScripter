@@ -144,6 +144,12 @@ struct Snapshot {
     staged_standing: BTreeMap<StandingPosition, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     staged_standing_animations: BTreeMap<StandingPosition, StandingAnimation>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    staged_standing_baselines: BTreeMap<StandingPosition, i32>,
+    #[serde(default = "default_standing_order")]
+    staged_standing_order: [Option<StandingPosition>; 3],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    standing_baseline: Option<i32>,
     buttons: Vec<Button>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sprite_buttons: Vec<SpriteButton>,
@@ -446,6 +452,9 @@ impl Vm<'_> {
             staged_extended_sprites: self.staged_extended_sprites.clone(),
             staged_standing: self.staged_standing.clone(),
             staged_standing_animations: self.staged_standing_animations.clone(),
+            staged_standing_baselines: self.staged_standing_baselines.clone(),
+            staged_standing_order: self.staged_standing_order,
+            standing_baseline: self.standing_baseline,
             buttons: self.buttons.clone(),
             sprite_buttons: self.sprite_buttons.clone(),
             choice_buttons: self.choice_buttons.clone(),
@@ -671,6 +680,9 @@ impl Vm<'_> {
         self.staged_extended_sprites = state.staged_extended_sprites;
         self.staged_standing = state.staged_standing;
         self.staged_standing_animations = state.staged_standing_animations;
+        self.staged_standing_baselines = state.staged_standing_baselines;
+        self.staged_standing_order = state.staged_standing_order;
+        self.standing_baseline = state.standing_baseline;
         self.buttons = state.buttons;
         self.sprite_buttons = state.sprite_buttons;
         self.choice_buttons = state.choice_buttons;

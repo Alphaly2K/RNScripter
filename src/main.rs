@@ -183,7 +183,7 @@ fn show_scene(vm: &mut Vm<'_>, trace: bool) {
         }
         let scene = vm.scene();
         println!("background {:?}", scene.background);
-        for (position, path) in &scene.standing {
+        for (position, path) in scene.standing_back_to_front() {
             println!("standing {position:?} {path:?}");
         }
         for (slot, sprite) in scene
