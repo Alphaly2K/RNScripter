@@ -1224,3 +1224,58 @@ fn left_or_right_click_wait_resumes_with_the_legacy_return_value() {
     );
     assert_eq!([resumed.number(0), resumed.number(1)], [1, 0]);
 }
+
+#[test]
+fn saveoff_pins_slot_progress_across_host_snapshots_until_saveon() {
+    let program = Program::parse(
+        r#"*start
+mov %0,7
+saveoff
+mov %0,9
+click
+savegame2 2,"Visible caption"
+saveon
+savegame 3
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert!(!vm.saving_allowed());
+    assert_eq!(vm.number(0), 9);
+    let mut resumed = Vm::new(&program);
+    resumed
+        .restore_state(&vm.save_state().unwrap(), 20)
+        .unwrap();
+    assert_eq!(resumed.number(0), 9);
+    assert_eq!(
+        resumed.run(21, Some(Input::Advance), 100).unwrap(),
+        Yield::SaveSlot {
+            slot: 2,
+            write: true
+        }
+    );
+
+    let pinned = resumed.save_game_at(21).unwrap();
+    assert_eq!(
+        resumed.saved_caption(&pinned).unwrap().as_deref(),
+        Some("Visible caption")
+    );
+    let mut game = Vm::new(&program);
+    game.restore_state(&pinned, 40).unwrap();
+    assert_eq!(game.number(0), 7);
+    assert!(game.saving_allowed());
+
+    assert_eq!(
+        resumed.run(22, Some(Input::Advance), 100).unwrap(),
+        Yield::SaveSlot {
+            slot: 3,
+            write: true
+        }
+    );
+    let live = resumed.save_game_at(22).unwrap();
+    game.restore_state(&live, 40).unwrap();
+    assert_eq!(game.number(0), 9);
+    assert_eq!(game.run(40, None, 100).unwrap(), Yield::End);
+}

@@ -97,8 +97,8 @@ impl LoopingAudio {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct Snapshot {
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Snapshot {
     script: [u8; 32],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     slot_caption: Option<String>,
@@ -124,6 +124,8 @@ struct Snapshot {
     default_text_speeds: [u32; 3],
     #[serde(default = "default_saving_allowed")]
     saving_allowed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    save_checkpoint: Option<Box<Snapshot>>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     subroutines: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -229,7 +231,7 @@ struct Globals {
     strings: BTreeMap<u16, String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 enum SavedPause {
     Advance {
         clear_page: bool,
@@ -490,6 +492,40 @@ impl Vm<'_> {
 
     /// Serialize the state and capture the timer delay remaining at `now_ms`.
     pub fn save_state_at(&self, now_ms: u64) -> Result<Vec<u8>, SaveError> {
+        encode(MAGIC, &self.snapshot_at(now_ms)?)
+    }
+
+    /// Serialize a slot write, using the script's last enabled save point during `saveoff`.
+    pub fn save_game_at(&self, now_ms: u64) -> Result<Vec<u8>, SaveError> {
+        if self.fault.is_some() {
+            return Err(SaveError::Faulted);
+        }
+        if let Some(checkpoint) = &self.save_checkpoint {
+            let mut state = checkpoint.as_ref().clone();
+            state.slot_caption = self.pending_save_caption();
+            encode(MAGIC, &state)
+        } else {
+            self.save_state_at(now_ms)
+        }
+    }
+
+    fn pending_save_caption(&self) -> Option<String> {
+        match &self.pause {
+            Some(Pause::SaveSlot {
+                write: true,
+                caption,
+                ..
+            }) => caption.clone(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn capture_save_checkpoint(&mut self, now_ms: u64) -> Result<(), SaveError> {
+        self.save_checkpoint = Some(Box::new(self.snapshot_at(now_ms)?));
+        Ok(())
+    }
+
+    fn snapshot_at(&self, now_ms: u64) -> Result<Snapshot, SaveError> {
         if self.fault.is_some() {
             return Err(SaveError::Faulted);
         }
@@ -502,14 +538,7 @@ impl Vm<'_> {
         }
         let mut state = Snapshot {
             script: self.program.digest,
-            slot_caption: match &self.pause {
-                Some(Pause::SaveSlot {
-                    write: true,
-                    caption,
-                    ..
-                }) => caption.clone(),
-                _ => None,
-            },
+            slot_caption: self.pending_save_caption(),
             pc: self.pc,
             calls: self.calls.clone(),
             text_hook: self.text_hook,
@@ -522,6 +551,7 @@ impl Vm<'_> {
             text_delay_ms: self.text_delay_ms,
             default_text_speeds: self.default_text_speeds,
             saving_allowed: self.saving_allowed,
+            save_checkpoint: self.save_checkpoint.clone(),
             subroutines: self.subroutines.clone(),
             call_arguments: self.call_arguments.clone(),
             loops: self.loops.clone(),
@@ -592,7 +622,7 @@ impl Vm<'_> {
         {
             portrait.capture(now_ms);
         }
-        encode(MAGIC, &state)
+        Ok(state)
     }
 
     /// Restore a save for the same script at the caller's current clock.
@@ -602,6 +632,14 @@ impl Vm<'_> {
         let mut state: Snapshot = decode(MAGIC, data)?;
         if state.script != self.program.digest {
             return Err(SaveError::WrongScript);
+        }
+        if state.save_checkpoint.as_ref().is_some_and(|checkpoint| {
+            state.saving_allowed
+                || !checkpoint.saving_allowed
+                || checkpoint.script != state.script
+                || checkpoint.save_checkpoint.is_some()
+        }) {
+            return Err(SaveError::InvalidState("invalid save checkpoint"));
         }
         let mut previous_end = 0;
         for span in &state.scene.ruby_spans {
@@ -790,6 +828,7 @@ impl Vm<'_> {
         self.text_delay_ms = state.text_delay_ms;
         self.default_text_speeds = state.default_text_speeds;
         self.saving_allowed = state.saving_allowed;
+        self.save_checkpoint = state.save_checkpoint;
         self.subroutines = state.subroutines;
         self.call_arguments = state.call_arguments;
         self.loops = state.loops;

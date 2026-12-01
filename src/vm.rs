@@ -21,6 +21,7 @@ pub use menu_bar::{
     MenuBarAction, MenuBarEntry, MenuSelectColors, MenuSound, MenuWindowStyle, SaveMenu, TextSpeed,
 };
 pub use save::SaveError;
+use save::Snapshot;
 pub use text_buttons::DialogueLink;
 use text_buttons::TextButtons;
 pub use text_layout::{DialogueGlyph, TextDirection};
@@ -584,6 +585,7 @@ pub struct Vm<'a> {
     default_text_speeds: [u32; 3],
     text_speed: TextSpeed,
     saving_allowed: bool,
+    save_checkpoint: Option<Box<Snapshot>>,
     subroutines: BTreeSet<String>,
     call_arguments: BTreeMap<usize, Vec<String>>,
     loops: Vec<ForLoop>,
@@ -685,6 +687,7 @@ impl<'a> Vm<'a> {
             default_text_speeds: default_text_speeds(),
             text_speed: TextSpeed::default(),
             saving_allowed: true,
+            save_checkpoint: None,
             subroutines: BTreeSet::new(),
             call_arguments: BTreeMap::new(),
             loops: Vec::new(),
@@ -1508,6 +1511,7 @@ impl<'a> Vm<'a> {
         self.calls.clear();
         self.text_waits.clear();
         self.saving_allowed = true;
+        self.save_checkpoint = None;
         self.call_arguments.clear();
         self.keep_text_during_effects = false;
         self.text_delay_ms = None;
@@ -1695,6 +1699,7 @@ impl<'a> Vm<'a> {
                     self.clear_text();
                 }
                 self.saving_allowed = true;
+                self.save_checkpoint = None;
             }
             "linepage" => {
                 count(&args, 0, 0)?;
@@ -1753,7 +1758,14 @@ impl<'a> Vm<'a> {
             }
             "saveon" | "saveoff" => {
                 count(&args, 0, 0)?;
-                self.saving_allowed = name == "saveon";
+                if name == "saveon" {
+                    self.save_checkpoint = None;
+                    self.saving_allowed = true;
+                } else if self.saving_allowed {
+                    self.capture_save_checkpoint(now_ms)
+                        .map_err(|error| error.to_string())?;
+                    self.saving_allowed = false;
+                }
             }
             "lookbackflush" => {
                 count(&args, 0, 0)?;

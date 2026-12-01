@@ -728,7 +728,7 @@ fn run() -> HostResult<()> {
                 }
                 Action::Confirmed(Confirmation::Save(slot)) | Action::ScriptSave(slot) => {
                     let result = vm
-                        .save_state_at(now)
+                        .save_game_at(now)
                         .map_err(Into::into)
                         .and_then(|data| saves.write_slot(slot, &data).map_err(Into::into));
                     if report(result, canvas.window()) || matches!(action, Action::ScriptSave(_)) {
