@@ -36,6 +36,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::error::Error;
 use std::fmt;
+use std::ops::Deref;
+use std::sync::Arc;
 
 use crate::image::{ImageSpec, ImageTransparency, TextImageSpec};
 use crate::script::{
@@ -638,8 +640,25 @@ impl ForLoop {
     }
 }
 
+#[derive(Clone)]
+enum ProgramHandle<'a> {
+    Borrowed(&'a Program),
+    Owned(Arc<Program>),
+}
+
+impl Deref for ProgramHandle<'_> {
+    type Target = Program;
+
+    fn deref(&self) -> &Program {
+        match self {
+            Self::Borrowed(program) => program,
+            Self::Owned(program) => program,
+        }
+    }
+}
+
 pub struct Vm<'a> {
-    program: &'a Program,
+    program: ProgramHandle<'a>,
     translator: Option<Translator<'a>>,
     pc: usize,
     calls: Vec<usize>,
@@ -754,15 +773,25 @@ impl<'a> Vm<'a> {
 
     /// Start the script with randomness supplied by the host.
     pub fn with_seed(program: &'a Program, seed: u64) -> Self {
+        Self::with_program(ProgramHandle::Borrowed(program), seed)
+    }
+
+    /// Create a VM that owns the script and uses a fixed seed for reproducible runs.
+    pub fn from_owned(program: Program) -> Self {
+        Self::with_program(ProgramHandle::Owned(Arc::new(program)), 0)
+    }
+
+    fn with_program(program: ProgramHandle<'a>, seed: u64) -> Self {
+        let pc = program
+            .labels
+            .get("define")
+            .or_else(|| program.labels.get("start"))
+            .copied()
+            .unwrap_or(0);
         Self {
             program,
             translator: None,
-            pc: program
-                .labels
-                .get("define")
-                .or_else(|| program.labels.get("start"))
-                .copied()
-                .unwrap_or(0),
+            pc,
             calls: Vec::new(),
             text_hook: None,
             pretext_hook: None,
@@ -1004,11 +1033,13 @@ impl<'a> Vm<'a> {
         if self.pending_image_reads.is_empty() {
             self.resume(now_ms, input);
         }
+        // Keep instruction data alive while commands mutate the VM.
+        let program = self.program.clone();
         for _ in 0..budget {
             if self.pause.is_some() || !self.pending_image_reads.is_empty() {
                 break;
             }
-            let Some(located) = self.program.ops.get(self.pc) else {
+            let Some(located) = program.ops.get(self.pc) else {
                 self.pause = Some(Pause::End);
                 break;
             };
@@ -1141,9 +1172,9 @@ impl<'a> Vm<'a> {
         }
     }
 
-    fn pretext_line(&self, address: usize) -> Option<&'a Op> {
+    fn pretext_line(program: &Program, address: usize) -> Option<&Op> {
         // The callback saves the address after the text it delays.
-        let op = &self.program.ops.get(address.checked_sub(1)?)?.op;
+        let op = &program.ops.get(address.checked_sub(1)?)?.op;
         matches!(
             op,
             Op::Text {
@@ -2106,7 +2137,10 @@ impl<'a> Vm<'a> {
                 let depth = self
                     .pretext_depth
                     .ok_or("gettag requires a pretextgosub callback")?;
-                let Some(Op::Text { text, .. }) = self.pretext_line(self.calls[depth - 1]) else {
+                let program = self.program.clone();
+                let Some(Op::Text { text, .. }) =
+                    Self::pretext_line(&program, self.calls[depth - 1])
+                else {
                     return Err("invalid dialogue continuation".into());
                 };
                 let tag = dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
@@ -2286,12 +2320,13 @@ impl<'a> Vm<'a> {
                     self.pretext_depth = None;
                 }
                 if leaving_pretext && args.is_empty() {
+                    let program = self.program.clone();
                     let Some(Op::Text {
                         text,
                         wait,
                         literal,
                         ..
-                    }) = self.pretext_line(saved)
+                    }) = Self::pretext_line(&program, saved)
                     else {
                         return Err("invalid dialogue continuation".into());
                     };

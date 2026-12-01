@@ -933,7 +933,7 @@ impl Vm<'_> {
             || state.pretext_depth.is_some_and(|depth| {
                 depth == 0
                     || depth > state.calls.len()
-                    || self.pretext_line(state.calls[depth - 1]).is_none()
+                    || Self::pretext_line(&self.program, state.calls[depth - 1]).is_none()
             })
         {
             return Err(SaveError::InvalidState("invalid pretext callback"));
