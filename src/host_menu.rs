@@ -130,6 +130,14 @@ impl MenuModal {
         menu
     }
 
+    /// Show a script message and wait for acknowledgement.
+    pub fn message(title: &str, text: &str) -> Self {
+        let mut menu = Self::new([], "OK");
+        menu.title = (!title.is_empty()).then(|| title.to_owned());
+        menu.body = Some(text.to_owned());
+        menu
+    }
+
     /// Show one page of dialogue, indexed from the newest page.
     pub fn history<'a>(pages: impl Iterator<Item = Cow<'a, str>>, index: usize) -> Self {
         let mut pages = pages.skip(index);
