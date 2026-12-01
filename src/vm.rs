@@ -2402,6 +2402,14 @@ impl<'a> Vm<'a> {
                 }
                 self.pc = target;
             }
+            "tablegoto" => {
+                count(&args, 1, usize::MAX)?;
+                if let Ok(index) = usize::try_from(self.number_expr(args[0])?)
+                    && let Some(target) = args[1..].get(index)
+                {
+                    self.pc = self.label(target)?;
+                }
+            }
             "jumpf" => {
                 count(&args, 0, 0)?;
                 let ops = &self.program.ops;

@@ -971,3 +971,28 @@ end
         assert_eq!(vm.scene().text, format!("{prefix}後\n"));
     }
 }
+
+#[test]
+fn tablegoto_selects_a_label_by_zero_based_index_and_falls_through_outside_the_table() {
+    let program = Program::parse(
+        r#"*define
+stralias route,"*second"
+game
+*start
+tablegoto -1,*missing:inc %0
+tablegoto 2,*missing,*missing:inc %0
+tablegoto 0:inc %0
+tablegoto %0-2,*missing,route
+mov %0,99
+*second
+tablegoto 0,*done,*missing
+mov %0,100
+*done
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
+    assert_eq!(vm.number(0), 3);
+}
