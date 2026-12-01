@@ -157,6 +157,10 @@ pub struct Shake {
     pub duration_ms: u32,
 }
 
+fn default_shadow_offset() -> [i32; 2] {
+    [1, 2]
+}
+
 const fn default_standing_layer() -> u16 {
     499
 }
@@ -177,6 +181,10 @@ pub struct Scene {
     #[serde(default)]
     pub window_behind_sprites: bool,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialogue_font: Option<String>,
+    #[serde(default = "default_shadow_offset")]
+    pub text_shadow_offset: [i32; 2],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     visible_text_end: Option<usize>,
     pub text_window: Option<TextWindow>,
@@ -217,6 +225,8 @@ impl Default for Scene {
             standing_layer: default_standing_layer(),
             window_behind_sprites: false,
             text: String::new(),
+            dialogue_font: None,
+            text_shadow_offset: default_shadow_offset(),
             visible_text_end: None,
             text_window: None,
             text_window_visible: false,
@@ -1277,6 +1287,8 @@ impl<'a> Vm<'a> {
         self.scene.line_break_rules.enabled = true;
         self.scene = Scene {
             line_break_rules: std::mem::take(&mut self.scene.line_break_rules),
+            dialogue_font: self.scene.dialogue_font.take(),
+            text_shadow_offset: self.scene.text_shadow_offset,
             window_effect: self.scene.window_effect.take(),
             standing_layer: self.scene.standing_layer,
             window_behind_sprites: self.scene.window_behind_sprites,
@@ -1414,7 +1426,13 @@ impl<'a> Vm<'a> {
             }
             "defaultfont" => {
                 count(&args, 1, 1)?;
-                self.string_expr(args[0])?;
+                self.scene.dialogue_font =
+                    Some(self.string_expr(args[0])?).filter(|name| !name.is_empty());
+            }
+            "shadedistance" => {
+                count(&args, 2, 2)?;
+                self.scene.text_shadow_offset =
+                    [self.number_expr(args[0])?, self.number_expr(args[1])?];
             }
             "globalon" => {
                 count(&args, 0, 0)?;

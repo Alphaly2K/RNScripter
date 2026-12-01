@@ -46,8 +46,11 @@ pub struct Draw<'a, 'assets> {
     text_images: HashMap<TextImageKey, Texture<'a>>,
     text_image_pixels: u32,
     font: Font,
-    ruby_fonts: Vec<Font>,
-    ruby_font_ids: HashMap<String, Option<usize>>,
+    asset_fonts: Vec<Font>,
+    font_override: bool,
+    dialogue_font: Option<usize>,
+    shadow_offset: [i32; 2],
+    asset_font_ids: HashMap<String, Option<usize>>,
     size: (u32, u32),
 }
 
@@ -59,6 +62,7 @@ struct TextImageKey {
     antialias: bool,
     direction: TextDirection,
     multiline: Option<MultilineTextStyle>,
+    font: Option<usize>,
 }
 
 struct TextStyle {
@@ -98,8 +102,11 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             text_images: HashMap::new(),
             text_image_pixels: 0,
             font: Font::from_bytes(load_font(assets, font)?, FontSettings::default())?,
-            ruby_fonts: Vec::new(),
-            ruby_font_ids: HashMap::new(),
+            asset_fonts: Vec::new(),
+            font_override: font.is_some(),
+            dialogue_font: None,
+            shadow_offset: [1, 2],
+            asset_font_ids: HashMap::new(),
             size,
         })
     }
@@ -107,8 +114,23 @@ impl<'a, 'assets> Draw<'a, 'assets> {
     pub fn clear_asset_cache(&mut self) {
         self.images.clear();
         self.glyphs.clear();
-        self.ruby_fonts.clear();
-        self.ruby_font_ids.clear();
+        self.asset_fonts.clear();
+        self.asset_font_ids.clear();
+        self.dialogue_font = None;
+        self.text_images.clear();
+        self.text_image_pixels = 0;
+    }
+
+    fn sync_text_style(&mut self, scene: &Scene) {
+        self.dialogue_font = if self.font_override {
+            None
+        } else {
+            scene
+                .dialogue_font
+                .as_deref()
+                .and_then(|name| self.asset_font_id(name))
+        };
+        self.shadow_offset = scene.text_shadow_offset;
     }
 
     pub fn scene(
@@ -117,6 +139,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         scene: &Scene,
         hide_text: bool,
     ) -> HostResult<()> {
+        self.sync_text_style(scene);
         let (width, height) = self.size;
         let clear = match &scene.background {
             Background::Color([r, g, b]) => Color::RGB(*r, *g, *b),
@@ -283,7 +306,10 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 }
             }
             scene.position_dialogue(|glyph| {
-                let font = glyph.font.and_then(|name| self.ruby_font_id(name));
+                let font = glyph
+                    .font
+                    .and_then(|name| self.asset_font_id(name))
+                    .or(self.dialogue_font);
                 self.draw_window_glyph(
                     canvas,
                     glyph.character,
@@ -336,6 +362,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         }: WindowGlyphStyle,
         font: Option<usize>,
     ) -> HostResult<()> {
+        let [shadow_x, shadow_y] = self.shadow_offset;
         let glyph = self.glyph(ch, font_size[1] as u16, font)?;
         let Some(texture) = &mut glyph.texture else {
             return Ok(());
@@ -363,7 +390,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         };
         if shadow {
             texture.set_color_mod(20, 17, 18);
-            let result = copy(canvas, texture, 1, 2);
+            let result = copy(canvas, texture, shadow_x, shadow_y);
             texture.set_color_mod(255, 255, 255);
             result?;
         }
@@ -381,6 +408,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
     }
 
     pub fn hit_button(&mut self, scene: &Scene, x: i32, y: i32) -> HostResult<Option<ButtonHit>> {
+        self.sync_text_style(scene);
         for (&id, button) in &scene.choice_buttons {
             let (_, size) =
                 self.text_image(&button.caption, button.font_size, 0, true, button.direction)?;
@@ -517,6 +545,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             let [width, height] = style.font_size.map(|size| size.clamp(1, 256) as f32);
             (width / height, style.spacing[0], style.bold)
         });
+        let [shadow_x, shadow_y] = self.shadow_offset;
         let mut x = start_x;
         let mut y = start_y.saturating_add(i32::from(font));
         for ch in text.chars() {
@@ -525,7 +554,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 y = y.saturating_add(line_height);
                 continue;
             }
-            let glyph = self.glyph(ch, font, None)?;
+            let glyph = self.glyph(ch, font, self.dialogue_font)?;
             let advance = ((glyph.metrics.advance_width * horizontal_scale).ceil() as i32)
                 .saturating_add(spacing)
                 .max(1);
@@ -542,17 +571,18 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 let area = Rect::new(left, top, glyph_width, metrics.height as u32);
                 if shadow {
                     texture.set_color_mod(20, 17, 18);
-                    canvas.copy(
+                    let result = canvas.copy(
                         texture,
                         None,
                         Rect::new(
-                            left.saturating_add(1),
-                            top.saturating_add(2),
+                            left.saturating_add(shadow_x),
+                            top.saturating_add(shadow_y),
                             area.width(),
                             area.height(),
                         ),
-                    )?;
+                    );
                     texture.set_color_mod(255, 255, 255);
+                    result?;
                 }
                 canvas.copy(texture, None, area)?;
                 if bold {
@@ -568,17 +598,17 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         Ok(())
     }
 
-    fn ruby_font_id(&mut self, name: &str) -> Option<usize> {
-        if let Some(&id) = self.ruby_font_ids.get(name) {
+    fn asset_font_id(&mut self, name: &str) -> Option<usize> {
+        if let Some(&id) = self.asset_font_ids.get(name) {
             return id;
         }
-        let id = self.assets.read(name).ok().and_then(|bytes| {
+        let id = load_named_font(self.assets, name).and_then(|bytes| {
             let font = Font::from_bytes(bytes, FontSettings::default()).ok()?;
-            let id = self.ruby_fonts.len();
-            self.ruby_fonts.push(font);
+            let id = self.asset_fonts.len();
+            self.asset_fonts.push(font);
             Some(id)
         });
-        self.ruby_font_ids.insert(name.to_owned(), id);
+        self.asset_font_ids.insert(name.to_owned(), id);
         id
     }
 
@@ -590,7 +620,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         match self.glyphs.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => Ok(entry.into_mut()),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let font = font.map_or(&self.font, |id| &self.ruby_fonts[id]);
+                let font = font.map_or(&self.font, |id| &self.asset_fonts[id]);
                 let (metrics, coverage) = font.rasterize(ch, f32::from(size));
                 let texture = if metrics.width > 0 && metrics.height > 0 {
                     let pixels: Vec<_> = coverage
@@ -625,6 +655,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 antialias: true,
                 direction: TextDirection::Horizontal,
                 multiline: Some(style.clone()),
+                font: self.dialogue_font,
             })?;
             return Ok((texture, rect, color));
         }
@@ -661,12 +692,14 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             antialias,
             direction,
             multiline: None,
+            font: self.dialogue_font,
         })
     }
 
     fn cached_text_image(&mut self, key: TextImageKey) -> HostResult<(&mut Texture<'a>, Rect)> {
         if !self.text_images.contains_key(&key) {
-            let rgba = rasterize_text_image(&self.font, &key)?;
+            let font = key.font.map_or(&self.font, |id| &self.asset_fonts[id]);
+            let rgba = rasterize_text_image(font, &key)?;
             let pixels = rgba.width() * rgba.height();
             if self.text_images.len() >= 256 || self.text_image_pixels + pixels > 16 * 1024 * 1024 {
                 self.text_images.clear();
@@ -935,6 +968,20 @@ fn prepare_image(
         Transparency::Alpha => {}
     }
     Ok(image)
+}
+
+fn load_named_font<'a>(assets: &'a Assets<'_>, name: &str) -> Option<std::borrow::Cow<'a, [u8]>> {
+    if let Ok(bytes) = assets.read(name) {
+        return Some(bytes);
+    }
+    if Path::new(name).extension().is_none() {
+        for extension in ["ttf", "otf", "ttc"] {
+            if let Ok(bytes) = assets.read(&format!("{name}.{extension}")) {
+                return Some(bytes);
+            }
+        }
+    }
+    None
 }
 
 fn load_font(assets: &Assets<'_>, requested: Option<&Path>) -> HostResult<Vec<u8>> {
