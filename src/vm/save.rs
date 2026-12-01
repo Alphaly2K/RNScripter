@@ -216,6 +216,12 @@ pub(super) struct Snapshot {
     default_text_speeds: [u32; 3],
     #[serde(default = "default_saving_allowed")]
     saving_allowed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    manual_save_points: bool,
+    #[serde(default = "default_saving_allowed")]
+    page_save_point_pending: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    restore_save_point: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     save_checkpoint: Option<Box<Snapshot>>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -790,10 +796,10 @@ impl Vm<'_> {
 
     /// Serialize the state and capture the timer delay remaining at `now_ms`.
     pub fn save_state_at(&self, now_ms: u64) -> Result<Vec<u8>, SaveError> {
-        encode(MAGIC, &self.snapshot_at(now_ms)?)
+        encode(MAGIC, &self.snapshot_at(now_ms, true)?)
     }
 
-    /// Serialize a slot write, using the script's last enabled save point during `saveoff`.
+    /// Serialize a slot write, using the script's last save point when one is active.
     pub fn save_game_at(&self, now_ms: u64) -> Result<Vec<u8>, SaveError> {
         if self.fault.is_some() {
             return Err(SaveError::Faulted);
@@ -801,6 +807,7 @@ impl Vm<'_> {
         if let Some(checkpoint) = &self.save_checkpoint {
             let mut state = checkpoint.as_ref().clone();
             state.slot_caption = self.pending_save_caption();
+            state.restore_save_point = state.manual_save_points;
             encode(MAGIC, &state)
         } else {
             self.save_state_at(now_ms)
@@ -818,12 +825,19 @@ impl Vm<'_> {
         }
     }
 
-    pub(super) fn capture_save_checkpoint(&mut self, now_ms: u64) -> Result<(), SaveError> {
-        self.save_checkpoint = Some(Box::new(self.snapshot_at(now_ms)?));
+    pub(super) fn capture_save_checkpoint(
+        &mut self,
+        now_ms: u64,
+        pc: usize,
+    ) -> Result<(), SaveError> {
+        let mut checkpoint = self.snapshot_at(now_ms, false)?;
+        checkpoint.pc = pc;
+        checkpoint.saving_allowed = true;
+        self.save_checkpoint = Some(Box::new(checkpoint));
         Ok(())
     }
 
-    fn snapshot_at(&self, now_ms: u64) -> Result<Snapshot, SaveError> {
+    fn snapshot_at(&self, now_ms: u64, include_save_point: bool) -> Result<Snapshot, SaveError> {
         if self.fault.is_some() {
             return Err(SaveError::Faulted);
         }
@@ -860,7 +874,14 @@ impl Vm<'_> {
             text_delay_ms: self.text_delay_ms,
             default_text_speeds: self.default_text_speeds,
             saving_allowed: self.saving_allowed,
-            save_checkpoint: self.save_checkpoint.clone(),
+            manual_save_points: self.manual_save_points,
+            page_save_point_pending: self.page_save_point_pending,
+            restore_save_point: false,
+            save_checkpoint: if include_save_point {
+                self.save_checkpoint.clone()
+            } else {
+                None
+            },
             subroutines: self.subroutines.clone(),
             call_arguments: self.call_arguments.clone(),
             loops: self.loops.clone(),
@@ -968,14 +989,26 @@ impl Vm<'_> {
         {
             return Err(SaveError::InvalidState("invalid pending image access"));
         }
+        if state.restore_save_point
+            && (!state.manual_save_points
+                || !state.saving_allowed
+                || state.save_checkpoint.is_some())
+        {
+            return Err(SaveError::InvalidState("invalid save point"));
+        }
         if state.save_checkpoint.as_ref().is_some_and(|checkpoint| {
-            state.saving_allowed
-                || !checkpoint.saving_allowed
+            !checkpoint.saving_allowed
                 || checkpoint.script != state.script
                 || checkpoint.wait_escapes != state.wait_escapes
                 || checkpoint.save_checkpoint.is_some()
+                || checkpoint.restore_save_point
         }) {
             return Err(SaveError::InvalidState("invalid save checkpoint"));
+        }
+        if state.restore_save_point {
+            // A slot already contains the checkpoint, so the file stores one copy.
+            state.restore_save_point = false;
+            state.save_checkpoint = Some(Box::new(state.clone()));
         }
         if !state
             .scene
@@ -1189,6 +1222,8 @@ impl Vm<'_> {
         self.text_delay_ms = state.text_delay_ms;
         self.default_text_speeds = state.default_text_speeds;
         self.saving_allowed = state.saving_allowed;
+        self.manual_save_points = state.manual_save_points;
+        self.page_save_point_pending = state.page_save_point_pending;
         self.save_checkpoint = state.save_checkpoint;
         self.subroutines = state.subroutines;
         self.call_arguments = state.call_arguments;

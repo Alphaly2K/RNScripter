@@ -1650,6 +1650,87 @@ fn left_or_right_click_wait_resumes_with_the_legacy_return_value() {
 }
 
 #[test]
+fn manual_save_points_preserve_dialogue_and_explicit_checkpoints() {
+    let program = Program::parse(
+        r#"*define
+autosaveoff
+game
+*start
+mov %0,1
+`First page@
+mov %0,2
+saveoff
+saveon
+savegame 1
+mov %0,3
+savepoint
+mov %0,4
+click
+savegame2 2,"Map checkpoint"
+textclear
+mov %0,5
+`Next page@
+mov %0,6
+savegame 3
+end
+"#,
+    )
+    .unwrap();
+    let save_slot = |slot| Yield::SaveSlot { slot, write: true };
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.run(1, Some(Input::Advance), 100).unwrap(), save_slot(1));
+    assert!(vm.saving_allowed());
+    assert_eq!(vm.number(0), 2);
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_game_at(1).unwrap(), 100)
+        .unwrap();
+    assert_eq!(restored.number(0), 1);
+    assert_eq!(restored.run(100, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(restored.scene().visible_text(), "First page");
+
+    assert_eq!(
+        vm.run(2, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    let live = vm.save_state().unwrap();
+    vm.restore_state(&live, 200).unwrap();
+    assert_eq!(vm.number(0), 4);
+    assert_eq!(
+        vm.run(201, Some(Input::Advance), 100).unwrap(),
+        save_slot(2)
+    );
+    let checkpoint = vm.save_game_at(201).unwrap();
+    assert_eq!(
+        vm.saved_caption(&checkpoint).unwrap().as_deref(),
+        Some("Map checkpoint")
+    );
+    restored.restore_state(&checkpoint, 300).unwrap();
+    assert_eq!(restored.number(0), 3);
+    assert_eq!(restored.run(300, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(restored.number(0), 4);
+    let checkpoint_again = restored.save_game_at(300).unwrap();
+    restored.restore_state(&checkpoint_again, 400).unwrap();
+    assert_eq!(restored.number(0), 3);
+
+    assert_eq!(
+        vm.run(202, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(
+        vm.run(203, Some(Input::Advance), 100).unwrap(),
+        save_slot(3)
+    );
+    restored
+        .restore_state(&vm.save_game_at(203).unwrap(), 500)
+        .unwrap();
+    assert_eq!(restored.number(0), 5);
+    assert_eq!(restored.run(500, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(restored.scene().visible_text(), "Next page");
+}
+
+#[test]
 fn saveoff_pins_slot_progress_across_host_snapshots_until_saveon() {
     let program = Program::parse(
         r#"*start

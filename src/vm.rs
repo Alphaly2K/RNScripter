@@ -773,6 +773,8 @@ pub struct Vm<'a> {
     default_text_speeds: [u32; 3],
     text_speed: TextSpeed,
     saving_allowed: bool,
+    manual_save_points: bool,
+    page_save_point_pending: bool,
     save_checkpoint: Option<Box<Snapshot>>,
     subroutines: BTreeSet<String>,
     call_arguments: BTreeMap<usize, Vec<String>>,
@@ -919,6 +921,8 @@ impl<'a> Vm<'a> {
             default_text_speeds: default_text_speeds(),
             text_speed: TextSpeed::default(),
             saving_allowed: true,
+            manual_save_points: false,
+            page_save_point_pending: true,
             save_checkpoint: None,
             subroutines: BTreeSet::new(),
             call_arguments: BTreeMap::new(),
@@ -1071,7 +1075,7 @@ impl<'a> Vm<'a> {
 
     /// Whether the script currently permits in-game save slots.
     pub fn saving_allowed(&self) -> bool {
-        self.saving_allowed
+        self.saving_allowed || (self.manual_save_points && self.save_checkpoint.is_some())
     }
 
     /// Whether the current button wait also accepts ordinary dialogue advance.
@@ -1188,39 +1192,41 @@ impl<'a> Vm<'a> {
                     wait,
                     literal,
                     starts_line,
-                } => {
-                    let depth = self.calls.len();
-                    if self
-                        .deferred_click_text
-                        .get(&depth)
-                        .is_some_and(|deferred| deferred.address == self.pc - 1)
-                    {
-                        let deferred = self.deferred_click_text.remove(&depth);
-                        self.show_text("", *wait, *literal, deferred, now_ms)
-                    } else if let Some(target) = self.pretext_hook
-                        && *starts_line
-                        && !self.dialogue_continued
-                        && self.pretext_depth.is_none()
-                        && (!self.dialogue_log.pagetag || self.dialogue_log.tag.is_none())
-                    {
-                        let tag = dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
-                            .map_or("", |(tag, _)| tag);
-                        self.dialogue_log.tag = Some(tag.to_owned());
-                        self.calls.push(self.pc);
-                        self.pretext_depth = Some(self.calls.len());
-                        self.pc = target;
-                        self.saving_allowed = false;
-                        Ok(())
-                    } else {
-                        let text = if *starts_line && self.pretext_hook.is_some() {
-                            dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
-                                .map_or(text.as_str(), |(_, tail)| tail)
+                } => self
+                    .prepare_dialogue_save_point(*starts_line, now_ms)
+                    .and_then(|()| {
+                        let depth = self.calls.len();
+                        if self
+                            .deferred_click_text
+                            .get(&depth)
+                            .is_some_and(|deferred| deferred.address == self.pc - 1)
+                        {
+                            let deferred = self.deferred_click_text.remove(&depth);
+                            self.show_text("", *wait, *literal, deferred, now_ms)
+                        } else if let Some(target) = self.pretext_hook
+                            && *starts_line
+                            && !self.dialogue_continued
+                            && self.pretext_depth.is_none()
+                            && (!self.dialogue_log.pagetag || self.dialogue_log.tag.is_none())
+                        {
+                            let tag = dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
+                                .map_or("", |(tag, _)| tag);
+                            self.dialogue_log.tag = Some(tag.to_owned());
+                            self.calls.push(self.pc);
+                            self.pretext_depth = Some(self.calls.len());
+                            self.pc = target;
+                            self.saving_allowed = false;
+                            Ok(())
                         } else {
-                            text
-                        };
-                        self.show_text(text, *wait, *literal, None, now_ms)
-                    }
-                }
+                            let text = if *starts_line && self.pretext_hook.is_some() {
+                                dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
+                                    .map_or(text.as_str(), |(_, tail)| tail)
+                            } else {
+                                text
+                            };
+                            self.show_text(text, *wait, *literal, None, now_ms)
+                        }
+                    }),
             };
             if let Err(message) = result {
                 let error = VmError {
@@ -1348,6 +1354,15 @@ impl<'a> Vm<'a> {
                 let destination = self.number_target(arg)?;
                 self.write_number(destination, decimal_prefix(piece));
             }
+        }
+        Ok(())
+    }
+
+    fn prepare_dialogue_save_point(&mut self, starts_line: bool, now_ms: u64) -> Exec {
+        if self.manual_save_points && starts_line && self.page_save_point_pending {
+            self.page_save_point_pending = false;
+            self.capture_save_checkpoint(now_ms, self.pc - 1)
+                .map_err(|error| error.to_string())?;
         }
         Ok(())
     }
@@ -2178,6 +2193,7 @@ impl<'a> Vm<'a> {
     }
 
     fn clear_text(&mut self) {
+        self.page_save_point_pending = true;
         self.dialogue_log.tag = None;
         self.dialogue_continued = false;
         self.scene.text.clear();
@@ -2223,6 +2239,7 @@ impl<'a> Vm<'a> {
         self.click_trap = ClickTrap::default();
         self.load_return = None;
         self.fast_forwarding = false;
+        self.page_save_point_pending = true;
         self.saving_allowed = true;
         self.save_checkpoint = None;
         self.call_arguments.clear();
@@ -2521,7 +2538,9 @@ impl<'a> Vm<'a> {
                     self.advance_page();
                 }
                 self.saving_allowed = true;
-                self.save_checkpoint = None;
+                if !self.manual_save_points {
+                    self.save_checkpoint = None;
+                }
             }
             "clickstr" => {
                 count(&args, 2, 2)?;
@@ -2616,15 +2635,26 @@ impl<'a> Vm<'a> {
                     _ => self.write_number(destination, 0),
                 }
             }
+            "autosaveoff" => {
+                count(&args, 0, 0)?;
+                self.manual_save_points = true;
+            }
+            "savepoint" => {
+                count(&args, 0, 0)?;
+                self.capture_save_checkpoint(now_ms, self.pc)
+                    .map_err(|error| error.to_string())?;
+            }
             "saveon" | "saveoff" => {
                 count(&args, 0, 0)?;
-                if name == "saveon" {
-                    self.save_checkpoint = None;
-                    self.saving_allowed = true;
-                } else if self.saving_allowed {
-                    self.capture_save_checkpoint(now_ms)
-                        .map_err(|error| error.to_string())?;
-                    self.saving_allowed = false;
+                if !self.manual_save_points {
+                    if name == "saveon" {
+                        self.save_checkpoint = None;
+                        self.saving_allowed = true;
+                    } else if self.saving_allowed {
+                        self.capture_save_checkpoint(now_ms, self.pc)
+                            .map_err(|error| error.to_string())?;
+                        self.saving_allowed = false;
+                    }
                 }
             }
             "maxkaisoupage" => {
