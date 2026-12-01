@@ -2280,6 +2280,18 @@ impl<'a> Vm<'a> {
                 });
             }
             "csel" => self.begin_custom_choice(&args)?,
+            "nextcsel" => {
+                count(&args, 1, 1)?;
+                let destination = self.number_target(args[0])?;
+                let next = self.calls.last().and_then(|&address| {
+                    self.program.ops[address..].iter().find(|located| {
+                        // The parser emits an empty text operation for the newline after `@`.
+                        !matches!(&located.op, Op::Text { text, wait: TextWait::None, .. } if text.is_empty())
+                    })
+                });
+                let is_choice = matches!(next, Some(located) if matches!(&located.op, Op::Command { name, .. } if name == "csel"));
+                self.write_number(destination, i32::from(is_choice));
+            }
             "getcselnum" => {
                 count(&args, 1, 1)?;
                 let slot = self.number_target(args[0])?;

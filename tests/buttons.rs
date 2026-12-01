@@ -341,6 +341,39 @@ end
 }
 
 #[test]
+fn text_hook_detects_the_choice_after_a_click_without_skipping_inline_dialogue() {
+    let program = Program::parse(
+        r#"*define
+textgosub *hook
+game
+*start
+`Wait@along the way@
+csel "Continue",*ending
+*hook
+nextcsel %0
+textbtnwait %1
+return
+*customsel
+click
+end
+*ending
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.number(0), 0);
+    assert_eq!(vm.run(1, Some(Input::Advance), 100).unwrap(), Yield::Button);
+    assert_eq!(vm.number(0), 1);
+    assert_eq!(
+        vm.run(2, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().text, "Waitalong the way\n");
+}
+
+#[test]
 fn vertical_choices_follow_the_shared_dialogue_cursor_after_wrap() {
     let program = Program::parse(
         r#"*start
