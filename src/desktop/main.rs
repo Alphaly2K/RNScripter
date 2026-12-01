@@ -23,7 +23,7 @@ use rnscripter::{
     TextSpeed, Vm, Yield,
 };
 use sdl2::event::Event;
-use sdl2::keyboard::Keycode;
+use sdl2::keyboard::{KeyboardState, Keycode, Scancode};
 use sdl2::messagebox::{MessageBoxFlag, show_simple_message_box};
 use sdl2::mouse::{MouseButton, MouseWheelDirection};
 use sdl2::pixels::Color;
@@ -167,6 +167,14 @@ fn run() -> HostResult<()> {
                         Action::ScriptLoad(slot)
                     });
                     State::System
+                }
+                Yield::CheckKey(name) => {
+                    events.pump_events();
+                    input = Some(Input::KeyPressed(
+                        canvas.window().has_input_focus()
+                            && key_pressed(&events.keyboard_state(), name),
+                    ));
+                    State::Budget
                 }
                 Yield::LocalClock => {
                     input = Some(host_clock::local_time());
@@ -881,6 +889,21 @@ impl WaitControl {
             }
             _ => None,
         }
+    }
+}
+
+fn key_pressed(state: &KeyboardState<'_>, name: &str) -> bool {
+    let down = |key| state.is_scancode_pressed(key);
+    match name.to_ascii_uppercase().as_str() {
+        " " | "SPACE" => down(Scancode::Space),
+        "RETURN" | "ENTER" => down(Scancode::Return) || down(Scancode::KpEnter),
+        "CTRL" => down(Scancode::LCtrl) || down(Scancode::RCtrl),
+        "SHIFT" => down(Scancode::LShift) || down(Scancode::RShift),
+        "PAGEUP" => down(Scancode::PageUp),
+        "PAGEDOWN" => down(Scancode::PageDown),
+        name => Keycode::from_name(name)
+            .and_then(Scancode::from_keycode)
+            .is_some_and(down),
     }
 }
 

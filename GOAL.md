@@ -38,5 +38,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `loadgosub` runs after a game slot is restored. An in-progress dialogue reveal finishes before the callback. Pending waits resume after it returns, and saves made in the callback resume the same invocation. Desktop scripted loads and terminal menu loads passed a round trip.
 - `getenter`, `gettab`, `getfunction`, and `getcursor` return their legacy key codes during button waits. Save states retain these requests. Completing the wait or running `btndef` clears them.
 - `allsphide` and `allspresume` mask ordinary sprites and standing portraits. `allsp2hide` and `allsp2resume` control extended sprites independently. Save states retain the masks and each sprite’s own visibility.
+- `checkkey` queries the desktop keyboard state as described in the NScripter manual. The terminal returns released for all keys. A saved request is sent to the host again when play resumes.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

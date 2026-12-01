@@ -351,6 +351,10 @@ enum SavedPause {
         path: String,
         destination: NumberTarget,
     },
+    CheckKey {
+        name: String,
+        destination: NumberTarget,
+    },
     SaveSlot {
         slot: u16,
         write: bool,
@@ -405,7 +409,8 @@ impl SavedPause {
                 ..
             } => [Some(*target), None, None, None],
             SavedPause::Button { slot, .. } => [Some(*slot), None, None, None],
-            SavedPause::FileExists { destination, .. } => [Some(*destination), None, None, None],
+            SavedPause::FileExists { destination, .. }
+            | SavedPause::CheckKey { destination, .. } => [Some(*destination), None, None, None],
             SavedPause::SaveSlot { slot: 0, .. }
             | SavedPause::SaveSlotCaption { slot: 0, .. }
             | SavedPause::SaveSlotTime { slot: 0, .. } => {
@@ -531,6 +536,10 @@ impl SavedPause {
                 path: path.clone(),
                 destination: *destination,
             },
+            Pause::CheckKey { name, destination } => Self::CheckKey {
+                name: name.clone(),
+                destination: *destination,
+            },
             Pause::SaveSlot { slot, write, .. } => Self::SaveSlot {
                 slot: *slot,
                 write: *write,
@@ -631,6 +640,7 @@ impl SavedPause {
             Self::ReadCsv(path) => Pause::ReadCsv(path),
             Self::WriteCsv { path, bytes } => Pause::WriteCsv { path, bytes },
             Self::FileExists { path, destination } => Pause::FileExists { path, destination },
+            Self::CheckKey { name, destination } => Pause::CheckKey { name, destination },
             Self::SaveSlot { slot, write } => Pause::SaveSlot {
                 slot,
                 write,

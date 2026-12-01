@@ -97,6 +97,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             Yield::SaveSlot { .. } => {
                 return Err("scripted save slots require the desktop host".into());
             }
+            Yield::CheckKey(_) => {
+                input = Some(Input::KeyPressed(false));
+                continue;
+            }
             Yield::LocalClock => {
                 #[cfg(feature = "desktop")]
                 {

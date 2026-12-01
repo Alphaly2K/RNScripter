@@ -615,3 +615,34 @@ end
         );
     }
 }
+
+#[test]
+fn key_polling_reissues_a_saved_host_request() {
+    let program = Program::parse(
+        r#"*start
+dim ?0[0]
+checkkey ?0[0],"CTRL"
+mov %0,?0[0]
+checkkey %1," "
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::CheckKey("CTRL"));
+    let saved = vm.save_state().unwrap();
+    vm.restore_state(&saved, 500).unwrap();
+    assert_eq!(
+        vm.run(500, Some(Input::Advance), 100).unwrap(),
+        Yield::CheckKey("CTRL")
+    );
+    assert_eq!(
+        vm.run(500, Some(Input::KeyPressed(true)), 100).unwrap(),
+        Yield::CheckKey(" ")
+    );
+    assert_eq!(
+        vm.run(501, Some(Input::KeyPressed(false)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!([vm.number(0), vm.number(1)], [1, 0]);
+}

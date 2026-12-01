@@ -432,6 +432,7 @@ pub enum Input {
     /// A right click during a left-or-right-click wait.
     RightClick,
     FileExists(bool),
+    KeyPressed(bool),
     SpriteSize([u32; 2]),
     SaveSlotExists(bool),
     /// Local month, day, hour, and minute for the slot, if available.
@@ -460,6 +461,8 @@ pub enum Yield<'a> {
     System(SystemRequest),
     /// Check a game resource and return the result with `Input::FileExists`.
     FileExists(&'a str),
+    /// Query a named key in the host and answer with `Input::KeyPressed`.
+    CheckKey(&'a str),
     /// Move the host pointer to a position in script coordinates and resume with `Input::Advance`.
     MovePointer([i32; 2]),
     /// Measure one sprite cell in script pixels and return it with `Input::SpriteSize`.
@@ -563,6 +566,10 @@ enum Pause {
     },
     FileExists {
         path: String,
+        destination: NumberTarget,
+    },
+    CheckKey {
+        name: String,
         destination: NumberTarget,
     },
     SaveSlot {
@@ -930,6 +937,7 @@ impl<'a> Vm<'a> {
             Some(Pause::Button { .. }) => Yield::Button,
             Some(Pause::System(request)) => Yield::System(*request),
             Some(Pause::FileExists { path, .. }) => Yield::FileExists(path),
+            Some(Pause::CheckKey { name, .. }) => Yield::CheckKey(name),
             Some(Pause::SaveSlot { slot, write, .. }) => Yield::SaveSlot {
                 slot: *slot,
                 write: *write,
@@ -1344,6 +1352,9 @@ impl<'a> Vm<'a> {
         let deadline_reached = self.input_wait_deadline().is_some_and(|at| now_ms >= at);
         let mut click_sound = None;
         match (&self.pause, input) {
+            (Some(Pause::CheckKey { destination, .. }), Some(Input::KeyPressed(pressed))) => {
+                self.write_number(*destination, i32::from(pressed));
+            }
             (Some(Pause::FileExists { destination, .. }), Some(Input::FileExists(exists)))
             | (
                 Some(Pause::SaveSlotExists { destination, .. }),
@@ -1781,6 +1792,13 @@ impl<'a> Vm<'a> {
             "csvwrite" => self.csv_write(&args)?,
             "csveof" => self.csv_eof(&args)?,
             "csvclose" => self.csv_close(&args)?,
+            "checkkey" => {
+                count(&args, 2, 2)?;
+                self.pause = Some(Pause::CheckKey {
+                    destination: self.number_target(args[0])?,
+                    name: self.string_expr(args[1])?,
+                });
+            }
             "fileexist" => {
                 count(&args, 2, 2)?;
                 self.pause = Some(Pause::FileExists {
