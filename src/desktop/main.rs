@@ -153,6 +153,10 @@ fn run() -> HostResult<()> {
                     asset_request = assets::AssetRequest::from_yield(request);
                     State::Budget
                 }
+                Yield::SaveSlotExists(slot) => {
+                    input = Some(Input::SaveSlotExists(saves.has_slot(usize::from(slot))));
+                    State::Budget
+                }
                 Yield::SpriteSize(sprite) => {
                     sprite_to_measure = Some(sprite.clone());
                     State::Budget
@@ -480,7 +484,7 @@ fn run() -> HostResult<()> {
                         }
                         skipping = false;
                         vm.set_auto_mode(false, now);
-                        menu = Some(Menu::slots(&saves, key == Keycode::F5));
+                        menu = Some(Menu::slots(&saves, key == Keycode::F5, vm.save_menu(), 0));
                         dirty = true;
                         break;
                     }
@@ -550,7 +554,12 @@ fn run() -> HostResult<()> {
                     match request {
                         SystemRequest::Save if !vm.saving_allowed() => {}
                         SystemRequest::Save | SystemRequest::Load => {
-                            menu = Some(Menu::slots(&saves, request == SystemRequest::Save));
+                            menu = Some(Menu::slots(
+                                &saves,
+                                request == SystemRequest::Save,
+                                vm.save_menu(),
+                                0,
+                            ));
                         }
                         SystemRequest::Menu => {
                             menu = Some(Menu::system(
@@ -645,6 +654,9 @@ fn run() -> HostResult<()> {
                     }
                 }
                 Action::History(index) => menu = Some(Menu::history(&history, index)),
+                Action::SlotPage { saving, page } => {
+                    menu = Some(Menu::slots(&saves, saving, vm.save_menu(), page));
+                }
                 Action::Confirm(action) => menu = Some(Menu::confirm(action)),
                 Action::Confirmed(Confirmation::Quit) => return Ok(()),
                 Action::Confirmed(Confirmation::Reset) => {

@@ -22,6 +22,23 @@ pub struct MenuSelectColors {
     pub unavailable: [u8; 3],
 }
 
+/// Script settings for the host's save and load menus.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveMenu {
+    pub slots: u8,
+    /// Save heading, load heading, and slot label.
+    pub names: Option<[String; 3]>,
+}
+
+impl Default for SaveMenu {
+    fn default() -> Self {
+        Self {
+            slots: 9,
+            names: None,
+        }
+    }
+}
+
 /// Events with an optional script sound in the in-game system menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuSound {
@@ -119,6 +136,10 @@ impl Vm<'_> {
 
     pub fn menu_select_colors(&self) -> Option<MenuSelectColors> {
         self.menu_select_colors
+    }
+
+    pub fn save_menu(&self) -> &SaveMenu {
+        &self.save_menu
     }
 
     pub fn menu_sound(&self, event: MenuSound) -> Option<&str> {

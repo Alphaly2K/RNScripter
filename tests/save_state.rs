@@ -1062,3 +1062,52 @@ end
         [3, 20, 30, 1, 0, 0, 0]
     );
 }
+
+#[test]
+fn custom_save_menu_and_pending_slot_check_survive_restore() {
+    let program = Program::parse(
+        r#"*define
+savenumber 12
+savename "Write progress","Continue from file","Bookmark"
+game
+*start
+dim ?0[0]
+savefileexist ?0[0],12
+mov %0,?0[0]
+mov %1,10
+savefileexist %1,0
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.save_menu().slots, 9);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::SaveSlotExists(12));
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(restored.save_menu().slots, 12);
+    assert_eq!(
+        restored
+            .save_menu()
+            .names
+            .as_ref()
+            .unwrap()
+            .each_ref()
+            .map(String::as_str),
+        ["Write progress", "Continue from file", "Bookmark"]
+    );
+    assert_eq!(
+        restored.run(10, None, 100).unwrap(),
+        Yield::SaveSlotExists(12)
+    );
+    assert_eq!(
+        restored
+            .run(10, Some(Input::SaveSlotExists(true)), 100)
+            .unwrap(),
+        Yield::End
+    );
+    assert_eq!([restored.number(0), restored.number(1)], [1, 0]);
+}

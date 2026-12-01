@@ -8,7 +8,6 @@ use sha2::{Digest, Sha256};
 
 use crate::assets::{HostResult, write_atomic};
 
-pub const SLOT_COUNT: usize = 6;
 const GLOBALS: &str = "globals.rns";
 
 pub struct Saves {

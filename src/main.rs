@@ -91,6 +91,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 input = assets.complete(request, &mut vm)?;
                 continue;
             }
+            Yield::SaveSlotExists(_) => {
+                input = Some(Input::SaveSlotExists(false));
+                continue;
+            }
             Yield::SpriteSize(_) => return Err("sprite size requires the desktop host".into()),
             Yield::Message { title, text } => {
                 println!("{title}\n{text}");

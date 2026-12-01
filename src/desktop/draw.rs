@@ -1184,7 +1184,8 @@ impl ChoiceLayout {
         body: bool,
         style: Option<MenuWindowStyle>,
     ) -> Self {
-        let max_height = (height / (count as u32 + 2)).max(12);
+        let reserved = if body { height / 5 } else { 0 };
+        let max_height = ((height - reserved) / (count as u32 + 2)).max(12);
         let row_height = style.map_or(max_height.min(42), |style| {
             style.font_size[1]
                 .saturating_add(style.spacing[1])

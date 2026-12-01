@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
 use rnscripter::{
-    MenuBarAction, MenuBarEntry, MenuItem, MenuSelectColors, MenuSound, SystemRequest, TextSpeed,
+    MenuBarAction, MenuBarEntry, MenuItem, MenuSelectColors, MenuSound, SaveMenu, SystemRequest,
+    TextSpeed,
 };
 
-use crate::saves::{SLOT_COUNT, Saves};
+use crate::saves::Saves;
 
 #[derive(Clone, Copy)]
 pub enum Action {
     Confirm(Confirmation),
     Confirmed(Confirmation),
     EmptySlot,
+    SlotPage { saving: bool, page: usize },
     System(SystemRequest),
     History(usize),
     MenuBranch(usize),
@@ -156,12 +158,18 @@ impl Menu {
         panel
     }
 
-    pub fn slots(saves: &Saves, saving: bool) -> Self {
-        Self::new(
-            (1..=SLOT_COUNT).map(|slot| {
+    pub fn slots(saves: &Saves, saving: bool, settings: &SaveMenu, page: usize) -> Self {
+        const PER_PAGE: usize = 9;
+        let names = settings.names.as_ref();
+        let default_label = if saving { "Save" } else { "Load" };
+        let slot_label = names.map_or(default_label, |names| names[2].as_str());
+        let count = usize::from(settings.slots);
+        let first = page * PER_PAGE + 1;
+        let last = (first + PER_PAGE - 1).min(count);
+        let mut items: Vec<_> = (first..=last)
+            .map(|slot| {
                 let exists = saves.has_slot(slot);
                 let status = if exists { "Saved" } else { "Empty" };
-                let verb = if saving { "Save" } else { "Load" };
                 let action = if saving {
                     Action::Confirm(Confirmation::Save(slot))
                 } else if exists {
@@ -169,10 +177,30 @@ impl Menu {
                 } else {
                     Action::EmptySlot
                 };
-                (format!("{verb} {slot}  ·  {status}"), action)
-            }),
-            "Back",
-        )
+                (format!("{slot_label} {slot}  ·  {status}"), action)
+            })
+            .collect();
+        if page > 0 {
+            items.push((
+                "Previous page".into(),
+                Action::SlotPage {
+                    saving,
+                    page: page - 1,
+                },
+            ));
+        }
+        if last < count {
+            items.push((
+                "Next page".into(),
+                Action::SlotPage {
+                    saving,
+                    page: page + 1,
+                },
+            ));
+        }
+        let mut menu = Self::new(items, "Back");
+        menu.body = names.map(|names| names[usize::from(!saving)].clone());
+        menu
     }
 
     pub fn confirm(action: Confirmation) -> Self {

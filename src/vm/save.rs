@@ -186,6 +186,8 @@ struct Snapshot {
     #[serde(default)]
     menu_sounds: [String; 7],
     #[serde(default)]
+    save_menu: SaveMenu,
+    #[serde(default)]
     click_sounds: [String; 2],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_sprite_font: Option<TextSpriteFont>,
@@ -267,6 +269,10 @@ enum SavedPause {
         path: String,
         destination: NumberTarget,
     },
+    SaveSlotExists {
+        slot: u16,
+        destination: NumberTarget,
+    },
     SpriteSize {
         sprite: u16,
         width: NumberTarget,
@@ -340,6 +346,10 @@ impl SavedPause {
             },
             Pause::FileExists { path, destination } => Self::FileExists {
                 path: path.clone(),
+                destination: *destination,
+            },
+            Pause::SaveSlotExists { slot, destination } => Self::SaveSlotExists {
+                slot: *slot,
                 destination: *destination,
             },
             Pause::SpriteSize {
@@ -416,6 +426,9 @@ impl SavedPause {
             Self::ReadCsv(path) => Pause::ReadCsv(path),
             Self::WriteCsv { path, bytes } => Pause::WriteCsv { path, bytes },
             Self::FileExists { path, destination } => Pause::FileExists { path, destination },
+            Self::SaveSlotExists { slot, destination } => {
+                Pause::SaveSlotExists { slot, destination }
+            }
             Self::SpriteSize {
                 sprite,
                 width,
@@ -504,6 +517,7 @@ impl Vm<'_> {
             menu_window_style: self.menu_window_style,
             menu_select_colors: self.menu_select_colors,
             menu_sounds: self.menu_sounds.clone(),
+            save_menu: self.save_menu.clone(),
             click_sounds: self.click_sounds.clone(),
             text_sprite_font: self.text_sprite_font.clone(),
             looping_audio: self.looping_audio.clone(),
@@ -607,6 +621,9 @@ impl Vm<'_> {
         if state.arrays.values().any(|array| !array.valid()) {
             return Err(SaveError::InvalidState("invalid numeric array"));
         }
+        if state.save_menu.slots > 20 {
+            return Err(SaveError::InvalidState("invalid save slot count"));
+        }
         let pending_targets = match &state.pause {
             Some(SavedPause::Choice {
                 mode: ChoiceMode::Number(target),
@@ -614,6 +631,12 @@ impl Vm<'_> {
             }) => [Some(*target), None, None],
             Some(SavedPause::Button { slot, .. }) => [Some(*slot), None, None],
             Some(SavedPause::FileExists { destination, .. }) => [Some(*destination), None, None],
+            Some(SavedPause::SaveSlotExists { slot, destination }) => {
+                if *slot == 0 {
+                    return Err(SaveError::InvalidState("invalid save slot request"));
+                }
+                [Some(*destination), None, None]
+            }
             Some(SavedPause::SpriteSize {
                 sprite,
                 width,
@@ -750,6 +773,7 @@ impl Vm<'_> {
         self.menu_window_style = state.menu_window_style;
         self.menu_select_colors = state.menu_select_colors;
         self.menu_sounds = state.menu_sounds;
+        self.save_menu = state.save_menu;
         self.click_sounds = state.click_sounds;
         self.text_sprite_font = state.text_sprite_font;
         self.stop_skip_pending = false;

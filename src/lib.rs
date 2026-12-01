@@ -16,7 +16,7 @@ pub use script::{Program, ScriptEncoding, ScriptError, ScriptFormat, TextWait};
 pub use vm::{
     AudioBus, AudioEvent, Background, Button, DialogueGlyph, DialogueLink, Effect, Input,
     MenuBarAction, MenuBarEntry, MenuItem, MenuSelectColors, MenuSound, MenuWindowStyle,
-    MultilineTextStyle, SaveError, Scene, Shake, ShakeAxis, Sprite, SpriteButton, SpriteTransform,
-    StandingPosition, SystemRequest, TextChoiceButton, TextDirection, TextSpeed, TextSpriteFont,
-    TextSpriteMetrics, TextWindow, Vm, VmError, Yield,
+    MultilineTextStyle, SaveError, SaveMenu, Scene, Shake, ShakeAxis, Sprite, SpriteButton,
+    SpriteTransform, StandingPosition, SystemRequest, TextChoiceButton, TextDirection, TextSpeed,
+    TextSpriteFont, TextSpriteMetrics, TextWindow, Vm, VmError, Yield,
 };

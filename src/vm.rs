@@ -18,7 +18,7 @@ use custom_choices::CustomChoice;
 pub use custom_choices::TextChoiceButton;
 
 pub use menu_bar::{
-    MenuBarAction, MenuBarEntry, MenuSelectColors, MenuSound, MenuWindowStyle, TextSpeed,
+    MenuBarAction, MenuBarEntry, MenuSelectColors, MenuSound, MenuWindowStyle, SaveMenu, TextSpeed,
 };
 pub use save::SaveError;
 pub use text_buttons::DialogueLink;
@@ -404,6 +404,7 @@ pub enum Input {
     AdvanceSilently,
     FileExists(bool),
     SpriteSize([u32; 2]),
+    SaveSlotExists(bool),
     /// Zero-based index into the current choice list.
     Choose(usize),
     /// Script button ID, zero for a click outside, or negative one for cancel.
@@ -426,6 +427,8 @@ pub enum Yield<'a> {
     FileExists(&'a str),
     /// Measure one sprite cell in script pixels and return it with `Input::SpriteSize`.
     SpriteSize(&'a Sprite),
+    /// Check a slot in the host's save storage and answer with `Input::SaveSlotExists`.
+    SaveSlotExists(u16),
     /// Read game resource bytes, then call `Vm::provide_csv`.
     ReadCsv(&'a str),
     /// Save CSV bytes, then resume with `Input::Advance`.
@@ -511,6 +514,10 @@ enum Pause {
         path: String,
         destination: NumberTarget,
     },
+    SaveSlotExists {
+        slot: u16,
+        destination: NumberTarget,
+    },
     SpriteSize {
         sprite: u16,
         width: NumberTarget,
@@ -594,6 +601,7 @@ pub struct Vm<'a> {
     menu_window_style: Option<MenuWindowStyle>,
     menu_select_colors: Option<MenuSelectColors>,
     menu_sounds: [String; 7],
+    save_menu: SaveMenu,
     click_sounds: [String; 2],
     text_sprite_font: Option<TextSpriteFont>,
     lookback_flush_pending: bool,
@@ -691,6 +699,7 @@ impl<'a> Vm<'a> {
             menu_window_style: None,
             menu_select_colors: None,
             menu_sounds: Default::default(),
+            save_menu: SaveMenu::default(),
             click_sounds: Default::default(),
             text_sprite_font: None,
             lookback_flush_pending: false,
@@ -832,6 +841,7 @@ impl<'a> Vm<'a> {
             Some(Pause::Button { .. }) => Yield::Button,
             Some(Pause::System(request)) => Yield::System(*request),
             Some(Pause::FileExists { path, .. }) => Yield::FileExists(path),
+            Some(Pause::SaveSlotExists { slot, .. }) => Yield::SaveSlotExists(*slot),
             Some(Pause::SpriteSize { sprite, .. }) => {
                 Yield::SpriteSize(&self.staged_sprites[sprite])
             }
@@ -1189,7 +1199,11 @@ impl<'a> Vm<'a> {
         let deadline_reached = self.input_wait_deadline().is_some_and(|at| now_ms >= at);
         let mut click_sound = None;
         match (&self.pause, input) {
-            (Some(Pause::FileExists { destination, .. }), Some(Input::FileExists(exists))) => {
+            (Some(Pause::FileExists { destination, .. }), Some(Input::FileExists(exists)))
+            | (
+                Some(Pause::SaveSlotExists { destination, .. }),
+                Some(Input::SaveSlotExists(exists)),
+            ) => {
                 self.write_number(*destination, i32::from(exists));
             }
 
@@ -1615,6 +1629,32 @@ impl<'a> Vm<'a> {
             "linepage" => {
                 count(&args, 0, 0)?;
                 self.linepage = true;
+            }
+            "savenumber" => {
+                count(&args, 1, 1)?;
+                let slots = self.number_expr(args[0])?;
+                if !(0..=20).contains(&slots) {
+                    return Err("savenumber expects 0 to 20 slots".into());
+                }
+                self.save_menu.slots = slots as u8;
+            }
+            "savename" => {
+                count(&args, 3, 3)?;
+                self.save_menu.names = Some([
+                    self.string_expr(args[0])?,
+                    self.string_expr(args[1])?,
+                    self.string_expr(args[2])?,
+                ]);
+            }
+            "savefileexist" => {
+                count(&args, 2, 2)?;
+                let destination = self.number_target(args[0])?;
+                match u16::try_from(self.number_expr(args[1])?) {
+                    Ok(slot) if slot != 0 => {
+                        self.pause = Some(Pause::SaveSlotExists { slot, destination })
+                    }
+                    _ => self.write_number(destination, 0),
+                }
             }
             "saveon" | "saveoff" => {
                 count(&args, 0, 0)?;
