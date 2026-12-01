@@ -3516,19 +3516,34 @@ impl<'a> Vm<'a> {
 
     fn conditional(&mut self, name: &str, raw: &str, line: usize, now_ms: u64) -> Exec {
         let mut rest = raw;
-        let mut comparison = self.comparison(rest)?;
-        let mut satisfied = comparison.0;
-        rest = comparison.1;
-        while let Some(next) = rest.strip_prefix('&') {
-            comparison = self.comparison(next.strip_prefix('&').unwrap_or(next))?;
-            satisfied &= comparison.0;
-            rest = comparison.1;
-        }
-        let (cmd, args) = command(rest);
-        if cmd.is_empty() {
-            return Err("condition requires an inline command".into());
-        }
-        if satisfied == (name == "if") {
+        let mut chain = None;
+        let mut any_matched = false;
+        let satisfied = loop {
+            let (value, tail) = self.comparison(rest)?;
+            rest = tail;
+            let matched = value == (name == "if");
+            any_matched |= matched;
+            let Some(join) = rest.chars().next().filter(|ch| matches!(ch, '&' | '|')) else {
+                break if chain == Some('|') {
+                    any_matched
+                } else {
+                    matched
+                };
+            };
+            if chain.is_some_and(|previous| previous != join) {
+                return Err("cannot mix & and | in a condition".into());
+            }
+            if join == '&' && !matched {
+                break false;
+            }
+            chain = Some(join);
+            rest = rest.trim_start_matches(join);
+        };
+        if satisfied {
+            let (cmd, args) = command(rest);
+            if cmd.is_empty() {
+                return Err("condition requires an inline command".into());
+            }
             let command = cmd.to_ascii_lowercase();
             let builtin = command.strip_prefix('_').unwrap_or(&command);
             if matches!(builtin, "if" | "notif") && !self.subroutines.contains(&command) {

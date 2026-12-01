@@ -742,3 +742,34 @@ end
         ImageTransparency::Alpha
     );
 }
+
+#[test]
+fn condition_chains_support_or_and_negate_each_notif_comparison() {
+    let program = Program::parse(
+        r#"*define
+game
+*start
+if %0=1 || %0=0 mov %1,1
+if %0=1 | %0=2 mov %2,1:mov %3,1
+notif %0=0 && %0=1 mov %4,1
+notif %0=1 & %0=2 mov %5,1
+notif %0=0 || %0=1 mov %6,1
+notif %0=0 | %0=0 mov %7,1
+if %0=1 && 1/0=0 mov %8,1
+if "a|b"="a|b" | %0=1 mov %9,1
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
+    assert_eq!(
+        (1..=9).map(|id| vm.number(id)).collect::<Vec<_>>(),
+        [1, 0, 0, 0, 1, 1, 0, 0, 1]
+    );
+
+    let mixed = Program::parse("*start\nif 1=1 & 1=1 | 1=1 end\n").unwrap();
+    let mut vm = Vm::new(&mixed);
+    let error = vm.run(0, None, 100).unwrap_err();
+    assert_eq!(error.message, "cannot mix & and | in a condition");
+}
