@@ -2,17 +2,25 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Exec, TextDirection, Vm};
+use super::{Exec, TextDirection, Vm, translate};
 
 /// A text button with a script-supplied position and ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextChoiceButton {
     pub caption: String,
+    #[serde(skip)]
+    pub(crate) translation: Option<String>,
     pub position: [i32; 2],
     pub font_size: [u16; 2],
     pub hovered: bool,
     #[serde(default)]
     pub direction: TextDirection,
+}
+
+impl TextChoiceButton {
+    pub fn presentation_caption(&self) -> &str {
+        self.translation.as_deref().unwrap_or(&self.caption)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -61,6 +69,7 @@ impl Vm<'_> {
             return Ok(());
         }
         let button = TextChoiceButton {
+            translation: translate(self.translator.as_ref(), &choice.caption),
             caption: choice.caption.clone(),
             position: [self.number_expr(args[2])?, self.number_expr(args[3])?],
             font_size: self.text_font_size(),
@@ -78,8 +87,6 @@ impl Vm<'_> {
     }
 
     pub(super) fn text_cursor_position(&self) -> [i32; 2] {
-        self.scene
-            .position_dialogue(|_| Ok::<(), std::convert::Infallible>(()))
-            .unwrap_or_else(|never| match never {})
+        self.scene.source_cursor()
     }
 }

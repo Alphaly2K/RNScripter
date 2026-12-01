@@ -8,6 +8,8 @@ mod draw;
 mod host_clock;
 #[path = "../host_script.rs"]
 mod host_script;
+#[path = "../host_translation.rs"]
+mod host_translation;
 mod menu;
 mod saves;
 mod transition;
@@ -46,6 +48,7 @@ struct Options {
     software: bool,
     mute: bool,
     save_dir: Option<PathBuf>,
+    translation_patch: Option<PathBuf>,
 }
 
 fn main() {
@@ -66,6 +69,11 @@ fn run() -> HostResult<()> {
         _ => ScriptEncoding::ShiftJis,
     });
     let program = Program::from_bytes(&script, format, encoding)?;
+    let mut vm = Vm::with_seed(&program, RandomState::new().hash_one(()));
+    if let Some(path) = &options.translation_patch {
+        let patch = host_translation::read_patch(path)?;
+        vm.set_text_translator(move |source| patch.get(source).cloned());
+    }
     let assets = files.assets()?;
     let (width, height) = program.screen_size();
     let size = (width, height);
@@ -87,7 +95,6 @@ fn run() -> HostResult<()> {
     let mut transitions = Transitions::new(&creator, size)?;
     let mut draw = Draw::new(&creator, &assets, options.font.as_deref(), size)?;
     let mut events = sdl.event_pump()?;
-    let mut vm = Vm::with_seed(&program, RandomState::new().hash_one(()));
     let mut saves = Saves::new(&options.root, options.save_dir)?;
     if let Err(error) = saves.restore_globals(&mut vm) {
         eprintln!("Could not load global variables: {error}");
@@ -949,12 +956,13 @@ fn options() -> HostResult<Option<Options>> {
     let mut software = false;
     let mut mute = false;
     let mut save_dir = None;
+    let mut translation_patch = None;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("-h" | "--help") => {
                 println!(
-                    "Usage: rnscripter-play [--font FONT] [--shift-jis | --utf8] [--software] [--mute] [--save-dir DIRECTORY] GAME_DIRECTORY"
+                    "Usage: rnscripter-play [--font FONT] [--shift-jis | --utf8] [--software] [--mute] [--save-dir DIRECTORY] [--translation-patch PATH] GAME_DIRECTORY"
                 );
                 return Ok(None);
             }
@@ -968,6 +976,11 @@ fn options() -> HostResult<Option<Options>> {
             Some("--save-dir") => {
                 save_dir = Some(PathBuf::from(
                     args.next().ok_or("--save-dir requires a path")?,
+                ));
+            }
+            Some("--translation-patch") => {
+                translation_patch = Some(PathBuf::from(
+                    args.next().ok_or("--translation-patch requires a path")?,
                 ));
             }
             Some(flag) if flag.starts_with('-') => {
@@ -984,5 +997,6 @@ fn options() -> HostResult<Option<Options>> {
         software,
         mute,
         save_dir,
+        translation_patch,
     }))
 }

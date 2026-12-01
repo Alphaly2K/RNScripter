@@ -10,6 +10,7 @@ mod menu_bar;
 mod save;
 mod text_buttons;
 mod text_layout;
+mod translation;
 
 use animation::{Animation, StandingAnimation};
 use arrays::{NumberTarget, NumericArray};
@@ -29,6 +30,7 @@ pub use text_buttons::DialogueLink;
 use text_buttons::TextButtons;
 pub use text_layout::{DialogueGlyph, TextDirection};
 use text_layout::{LineBreakRules, RubySpan, RubyStyle};
+use translation::{TranslationSpan, Translator, translate};
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -231,6 +233,8 @@ pub struct Scene {
     #[serde(default)]
     pub window_behind_sprites: bool,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    translation_spans: Vec<TranslationSpan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dialogue_font: Option<String>,
     #[serde(default = "default_shadow_offset")]
@@ -308,6 +312,7 @@ impl Default for Scene {
             standing_layer: default_standing_layer(),
             window_behind_sprites: false,
             text: String::new(),
+            translation_spans: Vec::new(),
             dialogue_font: None,
             text_shadow_offset: default_shadow_offset(),
             visible_text_end: None,
@@ -542,6 +547,7 @@ enum Pause {
     LeftOrRightClick,
     Choice {
         options: Vec<String>,
+        display_options: Option<Vec<String>>,
         targets: Vec<usize>,
         mode: ChoiceMode,
     },
@@ -630,6 +636,7 @@ impl ForLoop {
 
 pub struct Vm<'a> {
     program: &'a Program,
+    translator: Option<Translator<'a>>,
     pc: usize,
     calls: Vec<usize>,
     text_hook: Option<usize>,
@@ -740,6 +747,7 @@ impl<'a> Vm<'a> {
     pub fn with_seed(program: &'a Program, seed: u64) -> Self {
         Self {
             program,
+            translator: None,
             pc: program
                 .labels
                 .get("define")
@@ -835,6 +843,16 @@ impl<'a> Vm<'a> {
     fn script_elapsed_ms(&self, now_ms: u64) -> u64 {
         self.script_timer_origin_ms
             .map_or(0, |origin| elapsed_ms(now_ms, origin))
+    }
+
+    /// Install a Host lookup for display text. An absent or empty result displays the source.
+    /// The callback should return promptly. The Host owns translation data and I/O.
+    pub fn set_text_translator(
+        &mut self,
+        translator: impl Fn(&str) -> Option<String> + Send + Sync + 'a,
+    ) {
+        self.translator = Some(Box::new(translator));
+        self.refresh_text_translations();
     }
 
     pub fn scene(&self) -> &Scene {
@@ -992,7 +1010,11 @@ impl<'a> Vm<'a> {
         Ok(match &self.pause {
             None => Yield::Budget,
             Some(Pause::Advance { .. } | Pause::LeftOrRightClick) => Yield::Advance,
-            Some(Pause::Choice { options, .. }) => Yield::Choice(options),
+            Some(Pause::Choice {
+                options,
+                display_options,
+                ..
+            }) => Yield::Choice(display_options.as_deref().unwrap_or(options)),
             Some(Pause::Button { .. }) => Yield::Button,
             Some(Pause::System(request)) => Yield::System(*request),
             Some(Pause::FileExists { path, .. }) => Yield::FileExists(path),
@@ -1023,6 +1045,42 @@ impl<'a> Vm<'a> {
             },
             Some(Pause::End) => Yield::End,
         })
+    }
+
+    fn translate_options(&self, options: &[String]) -> Option<Vec<String>> {
+        let translator = self.translator.as_ref()?;
+        Some(
+            options
+                .iter()
+                .map(|source| translate(Some(translator), source).unwrap_or_else(|| source.clone()))
+                .collect(),
+        )
+    }
+
+    /// Re-read translation results after the Host updates its cache.
+    pub fn refresh_text_translations(&mut self) {
+        for span in &mut self.scene.translation_spans {
+            span.replacement = translate(
+                self.translator.as_ref(),
+                &self.scene.text[span.source.clone()],
+            );
+        }
+        if let Some(Pause::Choice { options, .. }) = &self.pause {
+            let translated = self.translate_options(options);
+            if let Some(Pause::Choice {
+                display_options, ..
+            }) = &mut self.pause
+            {
+                *display_options = translated;
+            }
+        }
+        for button in self
+            .choice_buttons
+            .values_mut()
+            .chain(self.scene.choice_buttons.values_mut())
+        {
+            button.translation = translate(self.translator.as_ref(), &button.caption);
+        }
     }
 
     fn pretext_line(&self, address: usize) -> Option<&'a Op> {
@@ -1069,9 +1127,25 @@ impl<'a> Vm<'a> {
         } else {
             self.append_dialogue_with_assignments(text)?;
         }
+        let end = self.scene.text.len();
+        let source = &self.scene.text[start..end];
+        if self.translator.is_some()
+            && self
+                .scene
+                .ruby_spans
+                .last()
+                .is_none_or(|span| span.end <= start)
+            && !self.scene.text_buttons.has_link_from(start)
+            && !source.trim().is_empty()
+        {
+            self.scene.translation_spans.push(TranslationSpan {
+                source: start..end,
+                replacement: translate(self.translator.as_ref(), source),
+            });
+        }
         self.dialogue_characters = self
             .dialogue_characters
-            .saturating_add(self.scene.text[start..].chars().count() as u64);
+            .saturating_add(source.chars().count() as u64);
         let wait = if self.linepage && wait == TextWait::None && !text.is_empty() {
             TextWait::Page
         } else {
@@ -1710,6 +1784,7 @@ impl<'a> Vm<'a> {
         self.dialogue_log.tag = None;
         self.dialogue_continued = false;
         self.scene.text.clear();
+        self.scene.translation_spans.clear();
         self.dialogue_characters = 0;
         self.scene.visible_text_end = None;
         self.scene.ruby_spans.clear();
@@ -2432,8 +2507,10 @@ impl<'a> Vm<'a> {
                 if options.is_empty() {
                     return Err(format!("{name} has no visible choices"));
                 }
+                let display_options = self.translate_options(&options);
                 self.pause = Some(Pause::Choice {
                     options,
+                    display_options,
                     targets,
                     mode,
                 });

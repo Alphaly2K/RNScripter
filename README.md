@@ -22,6 +22,16 @@ cargo run --locked -- --trace demos/crossing/0.txt
 
 Press Enter to advance and enter `1` or `2` to choose a route. `--trace` prints scene changes and audio requests. The terminal host is intended for script debugging.
 
+## Translation patches
+
+Both hosts accept `--translation-patch PATH`. The patch is a UTF-8 file keyed by the original dialogue or choice text. Text without a matching entry is displayed as written. Dialogue segments with ruby readings or clickable text links use their source text.
+
+```sh
+cargo run --locked --features desktop --bin rnscripter-play -- --translation-patch patch.json demos/crossing
+```
+
+A JSON object maps source strings to translations, for example `{"The lantern is lit.": "灯笼亮了。"}`. JSON arrays and `.jsonl` files use entries with `source` and either `translation` or `target`. A `.tsv` file uses one pair per line with a tab between the source and its translation. Lines starting with `#` are comments in TSV.
+
 ## Compatibility
 
 Both routes of the bundled *Crossing* demo have been compared with ONScripter Yuri. The public NScripter demo *Utakata* (泡沫) exercises Windows-31J, compressed archives, scene effects, branching, and persistent progress through eleven endings. See the [compatibility checks](docs/compatibility.md) for the tested scope and remaining gaps.

@@ -14,17 +14,28 @@ mod host_assets;
 #[cfg(feature = "desktop")]
 mod host_clock;
 mod host_script;
+mod host_translation;
+
+const USAGE: &str =
+    "Usage: rnscripter [--shift-jis] [--trace] [--translation-patch PATH] SCRIPT_OR_GAME_DIRECTORY";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut encoding = ScriptEncoding::Utf8;
     let mut trace = false;
     let mut path = None;
-    for arg in std::env::args_os().skip(1) {
+    let mut translation_patch = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--shift-jis") => encoding = ScriptEncoding::ShiftJis,
             Some("--trace") => trace = true,
+            Some("--translation-patch") => {
+                translation_patch = Some(PathBuf::from(
+                    args.next().ok_or("--translation-patch requires a path")?,
+                ));
+            }
             Some("--help" | "-h") => {
-                println!("Usage: rnscripter [--shift-jis] [--trace] SCRIPT_OR_GAME_DIRECTORY");
+                println!("{USAGE}");
                 return Ok(());
             }
             Some(other) if other.starts_with('-') => {
@@ -34,10 +45,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             _ => return Err("only one script path can be specified".into()),
         }
     }
-    let path = path.ok_or("Usage: rnscripter [--shift-jis] [--trace] SCRIPT_OR_GAME_DIRECTORY")?;
+    let path = path.ok_or(USAGE)?;
     let (format, script) = host_script::read_script(&path)?;
     let program = Program::from_bytes(&script, format, encoding)?;
     let mut vm = Vm::with_seed(&program, RandomState::new().hash_one(()));
+    if let Some(path) = translation_patch {
+        let patch = host_translation::read_patch(&path)?;
+        vm.set_text_translator(move |source| patch.get(source).cloned());
+    }
     let root = if path.is_dir() {
         path.as_path()
     } else {
@@ -243,7 +258,8 @@ fn show_scene(vm: &mut Vm<'_>, trace: bool) {
     } else {
         vm.take_audio();
     }
-    let text = vm.scene().visible_text().trim_end();
+    let presentation = vm.scene().presentation_text();
+    let text = presentation.trim_end();
     if !text.is_empty() {
         println!("{text}");
     }

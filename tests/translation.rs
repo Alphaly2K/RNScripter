@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: LGPL-2.1-only
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, RwLock};
+
+use rnscripter::{Input, Program, Vm, Yield};
+
+#[test]
+fn late_dialogue_translation_preserves_reveal_timing_and_link_ids() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,16,3,16,16,0,2,20,0,0,#ffffff,0,0,319,239
+月夜@<5入口>/
+gettext $0
+textbtnwait %0
+end
+"#,
+    )
+    .unwrap();
+    let lookup = Arc::new(RwLock::new(BTreeMap::new()));
+    let mut vm = Vm::new(&program);
+    let cache = lookup.clone();
+    vm.set_text_translator(move |source| cache.read().unwrap().get(source).cloned());
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 20 });
+    assert_eq!(vm.scene().presentation_text(), "月");
+
+    lookup.write().unwrap().insert("月夜", "Mond🌙nacht".into());
+    vm.refresh_text_translations();
+    assert_eq!(vm.scene().presentation_text(), "Mond🌙");
+    assert_eq!(vm.scene().visible_text(), "月");
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().presentation_text(), "Mond🌙nacht");
+    assert_eq!(
+        vm.run(2, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 22 }
+    );
+    assert_eq!(vm.run(3, Some(Input::Advance), 100).unwrap(), Yield::Button);
+    assert_eq!(vm.string(0), "月夜入口");
+
+    let mut links = String::new();
+    vm.scene()
+        .position_dialogue(|glyph| {
+            if let Some(link) = glyph.link {
+                assert_eq!(link.id, 5);
+                links.push(glyph.character);
+            }
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap();
+    assert_eq!(links, "入口");
+    assert_eq!(vm.run(3, Some(Input::Button(5)), 100).unwrap(), Yield::End);
+    assert_eq!(vm.number(0), 5);
+}
+
+#[test]
+fn loading_a_translated_choice_uses_current_host_settings_and_the_original_target() {
+    let program = Program::parse(
+        r#"*start
+説明@
+selnum %1,"戻る","","進む"
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    vm.set_text_translator(|text| match text {
+        "説明" => Some("Explanation".into()),
+        "戻る" => Some("Back".into()),
+        "進む" => Some("Continue".into()),
+        _ => None,
+    });
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    let dialogue = vm.save_state().unwrap();
+    assert_eq!(vm.scene().presentation_text(), "Explanation");
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Choice(&["Back".into(), "Continue".into()])
+    );
+    let choice = vm.save_state().unwrap();
+    let mut restored = Vm::new(&program);
+    restored.set_text_translator(|text| match text {
+        "説明" => Some("说明".into()),
+        "進む" => Some("继续".into()),
+        _ => None,
+    });
+    restored.restore_state(&dialogue, 2).unwrap();
+    assert_eq!(restored.scene().presentation_text(), "说明");
+    restored.restore_state(&choice, 2).unwrap();
+    assert_eq!(
+        restored.run(2, None, 100).unwrap(),
+        Yield::Choice(&["戻る".into(), "继续".into()])
+    );
+    assert_eq!(
+        restored.run(2, Some(Input::Choose(1)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(restored.number(1), 2);
+}

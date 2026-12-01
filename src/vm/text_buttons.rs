@@ -77,6 +77,10 @@ impl TextButtons {
         self.highlight = id.filter(|&id| self.accepts(id));
     }
 
+    pub(super) fn has_link_from(&self, start: usize) -> bool {
+        self.links.last().is_some_and(|link| link.end > start)
+    }
+
     pub(super) fn link_at(&self, index: usize) -> Option<DialogueLink> {
         let slot = self.links.partition_point(|link| link.end <= index);
         let link = self.links.get(slot).filter(|link| link.start <= index)?;

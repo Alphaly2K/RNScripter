@@ -220,8 +220,13 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         }
         if !hide_text {
             for button in scene.choice_buttons.values() {
-                let (texture, source) =
-                    self.text_image(&button.caption, button.font_size, 0, true, button.direction)?;
+                let (texture, source) = self.text_image(
+                    button.presentation_caption(),
+                    button.font_size,
+                    0,
+                    true,
+                    button.direction,
+                )?;
                 let color = if button.hovered { 255 } else { 204 };
                 texture.set_color_mod(color, color, color);
                 let [x, y] = button.position;
@@ -353,7 +358,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         canvas.fill_rect(panel)?;
         self.text(
             canvas,
-            scene.visible_text(),
+            scene.presentation_text().as_ref(),
             [32, panel.y + 12],
             TextStyle {
                 font: 23,
@@ -428,8 +433,13 @@ impl<'a, 'assets> Draw<'a, 'assets> {
     pub fn hit_button(&mut self, scene: &Scene, x: i32, y: i32) -> HostResult<Option<ButtonHit>> {
         self.sync_text_style(scene);
         for (&id, button) in &scene.choice_buttons {
-            let (_, size) =
-                self.text_image(&button.caption, button.font_size, 0, true, button.direction)?;
+            let (_, size) = self.text_image(
+                button.presentation_caption(),
+                button.font_size,
+                0,
+                true,
+                button.direction,
+            )?;
             let [left, top] = button.position;
             if Rect::new(left, top, size.width(), size.height()).contains_point((x, y)) {
                 return Ok(Some(ButtonHit::Choice(id)));

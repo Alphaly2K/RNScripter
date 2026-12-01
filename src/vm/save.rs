@@ -498,6 +498,7 @@ impl SavedPause {
                 options,
                 targets,
                 mode,
+                ..
             } => Self::Choice {
                 options: options.clone(),
                 targets: targets.clone(),
@@ -610,6 +611,7 @@ impl SavedPause {
                 mode,
             } => Pause::Choice {
                 options,
+                display_options: None,
                 targets,
                 mode,
             },
@@ -878,6 +880,19 @@ impl Vm<'_> {
         if !valid_reveal {
             return Err(SaveError::InvalidState("invalid dialogue reveal"));
         }
+        let mut previous_end = 0;
+        for span in &state.scene.translation_spans {
+            let range = &span.source;
+            if range.start < previous_end
+                || range.start >= range.end
+                || state.scene.text.get(range.clone()).is_none()
+            {
+                return Err(SaveError::InvalidState(
+                    "invalid dialogue translation range",
+                ));
+            }
+            previous_end = range.end;
+        }
         let eof = self.program.ops.len();
         if state.pc > eof || state.calls.iter().any(|&target| target > eof) {
             return Err(SaveError::InvalidState("instruction address out of range"));
@@ -1081,6 +1096,7 @@ impl Vm<'_> {
         self.return_value = state.return_value;
         self.random_state = state.random_state;
         self.pause = state.pause.map(|pause| pause.restore(now_ms));
+        self.refresh_text_translations();
         self.fault = None;
         Ok(())
     }
@@ -1134,6 +1150,7 @@ impl Vm<'_> {
                     .map_err(|error| error.to_string())?;
             }
             self.pause = continuation.pause.map(|pause| pause.restore(now_ms));
+            self.refresh_text_translations();
             self.scene.effect = continuation.effect;
             self.scene.shake = continuation.shake;
         }

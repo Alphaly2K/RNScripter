@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
-use super::{DialogueLink, Scene, TextWindow};
+use super::{DialogueLink, Scene, TextWindow, translation::TranslatedText};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TextDirection {
@@ -125,14 +127,55 @@ impl Scene {
             .unwrap_or(&self.text)
     }
 
+    /// The visible dialogue with available Host translations applied.
+    pub fn presentation_text(&self) -> Cow<'_, str> {
+        TranslatedText::new(&self.text, &self.translation_spans).text(self.visible_text().len())
+    }
+
     /// Visit the positioned dialogue glyphs and return the next cursor. Returns
     /// the logical cursor without emitting glyphs if there is no text window.
     pub fn position_dialogue<E>(
         &self,
         mut visit: impl FnMut(DialogueGlyph<'_>) -> Result<(), E>,
     ) -> Result<[i32; 2], E> {
-        self.visit_dialogue(|glyph, _| visit(glyph))
+        let text = TranslatedText::new(&self.text, &self.translation_spans);
+        let Some(window) = &self.text_window else {
+            return Ok(self.text_cursor);
+        };
+        if !text.has_replacements() {
+            return self
+                .visit_dialogue(|glyph, _| visit(glyph))
+                .map(|positions| positions.cursor);
+        }
+        let display_end = text.display_offset(self.visible_text().len());
+        let display_text = text.text(self.text.len());
+        let mut ruby_spans = self.ruby_spans.clone();
+        for span in &mut ruby_spans {
+            span.start = text.display_offset(span.start);
+            span.end = text.display_offset(span.end);
+        }
+        window
+            .position_annotated_text(
+                &display_text,
+                self.text_cursor,
+                self.text_direction,
+                &ruby_spans,
+                &self.line_break_rules,
+                |index, mut glyph, _| {
+                    if index >= display_end {
+                        return Ok(());
+                    }
+                    glyph.link = self.text_buttons.link_at(text.source_offset(index));
+                    visit(glyph)
+                },
+            )
             .map(|positions| positions.cursor)
+    }
+
+    pub(super) fn source_cursor(&self) -> [i32; 2] {
+        self.visit_dialogue(|_, _| Ok::<(), std::convert::Infallible>(()))
+            .unwrap_or_else(|never| match never {})
+            .cursor
     }
 
     pub(super) fn next_dialogue_line(&self) -> [i32; 2] {
