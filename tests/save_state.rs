@@ -564,7 +564,9 @@ fn script_menu_bar_preserves_nested_order_and_host_actions_on_restore() {
     let program = Program::parse(
         r#"*define
 resetmenu
+insertmenu "Obsolete exit",END
 insertmenu "Exit",END
+insertmenu "Obsolete fullscreen",FULL
 insertmenu "Options",SUB
 insertmenu "Display",SUB,1
 insertmenu "Fullscreen",FULL,2
@@ -576,6 +578,8 @@ insertmenu "Effect volume",DWAVEVOLUME,2
 insertmenu "Legacy action",SOMEACTION,2
 insertmenu "Text",SUB,1
 insertmenu "Fast",TEXTFAST,2
+killmenu 1
+killmenu 2
 menuselectcolor #ff0000,#00ff00,#0000ff
 menuselectvoice "open.wav","","hover.wav","choose.wav","warning.wav","yes.wav","no.wav"
 rmenu "Save",save

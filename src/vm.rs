@@ -2042,6 +2042,16 @@ impl<'a> Vm<'a> {
                 count(&args, 2, 3)?;
                 self.insert_menu_bar_entry(&args)?;
             }
+            "killmenu" => {
+                count(&args, 1, 1)?;
+                let index = self.number_expr(args[0])?;
+                if let Ok(index) = usize::try_from(index)
+                    && let Some(menu) = self.menu_bar.as_mut()
+                    && index < menu.len()
+                {
+                    menu.remove(index);
+                }
+            }
             "menusetwindow" => {
                 count(&args, 6, 7)?;
                 self.set_menu_window_style(&args)?;
@@ -2074,8 +2084,8 @@ impl<'a> Vm<'a> {
                 count(&args, 1, 1)?;
                 self.right_menu_enabled = self.number_expr(args[0])? == 1;
             }
-            "killmenu" | "roff" => {
-                count(&args, 0, usize::from(name == "killmenu"))?;
+            "roff" => {
+                count(&args, 0, 0)?;
                 self.right_menu_enabled = false;
             }
             "csvopen" => self.csv_open(&args)?,
