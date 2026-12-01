@@ -24,6 +24,15 @@ pub struct Sprite {
     pub y: i32,
     pub opacity: u8,
     pub visible: bool,
+    /// Extended sprites use a center origin and provide an affine transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transform: Option<SpriteTransform>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpriteTransform {
+    pub scale_percent: [i32; 2],
+    pub angle_degrees_ccw: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -90,6 +99,9 @@ pub struct Shake {
 pub struct Scene {
     pub background: Background,
     pub sprites: BTreeMap<u16, Sprite>,
+    /// Separate extended sprite slots, drawn above the ordinary sprites.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extended_sprites: BTreeMap<u16, Sprite>,
     pub standing: BTreeMap<StandingPosition, String>,
     pub text: String,
     pub text_window: Option<TextWindow>,
@@ -110,6 +122,7 @@ impl Default for Scene {
         Self {
             background: Background::Color([0, 0, 0]),
             sprites: BTreeMap::new(),
+            extended_sprites: BTreeMap::new(),
             standing: BTreeMap::new(),
             text: String::new(),
             text_window: None,
@@ -249,6 +262,7 @@ pub struct Vm<'a> {
     scene: Scene,
     staged_background: Background,
     staged_sprites: BTreeMap<u16, Sprite>,
+    staged_extended_sprites: BTreeMap<u16, Sprite>,
     staged_standing: BTreeMap<StandingPosition, String>,
     buttons: Vec<Button>,
     effects: BTreeMap<u16, Effect>,
@@ -285,6 +299,7 @@ impl<'a> Vm<'a> {
             scene: Scene::default(),
             staged_background: Background::Color([0; 3]),
             staged_sprites: BTreeMap::new(),
+            staged_extended_sprites: BTreeMap::new(),
             staged_standing: BTreeMap::new(),
             buttons: Vec::new(),
             effects: BTreeMap::new(),
@@ -483,6 +498,7 @@ impl<'a> Vm<'a> {
         };
         self.staged_background = Background::Color([0; 3]);
         self.staged_sprites.clear();
+        self.staged_extended_sprites.clear();
         self.staged_standing.clear();
         self.buttons.clear();
         self.lookback_flush_pending = true;
@@ -728,33 +744,45 @@ impl<'a> Vm<'a> {
                 }
                 self.publish(effect, now_ms);
             }
-            "lsp" | "lsph" => {
-                count(&args, 4, 5)?;
+            "lsp" | "lsph" | "lsp2" | "lsph2" => {
+                let extended = name.ends_with('2');
+                let required = if extended { 7 } else { 4 };
+                count(&args, required, required + 1)?;
                 let slot = self.sprite_slot(args[0])?;
+                let transform = if extended {
+                    Some(self.sprite_transform(&args[4..7])?)
+                } else {
+                    None
+                };
                 let sprite = Sprite {
                     image: self.string_expr(args[1])?,
                     x: self.number_expr(args[2])?,
                     y: self.number_expr(args[3])?,
-                    opacity: self.opacity(args.get(4).copied())?,
-                    visible: name == "lsp",
+                    opacity: self.opacity(args.get(required).copied())?,
+                    visible: matches!(name, "lsp" | "lsp2"),
+                    transform,
                 };
-                self.staged_sprites.insert(slot, sprite);
+                self.staged_sprite_layer(extended).insert(slot, sprite);
             }
-            "csp" => {
+            "msp" | "amsp" | "msp2" | "amsp2" => {
+                self.move_sprite(name, &args)?;
+            }
+            "csp" | "csp2" => {
                 count(&args, 1, 1)?;
                 let slot = self.number_expr(args[0])?;
+                let sprites = self.staged_sprite_layer(name == "csp2");
                 if slot == -1 {
-                    self.staged_sprites.clear();
+                    sprites.clear();
                 } else {
                     let slot = u16::try_from(slot).map_err(|_| "invalid sprite slot")?;
-                    self.staged_sprites.remove(&slot);
+                    sprites.remove(&slot);
                 }
             }
-            "vsp" => {
+            "vsp" | "vsp2" => {
                 count(&args, 2, 2)?;
                 let slot = self.sprite_slot(args[0])?;
                 let visible = self.number_expr(args[1])? != 0;
-                if let Some(sprite) = self.staged_sprites.get_mut(&slot) {
+                if let Some(sprite) = self.staged_sprite_layer(name == "vsp2").get_mut(&slot) {
                     sprite.visible = visible;
                 }
             }
@@ -1065,6 +1093,9 @@ impl<'a> Vm<'a> {
         let Some(effect) = effect else { return };
         self.scene.background.clone_from(&self.staged_background);
         self.scene.sprites.clone_from(&self.staged_sprites);
+        self.scene
+            .extended_sprites
+            .clone_from(&self.staged_extended_sprites);
         self.scene.standing.clone_from(&self.staged_standing);
         self.scene.selected_button = None;
         self.begin_effect(effect, now_ms);
@@ -1080,6 +1111,62 @@ impl<'a> Vm<'a> {
         } else {
             self.scene.effect = None;
         }
+    }
+
+    fn staged_sprite_layer(&mut self, extended: bool) -> &mut BTreeMap<u16, Sprite> {
+        if extended {
+            &mut self.staged_extended_sprites
+        } else {
+            &mut self.staged_sprites
+        }
+    }
+
+    fn sprite_transform(&self, args: &[&str]) -> Exec<SpriteTransform> {
+        Ok(SpriteTransform {
+            scale_percent: [self.number_expr(args[0])?, self.number_expr(args[1])?],
+            angle_degrees_ccw: self.number_expr(args[2])?,
+        })
+    }
+
+    fn move_sprite(&mut self, name: &str, args: &[&str]) -> Exec {
+        let extended = name.ends_with('2');
+        let absolute = name.starts_with('a');
+        let required = if extended { 6 } else { 3 };
+        count(args, required, required + 1)?;
+        let slot = self.sprite_slot(args[0])?;
+        let x = self.number_expr(args[1])?;
+        let y = self.number_expr(args[2])?;
+        let transform = if extended {
+            Some(self.sprite_transform(&args[3..6])?)
+        } else {
+            None
+        };
+        let opacity = args
+            .get(required)
+            .map(|value| self.number_expr(value))
+            .transpose()?;
+        let Some(sprite) = self.staged_sprite_layer(extended).get_mut(&slot) else {
+            return Ok(());
+        };
+        let adjust = |old: i32, amount: i32| {
+            if absolute {
+                amount
+            } else {
+                old.saturating_add(amount)
+            }
+        };
+        sprite.x = adjust(sprite.x, x);
+        sprite.y = adjust(sprite.y, y);
+        if let Some((previous, next)) = sprite.transform.as_mut().zip(transform) {
+            let [x, y] = previous.scale_percent;
+            let [dx, dy] = next.scale_percent;
+            previous.scale_percent = [adjust(x, dx), adjust(y, dy)];
+            previous.angle_degrees_ccw = adjust(previous.angle_degrees_ccw, next.angle_degrees_ccw);
+        }
+        if let Some(value) = opacity {
+            sprite.opacity = adjust(i32::from(sprite.opacity), value).clamp(0, 255) as u8;
+        }
+        Ok(())
     }
 
     fn sprite_slot(&self, input: &str) -> Exec<u16> {

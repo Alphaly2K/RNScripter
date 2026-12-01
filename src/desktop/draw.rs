@@ -104,15 +104,49 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             );
             canvas.copy(texture, None, dst)?;
         }
-        for sprite in scene.sprites.values().rev().filter(|sprite| sprite.visible) {
+        for sprite in scene
+            .sprites
+            .values()
+            .rev()
+            .chain(scene.extended_sprites.values().rev())
+            .filter(|sprite| sprite.visible)
+        {
             let texture = self.image(&sprite.image, Transparency::KeyTopLeft)?;
             let query = texture.query();
             texture.set_alpha_mod(sprite.opacity);
-            let result = canvas.copy(
-                texture,
-                None,
-                Rect::new(sprite.x, sprite.y, query.width, query.height),
-            );
+            let result = if let Some(transform) = sprite.transform {
+                let [scale_x, scale_y] = transform.scale_percent;
+                if scale_x == 0 || scale_y == 0 {
+                    texture.set_alpha_mod(255);
+                    continue;
+                }
+                let dimension = |size: u32, percent: i32| {
+                    let result = u64::from(size) * u64::from(percent.unsigned_abs()) / 100;
+                    result.clamp(1, u64::from(i32::MAX as u32 / 2)) as u32
+                };
+                let width = dimension(query.width, scale_x);
+                let height = dimension(query.height, scale_y);
+                canvas.copy_ex(
+                    texture,
+                    None,
+                    Rect::new(
+                        sprite.x.saturating_sub(width as i32 / 2),
+                        sprite.y.saturating_sub(height as i32 / 2),
+                        width,
+                        height,
+                    ),
+                    -f64::from(transform.angle_degrees_ccw % 360),
+                    None,
+                    scale_x < 0,
+                    scale_y < 0,
+                )
+            } else {
+                canvas.copy(
+                    texture,
+                    None,
+                    Rect::new(sprite.x, sprite.y, query.width, query.height),
+                )
+            };
             texture.set_alpha_mod(255);
             result?;
         }

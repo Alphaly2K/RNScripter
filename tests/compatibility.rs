@@ -119,3 +119,65 @@ end
     assert!(!vm.scene().text_window_visible);
     assert_eq!(vm.run(36, None, 100).unwrap(), Yield::End);
 }
+
+#[test]
+fn sprite_motion_preserves_separate_layers_and_pending_transforms_across_save() {
+    let program = Program::parse(
+        r#"*define
+    game
+    *start
+    lsp 3,"a.bmp",10,20,120
+    lsph2 3,"b.bmp",300,200,100,100,0
+    vsp2 3,1
+    print 1
+    msp 3,4,-2,200
+    msp2 3,15,-10,-150,20,90,-100
+    click
+    print 1
+    click
+    amsp 3,5,2,110
+    amsp2 3,150,100,100,200,45
+    print 1
+    click
+    csp2 -1
+    print 1
+    click
+    end
+    "#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().sprites[&3].x, 10);
+    assert_eq!(vm.scene().extended_sprites[&3].x, 300);
+    let saved = vm.save_state().unwrap();
+    let mut vm = Vm::new(&program);
+    vm.restore_state(&saved, 0).unwrap();
+
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    let ordinary = &vm.scene().sprites[&3];
+    assert_eq!((ordinary.x, ordinary.y, ordinary.opacity), (14, 18, 255));
+    let extended = &vm.scene().extended_sprites[&3];
+    assert_eq!((extended.x, extended.y, extended.opacity), (315, 190, 155));
+    let transform = extended.transform.unwrap();
+    assert_eq!(transform.scale_percent, [-50, 120]);
+    assert_eq!(transform.angle_degrees_ccw, 90);
+
+    assert_eq!(
+        vm.run(2, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    let extended = &vm.scene().extended_sprites[&3];
+    assert_eq!((extended.x, extended.y, extended.opacity), (150, 100, 155));
+    assert_eq!(extended.transform.unwrap().scale_percent, [100, 200]);
+    assert_eq!(vm.scene().sprites[&3].x, 5);
+    assert_eq!(
+        vm.run(3, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(vm.scene().extended_sprites.is_empty());
+    assert!(vm.scene().sprites.contains_key(&3));
+}

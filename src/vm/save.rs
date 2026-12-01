@@ -92,6 +92,8 @@ struct Snapshot {
     scene: Scene,
     staged_background: Background,
     staged_sprites: BTreeMap<u16, Sprite>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    staged_extended_sprites: BTreeMap<u16, Sprite>,
     staged_standing: BTreeMap<StandingPosition, String>,
     buttons: Vec<Button>,
     effects: BTreeMap<u16, Effect>,
@@ -205,6 +207,7 @@ impl Vm<'_> {
             scene: self.scene.clone(),
             staged_background: self.staged_background.clone(),
             staged_sprites: self.staged_sprites.clone(),
+            staged_extended_sprites: self.staged_extended_sprites.clone(),
             staged_standing: self.staged_standing.clone(),
             buttons: self.buttons.clone(),
             effects: self.effects.clone(),
@@ -261,6 +264,7 @@ impl Vm<'_> {
         self.scene = state.scene;
         self.staged_background = state.staged_background;
         self.staged_sprites = state.staged_sprites;
+        self.staged_extended_sprites = state.staged_extended_sprites;
         self.staged_standing = state.staged_standing;
         self.buttons = state.buttons;
         self.effects = state.effects;
