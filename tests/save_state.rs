@@ -426,21 +426,23 @@ return
 #[test]
 fn text_hook_resumes_inline_dialogue_and_clears_pages_after_restore() {
     let program = Program::parse(
-        "*define\ntextgosub *hook\nlinepage\ngame\n*start\n`First@second\n`Third\\\nend\n*hook\ntextbtnwait %0\nif %0=-1 goto *hook\ntexec\nreturn\n",
+        "*define\ntextgosub *hook\nlinepage\ngame\n*start\nbr\n`First@second\n`Third\\\nend\n*hook\ntextbtnwait %0\nif %0=-1 goto *hook\ngosub *inspect\ntexec\nreturn\n*inspect\nispage %1\ngettext $1\nreturn\n",
     )
     .unwrap();
     let mut vm = Vm::new(&program);
     assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
-    assert_eq!(vm.scene().text, "First");
+    assert_eq!(vm.scene().text, "\nFirst");
     assert!(vm.is_text_button_wait());
     assert!(!vm.saving_allowed());
     assert_eq!(
         vm.run(0, Some(Input::Button(-1)), 100).unwrap(),
         Yield::Button
     );
-    assert_eq!(vm.scene().text, "First");
+    assert_eq!(vm.scene().text, "\nFirst");
     assert_eq!(vm.run(0, Some(Input::Advance), 100).unwrap(), Yield::Button);
-    assert_eq!(vm.scene().text, "Firstsecond");
+    assert_eq!(vm.scene().text, "\nFirstsecond");
+    assert_eq!(vm.number(1), 0);
+    assert_eq!(vm.string(1), "First");
 
     let mut restored = Vm::new(&program);
     restored
@@ -452,6 +454,8 @@ fn text_hook_resumes_inline_dialogue_and_clears_pages_after_restore() {
         Yield::Button
     );
     assert_eq!(restored.scene().text, "Third");
+    assert_eq!(restored.number(1), 1);
+    assert_eq!(restored.string(1), "Firstsecond");
     assert_eq!(
         restored.run(100, Some(Input::Button(0)), 100).unwrap(),
         Yield::End

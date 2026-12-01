@@ -1522,11 +1522,7 @@ impl<'a> Vm<'a> {
                 if *text_wait {
                     self.dialogue_characters = 0;
                     if !deadline_reached && !silent_advance && id == 0 {
-                        let page = self
-                            .text_waits
-                            .last_key_value()
-                            .is_some_and(|(_, page)| *page);
-                        click_sound = Some(usize::from(page));
+                        click_sound = Some(usize::from(self.text_hook_is_page()));
                     }
                 }
                 if id > 0 {
@@ -1605,6 +1601,12 @@ impl<'a> Vm<'a> {
             self.pause = None;
             self.finish_text(wait, now_ms);
         }
+    }
+
+    fn text_hook_is_page(&self) -> bool {
+        self.text_waits
+            .last_key_value()
+            .is_some_and(|(_, page)| *page)
     }
 
     fn clear_text(&mut self) {
@@ -1836,13 +1838,14 @@ impl<'a> Vm<'a> {
                 count(&args, 1, 1)?;
                 self.text_hook = Some(self.label(args[0])?);
             }
+            "ispage" => {
+                count(&args, 1, 1)?;
+                let destination = self.number_target(args[0])?;
+                self.write_number(destination, i32::from(self.text_hook_is_page()));
+            }
             "texec" => {
                 count(&args, 0, 0)?;
-                if self
-                    .text_waits
-                    .last_key_value()
-                    .is_some_and(|(_, clear_page)| *clear_page)
-                {
+                if self.text_hook_is_page() {
                     self.clear_text();
                 }
                 self.saving_allowed = true;
@@ -2205,6 +2208,12 @@ impl<'a> Vm<'a> {
                     dialogue: false,
                     deadline_ms: None,
                 });
+            }
+            "gettext" => {
+                count(&args, 1, 1)?;
+                let destination = self.slot(args[0], '$')?;
+                let text = self.scene.visible_text().replace('\n', "");
+                self.strings.insert(destination, text);
             }
             "br" | "textclear" => {
                 count(&args, 0, 0)?;
