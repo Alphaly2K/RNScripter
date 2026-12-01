@@ -253,7 +253,7 @@ fn run() -> HostResult<()> {
             transitions.render(&mut canvas, now, dirty, |canvas| {
                 draw.scene(canvas, scene, hide_text)?;
                 if let (State::Choice(options), Some(layout)) = (&current, &choices) {
-                    draw.choices(canvas, layout, options, selected)?;
+                    draw.choices(canvas, layout, options, selected, |_| [255; 3])?;
                 }
                 let atlas_hover = match hover {
                     Some(ButtonHit::Atlas(button)) => Some(button),
@@ -270,7 +270,12 @@ fn run() -> HostResult<()> {
                 if let Some(body) = &menu.body {
                     draw.history(&mut canvas, body)?;
                 }
-                draw.choices(&mut canvas, layout, &menu.labels, menu.selected)?;
+                let colors = vm
+                    .menu_select_colors()
+                    .filter(|_| menu.bar_path.is_none() && menu.back_to_bar.is_none());
+                draw.choices(&mut canvas, layout, &menu.labels, menu.selected, |index| {
+                    colors.map_or([255; 3], |colors| menu.label_color(colors, index))
+                })?;
             }
             canvas.present();
             dirty = false;
@@ -642,7 +647,7 @@ fn run() -> HostResult<()> {
                         history.clear();
                     }
                 }
-                Action::LoadSlot(_) => {}
+                Action::LoadSlot(_) | Action::EmptySlot => {}
                 Action::Back => {
                     if let Some(path) = menu.as_ref().and_then(|menu| {
                         menu.back_to_bar.clone().or_else(|| {

@@ -14,6 +14,14 @@ pub struct MenuWindowStyle {
     pub color: [u8; 3],
 }
 
+/// Label colors for the game's system menus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuSelectColors {
+    pub selected: [u8; 3],
+    pub normal: [u8; 3],
+    pub unavailable: [u8; 3],
+}
+
 /// The player's choice of script-defined character speed.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TextSpeed {
@@ -95,6 +103,23 @@ impl MenuBarAction {
 impl Vm<'_> {
     pub fn menu_window_style(&self) -> Option<MenuWindowStyle> {
         self.menu_window_style
+    }
+
+    pub fn menu_select_colors(&self) -> Option<MenuSelectColors> {
+        self.menu_select_colors
+    }
+
+    pub(super) fn set_menu_select_colors(&mut self, args: &[&str]) -> Exec {
+        let color = |arg| match self.background(arg)? {
+            Background::Color(color) => Ok(color),
+            Background::Image(_) => Err("menuselectcolor expects a color".to_owned()),
+        };
+        self.menu_select_colors = Some(MenuSelectColors {
+            selected: color(args[0])?,
+            normal: color(args[1])?,
+            unavailable: color(args[2])?,
+        });
+        Ok(())
     }
 
     pub(super) fn set_menu_window_style(&mut self, args: &[&str]) -> Exec {

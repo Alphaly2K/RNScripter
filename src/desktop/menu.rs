@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use rnscripter::{MenuBarAction, MenuBarEntry, MenuItem, SystemRequest, TextSpeed};
+use rnscripter::{
+    MenuBarAction, MenuBarEntry, MenuItem, MenuSelectColors, SystemRequest, TextSpeed,
+};
 
 use crate::saves::{SLOT_COUNT, Saves};
 
@@ -8,6 +10,7 @@ use crate::saves::{SLOT_COUNT, Saves};
 pub enum Action {
     SaveSlot(usize),
     LoadSlot(usize),
+    EmptySlot,
     System(SystemRequest),
     History(usize),
     MenuBranch(usize),
@@ -148,21 +151,30 @@ impl Menu {
     pub fn slots(saves: &Saves, saving: bool) -> Self {
         Self::new(
             (1..=SLOT_COUNT).map(|slot| {
-                let status = if saves.has_slot(slot) {
-                    "Saved"
-                } else {
-                    "Empty"
-                };
+                let exists = saves.has_slot(slot);
+                let status = if exists { "Saved" } else { "Empty" };
                 let verb = if saving { "Save" } else { "Load" };
                 let action = if saving {
                     Action::SaveSlot(slot)
-                } else {
+                } else if exists {
                     Action::LoadSlot(slot)
+                } else {
+                    Action::EmptySlot
                 };
                 (format!("{verb} {slot}  ·  {status}"), action)
             }),
             "Back",
         )
+    }
+
+    pub fn label_color(&self, colors: MenuSelectColors, index: usize) -> [u8; 3] {
+        if matches!(self.actions[index], Action::EmptySlot) {
+            colors.unavailable
+        } else if index == self.selected {
+            colors.selected
+        } else {
+            colors.normal
+        }
     }
 
     pub fn move_selection(&mut self, backwards: bool) {

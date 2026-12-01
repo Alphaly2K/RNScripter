@@ -288,7 +288,7 @@ return
 
 #[test]
 fn script_menu_bar_preserves_nested_order_and_host_actions_on_restore() {
-    use rnscripter::{MenuBarAction, TextSpeed};
+    use rnscripter::{MenuBarAction, MenuSelectColors, TextSpeed};
 
     let program = Program::parse(
         r#"*define
@@ -305,6 +305,7 @@ insertmenu "Effect volume",DWAVEVOLUME,2
 insertmenu "Legacy action",SOMEACTION,2
 insertmenu "Text",SUB,1
 insertmenu "Fast",TEXTFAST,2
+menuselectcolor #ff0000,#00ff00,#0000ff
 rmenu "Save",save
 game
 *start
@@ -320,6 +321,14 @@ end
     restored
         .restore_state(&vm.save_state().unwrap(), 100)
         .unwrap();
+    assert_eq!(
+        restored.menu_select_colors(),
+        Some(MenuSelectColors {
+            selected: [255, 0, 0],
+            normal: [0, 255, 0],
+            unavailable: [0, 0, 255],
+        })
+    );
     let [options, exit] = restored.menu_bar().unwrap() else {
         panic!("expected the submenu before Exit");
     };

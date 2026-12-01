@@ -71,6 +71,7 @@ struct TextImageKey {
 
 struct TextStyle {
     font: u16,
+    color: [u8; 3],
     line_height: i32,
     max_width: i32,
     shadow: bool,
@@ -346,6 +347,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             [32, panel.y + 12],
             TextStyle {
                 font: 23,
+                color: [255; 3],
                 line_height: 30,
                 max_width: width.saturating_sub(64) as i32,
                 shadow: true,
@@ -490,6 +492,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             [margin, margin],
             TextStyle {
                 font,
+                color: [255; 3],
                 line_height: i32::from(font) + 6,
                 max_width: width as i32 - 2 * margin,
                 shadow: true,
@@ -506,6 +509,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         choice: &ChoiceLayout,
         options: &[String],
         selected: usize,
+        label_color: impl Fn(usize) -> [u8; 3],
     ) -> HostResult<()> {
         for (index, (option, area)) in options.iter().zip(&choice.rows).enumerate() {
             let active = index == selected;
@@ -524,6 +528,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 [area.x + 8, area.y + 2],
                 TextStyle {
                     font: choice.font,
+                    color: label_color(index),
                     line_height: area.height() as i32,
                     max_width: (area.width() as i32 - 16).max(1),
                     shadow: choice.shadow,
@@ -545,6 +550,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             max_width,
             shadow,
             menu_style,
+            color: [r, g, b],
         }: TextStyle,
     ) -> HostResult<()> {
         let (horizontal_scale, spacing, bold) = menu_style.map_or((1.0, 0, false), |style| {
@@ -590,14 +596,19 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                     texture.set_color_mod(255, 255, 255);
                     result?;
                 }
-                canvas.copy(texture, None, area)?;
-                if bold {
-                    canvas.copy(
-                        texture,
-                        None,
-                        Rect::new(left.saturating_add(1), top, area.width(), area.height()),
-                    )?;
-                }
+                texture.set_color_mod(r, g, b);
+                let result = canvas.copy(texture, None, area).and_then(|()| {
+                    if bold {
+                        canvas.copy(
+                            texture,
+                            None,
+                            Rect::new(left.saturating_add(1), top, area.width(), area.height()),
+                        )?;
+                    }
+                    Ok(())
+                });
+                texture.set_color_mod(255, 255, 255);
+                result?;
             }
             x = x.saturating_add(advance);
         }
