@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 
-use super::{DialogueLink, Scene, TextWindow, translation::TranslatedText};
+use super::{DialogueLink, Scene, TextWindow, default_dialogue_color, translation::TranslatedText};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TextDirection {
@@ -53,6 +53,8 @@ pub struct DialogueGlyph<'a> {
     pub origin: [i32; 2],
     pub size: [i32; 2],
     pub font: Option<&'a str>,
+    /// Resolved RGB color, including any text button highlight.
+    pub color: [u8; 3],
     pub link: Option<DialogueLink>,
     /// Advance in pixels along the current writing direction.
     pub advance: i32,
@@ -216,7 +218,7 @@ impl Scene {
                     if index >= display_end {
                         return Ok(());
                     }
-                    glyph.link = self.text_buttons.link_at(text.source_offset(index));
+                    self.style_dialogue_glyph(&mut glyph, text.source_offset(index));
                     visit(glyph)
                 },
             )
@@ -250,6 +252,20 @@ impl Scene {
         last
     }
 
+    fn style_dialogue_glyph(&self, glyph: &mut DialogueGlyph<'_>, index: usize) {
+        glyph.link = self.text_buttons.link_at(index);
+        glyph.color = if let Some(link) = glyph.link {
+            link.color
+        } else {
+            let end = self
+                .dialogue_colors
+                .partition_point(|(offset, _)| *offset <= index);
+            self.dialogue_colors[..end]
+                .last()
+                .map_or(self.dialogue_color(), |entry| entry.1)
+        };
+    }
+
     fn visit_dialogue<E>(
         &self,
         mut visit: impl FnMut(DialogueGlyph<'_>, bool) -> Result<(), E>,
@@ -270,7 +286,7 @@ impl Scene {
                 if self.visible_text_end.is_some_and(|end| index >= end) {
                     return Ok(());
                 }
-                glyph.link = self.text_buttons.link_at(index);
+                self.style_dialogue_glyph(&mut glyph, index);
                 visit(glyph, ruby)
             },
         )
@@ -428,6 +444,7 @@ impl TextWindow {
                         origin: position(cursor),
                         size: self.font_size,
                         font: None,
+                        color: default_dialogue_color(),
                         link: None,
                         advance: pixels(run_width),
                     },
@@ -450,6 +467,7 @@ impl TextWindow {
                         origin: position(body),
                         size: self.font_size,
                         font: None,
+                        color: default_dialogue_color(),
                         link: None,
                         advance: pixels(advance),
                     },
@@ -481,6 +499,7 @@ impl TextWindow {
                         origin: position(ruby),
                         size: ruby_size,
                         font: span.style.font.as_deref(),
+                        color: default_dialogue_color(),
                         link: None,
                         advance: pixels(advance),
                     },

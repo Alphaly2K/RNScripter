@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
 use super::*;
-use crate::script::{DialogueTiming, dialogue_timing_prefix, text_button_prefix};
+use crate::script::{
+    DialogueTiming, dialogue_color_prefix, dialogue_timing_prefix, text_button_prefix,
+};
 
 enum TextBreak<'a> {
     Click(&'a str),
     Timing(DialogueTiming, &'a str, &'a str),
+    Color([u8; 3], &'a str),
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -63,6 +66,17 @@ impl ClickText {
                 && let Some((timing, tail)) = dialogue_timing_prefix(original)
             {
                 return (head, Some(TextBreak::Timing(timing, original, tail)));
+            } else if !literal
+                && ch == '#'
+                && let Some((color, tail)) = dialogue_color_prefix(original)
+            {
+                return (
+                    head,
+                    Some(TextBreak::Color(
+                        color,
+                        tail.trim_start_matches([' ', '\t']),
+                    )),
+                );
             } else if ch == '_'
                 && let Some(escaped) = text.chars().next()
                 && self.punctuation.contains(escaped)
@@ -154,6 +168,11 @@ impl Vm<'_> {
                     tail,
                     self.click_text_wait_at(self.scene.last_dialogue_origin()),
                 )),
+                Some(TextBreak::Color(color, tail)) => {
+                    self.scene.set_dialogue_color(color);
+                    expanded = tail.to_owned();
+                    continue;
+                }
                 Some(TextBreak::Timing(timing, original, tail)) => {
                     if self.scene.text.len() != start {
                         Some((original, TextWait::Continue))

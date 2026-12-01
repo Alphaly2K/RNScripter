@@ -1183,6 +1183,51 @@ end
 }
 
 #[test]
+fn dialogue_colors_style_glyphs_and_survive_restore_and_page_breaks() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,12,3,16,16,0,8,0,0,0,#ffffff,0,0,199,199
+#010203
+赤#040506 青@
+#070809
+' "After"\
+次@
+end
+"#,
+    )
+    .unwrap();
+    let glyphs = |vm: &Vm<'_>| {
+        let mut glyphs = Vec::new();
+        vm.scene()
+            .position_dialogue(|glyph| {
+                glyphs.push((glyph.character, glyph.color));
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+        glyphs
+    };
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().visible_text(), "赤青");
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 0)
+        .unwrap();
+    assert_eq!(glyphs(&restored), [('赤', [1, 2, 3]), ('青', [4, 5, 6])]);
+    assert_eq!(
+        restored.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().visible_text(), "赤青\n\"After\"");
+    assert_eq!(glyphs(&restored).last(), Some(&('"', [7, 8, 9])));
+    assert_eq!(
+        restored.run(2, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(glyphs(&restored), [('次', [7, 8, 9])]);
+}
+
+#[test]
 fn automatic_dialogue_uses_its_character_count_and_waits_for_voice() {
     let program = Program::parse(
         r#"*start

@@ -46,8 +46,8 @@ use std::sync::Arc;
 use crate::image::{ImageSpec, ImageTransparency, TextImageSpec};
 use crate::script::{
     Op, Program, ScriptEncoding, TextWait, command, dialogue_assignment_prefix,
-    dialogue_tag_prefix, dialogue_timing_prefix, dialogue_variable_length, explicit_wait_escape,
-    ruby_prefix,
+    dialogue_color_prefix, dialogue_tag_prefix, dialogue_timing_prefix, dialogue_variable_length,
+    explicit_wait_escape, ruby_prefix,
 };
 use serde::{Deserialize, Serialize};
 
@@ -245,6 +245,13 @@ pub struct Scene {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     translation_spans: Vec<TranslationSpan>,
+    #[serde(
+        default = "default_dialogue_color",
+        skip_serializing_if = "is_default_dialogue_color"
+    )]
+    dialogue_color: [u8; 3],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dialogue_colors: Vec<(usize, [u8; 3])>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dialogue_font: Option<String>,
     #[serde(default = "default_shadow_offset")]
@@ -292,7 +299,40 @@ pub struct Bar {
     pub color: [u8; 3],
 }
 
+fn default_dialogue_color() -> [u8; 3] {
+    [255; 3]
+}
+
+fn is_default_dialogue_color(color: &[u8; 3]) -> bool {
+    *color == default_dialogue_color()
+}
+
 impl Scene {
+    fn set_dialogue_color(&mut self, color: [u8; 3]) {
+        if color == self.dialogue_color {
+            return;
+        }
+        let offset = self.text.len();
+        if offset > 0 && self.dialogue_colors.is_empty() {
+            self.dialogue_colors.push((0, self.dialogue_color));
+        }
+        if let Some(last) = self
+            .dialogue_colors
+            .last_mut()
+            .filter(|last| last.0 == offset)
+        {
+            last.1 = color;
+        } else {
+            self.dialogue_colors.push((offset, color));
+        }
+        self.dialogue_color = color;
+    }
+
+    /// The color set for subsequent dialogue.
+    pub fn dialogue_color(&self) -> [u8; 3] {
+        self.dialogue_color
+    }
+
     /// Text color for a choice label in its highlighted or normal state.
     pub fn choice_color(&self, highlighted: bool) -> [u8; 3] {
         self.choice_colors
@@ -343,6 +383,8 @@ impl Default for Scene {
             window_behind_sprites: false,
             text: String::new(),
             translation_spans: Vec::new(),
+            dialogue_color: default_dialogue_color(),
+            dialogue_colors: Vec::new(),
             dialogue_font: None,
             text_shadow_offset: default_shadow_offset(),
             visible_text_end: None,
@@ -1510,7 +1552,12 @@ impl<'a> Vm<'a> {
         let start = self.scene.text.len();
         let controls_only = !literal && {
             let mut remaining = text;
-            while let Some((_, tail)) = dialogue_timing_prefix(remaining) {
+            while let Some(tail) = dialogue_timing_prefix(remaining)
+                .map(|(_, tail)| tail)
+                .or_else(|| {
+                    dialogue_color_prefix(remaining).map(|(_, tail)| tail.trim_ascii_start())
+                })
+            {
                 remaining = tail;
             }
             !text.is_empty() && remaining.is_empty()
@@ -1536,7 +1583,7 @@ impl<'a> Vm<'a> {
         let wait = linepage_wait.unwrap_or(wait);
         let wait = if !self.click_text.is_empty()
             || deferred.is_some()
-            || (!literal && text.contains(['!', '$']))
+            || (!literal && text.contains(['!', '$', '#']))
         {
             self.append_click_text(text, wait, literal, deferred, linepage_wait, now_ms)?
         } else {
@@ -2351,6 +2398,7 @@ impl<'a> Vm<'a> {
         self.scene.text.clear();
         self.scene.line_break_rules.clear_page();
         self.scene.translation_spans.clear();
+        self.scene.dialogue_colors.clear();
         self.dialogue_characters = 0;
         self.scene.visible_text_end = None;
         self.scene.ruby_spans.clear();

@@ -252,6 +252,9 @@ impl Program {
                         });
                         rest = &rest[1..];
                     }
+                    Some('\'') if rest[1..].trim_ascii_start().starts_with('"') => {
+                        rest = rest[1..].trim_ascii_start();
+                    }
                     Some('`') => {
                         let text = &rest[1..];
                         program.text(line, text, true, wide_tags, wait_escapes);
@@ -272,6 +275,7 @@ impl Program {
                             || c.is_ascii_digit()
                             || matches!(c, '@' | '\\' | '%' | '$' | '"')
                             || dialogue_timing_prefix(rest).is_some()
+                            || dialogue_color_prefix(rest).is_some()
                             || (wait_escapes && explicit_wait_escape(rest))
                             || (c == '[' && dialogue_tag_prefix(rest, wide_tags).is_some())
                             || (c == '(' && ruby_prefix(rest).is_some())
@@ -469,6 +473,16 @@ pub(crate) fn dialogue_tag_prefix(text: &str, wide_tags: bool) -> Option<(&str, 
     } else {
         None
     }
+}
+
+pub(crate) fn dialogue_color_prefix(text: &str) -> Option<([u8; 3], &str)> {
+    let body = text.strip_prefix('#')?;
+    let hex = body.get(..6)?;
+    if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [_, red, green, blue] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+    Some(([red, green, blue], &body[6..]))
 }
 
 #[derive(Clone, Copy)]

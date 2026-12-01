@@ -355,7 +355,7 @@ impl<'a> Draw<'a> {
                     glyph.origin,
                     WindowGlyphStyle {
                         font_size: glyph.size.map(|size| size.clamp(1, 256)),
-                        color: glyph.link.map_or([255; 3], |link| link.color),
+                        color: glyph.color,
                         direction: scene.text_direction,
                         shadow: window.shadow,
                         bold: window.bold,
@@ -379,7 +379,7 @@ impl<'a> Draw<'a> {
             [32, panel.y + 12],
             TextStyle {
                 font: 23,
-                color: [255; 3],
+                color: scene.dialogue_color(),
                 line_height: 30,
                 max_width: width.saturating_sub(64) as i32,
                 shadow: true,
