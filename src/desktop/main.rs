@@ -11,6 +11,7 @@ mod transition;
 
 use std::collections::VecDeque;
 use std::env;
+use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -80,7 +81,7 @@ fn run() -> HostResult<()> {
     let mut transitions = Transitions::new(&creator, size)?;
     let mut draw = Draw::new(&creator, &assets, options.font.as_deref(), size)?;
     let mut events = sdl.event_pump()?;
-    let mut vm = Vm::new(&program);
+    let mut vm = Vm::with_seed(&program, RandomState::new().hash_one(()));
     let mut saves = Saves::new(&options.root, options.save_dir)?;
     if let Err(error) = saves.restore_globals(&mut vm) {
         eprintln!("Could not load global variables: {error}");

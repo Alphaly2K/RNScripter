@@ -162,6 +162,8 @@ struct Snapshot {
     script_elapsed_ms: u64,
     #[serde(default)]
     last_button_wait_ms: u64,
+    #[serde(default)]
+    random_state: u64,
     pause: Option<SavedPause>,
 }
 
@@ -364,6 +366,7 @@ impl Vm<'_> {
             looping_audio: self.looping_audio.clone(),
             script_elapsed_ms: self.script_elapsed_ms(now_ms),
             last_button_wait_ms: self.last_button_wait_ms,
+            random_state: self.random_state,
             pause: self
                 .pause
                 .as_ref()
@@ -532,6 +535,7 @@ impl Vm<'_> {
         self.script_timer_origin_ms =
             Some(i128::from(now_ms) - i128::from(state.script_elapsed_ms));
         self.last_button_wait_ms = state.last_button_wait_ms;
+        self.random_state = state.random_state;
         self.pause = state.pause.map(|pause| pause.restore(now_ms));
         self.fault = None;
         Ok(())

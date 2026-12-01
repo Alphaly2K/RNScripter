@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
 use std::error::Error;
+use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -32,7 +33,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = path.ok_or("Usage: rnscripter [--shift-jis] [--trace] SCRIPT_OR_GAME_DIRECTORY")?;
     let (format, script) = host_script::read_script(&path)?;
     let program = Program::from_bytes(&script, format, encoding)?;
-    let mut vm = Vm::new(&program);
+    let mut vm = Vm::with_seed(&program, RandomState::new().hash_one(()));
     let console = Console::new();
     let start = Instant::now();
     let mut input = None;

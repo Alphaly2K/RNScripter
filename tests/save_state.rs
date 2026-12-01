@@ -649,3 +649,37 @@ end
     assert_eq!(vm.run(21, Some(Input::Button(7)), 100).unwrap(), Yield::End);
     assert_eq!([vm.number(10), vm.number(11), vm.number(12)], [40, 1, 7]);
 }
+
+#[test]
+fn random_commands_resume_the_same_sequence_after_restoring() {
+    let program = Program::parse(
+        r#"*start
+rnd %10,7
+click
+rnd %0,1
+rnd2 %1,-4,-4
+rnd2 %2,-1000000,1000000
+rnd %3,19
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::with_seed(&program, 99);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    let mut restored = Vm::with_seed(&program, 2);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 100)
+        .unwrap();
+    assert_eq!(vm.run(1, Some(Input::Advance), 100).unwrap(), Yield::End);
+    assert_eq!(
+        restored.run(100, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!([vm.number(0), vm.number(1)], [0, -4]);
+    assert!((-1000000..=1000000).contains(&vm.number(2)));
+    assert!((0..19).contains(&vm.number(3)));
+    assert_eq!(
+        [vm.number(2), vm.number(3)],
+        [restored.number(2), restored.number(3)]
+    );
+}

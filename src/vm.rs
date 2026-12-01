@@ -462,6 +462,7 @@ pub struct Vm<'a> {
     lookback_flush_pending: bool,
     stop_skip_pending: bool,
     audio: Vec<AudioEvent>,
+    random_state: u64,
     volumes: [u8; 3],
     looping_audio: save::LoopingAudio,
     last_now_ms: u64,
@@ -478,7 +479,13 @@ fn elapsed_ms(now_ms: u64, origin_ms: i128) -> u64 {
 }
 
 impl<'a> Vm<'a> {
+    /// Create a VM with a fixed seed for reproducible runs.
     pub fn new(program: &'a Program) -> Self {
+        Self::with_seed(program, 0)
+    }
+
+    /// Start the script with randomness supplied by the host.
+    pub fn with_seed(program: &'a Program, seed: u64) -> Self {
         Self {
             program,
             pc: program
@@ -527,6 +534,7 @@ impl<'a> Vm<'a> {
             lookback_flush_pending: false,
             stop_skip_pending: false,
             audio: Vec::new(),
+            random_state: seed,
             volumes: [100; 3],
             looping_audio: save::LoopingAudio::default(),
             last_now_ms: 0,
@@ -1240,6 +1248,25 @@ impl<'a> Vm<'a> {
                     self.string_aliases.insert(alias, value);
                 }
             }
+            "rnd" | "rnd2" => {
+                let arguments = if name == "rnd" { 2 } else { 3 };
+                count(&args, arguments, arguments)?;
+                let destination = self.number_target(args[0])?;
+                let (lower, upper) = if name == "rnd" {
+                    let count = self.number_expr(args[1])?;
+                    if count < 0 {
+                        return Err("rnd expects a nonnegative count".into());
+                    }
+                    (0, (count - 1).max(0))
+                } else {
+                    (self.number_expr(args[1])?, self.number_expr(args[2])?)
+                };
+                if lower > upper {
+                    return Err("rnd2 bounds are reversed".into());
+                }
+                let result = self.random_inclusive(lower, upper);
+                self.write_number(destination, result);
+            }
             "dim" => {
                 count(&args, 1, 1)?;
                 self.declare_array(args[0])?;
@@ -1925,6 +1952,22 @@ impl<'a> Vm<'a> {
             }
         }
         Err("for loop has no matching next".into())
+    }
+
+    fn random_inclusive(&mut self, lower: i32, upper: i32) -> i32 {
+        let count = (i64::from(upper) - i64::from(lower) + 1) as u64;
+        let threshold = count.wrapping_neg() % count;
+        loop {
+            // SplitMix64 needs only one word of state, including for a zero seed.
+            self.random_state = self.random_state.wrapping_add(0x9e3779b97f4a7c15);
+            let mut value = self.random_state;
+            value = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+            value = (value ^ (value >> 27)).wrapping_mul(0x94d049bb133111eb);
+            value ^= value >> 31;
+            if value >= threshold {
+                return (i64::from(lower) + (value % count) as i64) as i32;
+            }
+        }
     }
 
     fn arithmetic(&mut self, name: &str, args: &[&str]) -> Exec {
