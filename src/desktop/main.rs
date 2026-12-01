@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-#[path = "../host_assets.rs"]
-mod assets;
+use rnscripter::host_io as assets;
 mod audio;
 mod draw;
 #[path = "../host_clock.rs"]
@@ -32,7 +31,7 @@ use sdl2::pixels::Color;
 use sdl2::render::BlendMode;
 use sdl2::video::FullscreenType;
 
-use assets::{GameFiles, HostResult};
+use assets::{Assets, HostResult};
 use audio::Playback;
 use draw::{ButtonHit, ChoiceLayout, Draw};
 use menu::{Action, Confirmation, Menu};
@@ -62,7 +61,7 @@ fn run() -> HostResult<()> {
     let Some(options) = options()? else {
         return Ok(());
     };
-    let files = GameFiles::open(&options.root)?;
+    let assets = Assets::open(&options.root)?;
     let (format, script) = host_script::read_script(&options.root)?;
     let encoding = options.encoding.or(match format {
         ScriptFormat::NscriptDat => Some(ScriptEncoding::ShiftJis),
@@ -77,7 +76,6 @@ fn run() -> HostResult<()> {
         let patch = host_translation::read_patch(path)?;
         vm.set_text_translator(move |source| patch.get(source).cloned());
     }
-    let assets = files.assets()?;
     let (width, height) = program.screen_size();
     let size = (width, height);
     let sdl = sdl2::init()?;

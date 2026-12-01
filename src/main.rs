@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 
 use rnscripter::{Input, Program, ScriptEncoding, SystemRequest, Vm, Yield};
 
+#[cfg(feature = "desktop-io")]
+use rnscripter::host_io as host_assets;
+#[cfg(not(feature = "desktop-io"))]
 mod host_assets;
 #[cfg(feature = "desktop")]
 mod host_clock;
@@ -63,7 +66,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             .filter(|path| !path.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."))
     };
-    let files = OnceCell::new();
     let assets = OnceCell::new();
     let console = Console::new();
     let start = Instant::now();
@@ -107,9 +109,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             | Yield::WriteCsv { .. }) => {
                 let request =
                     host_assets::AssetRequest::from_yield(request).expect("asset request");
-                let files = files.get_or_init(|| host_assets::GameFiles::open(root));
-                let files = files.as_ref().map_err(ToString::to_string)?;
-                let assets = assets.get_or_init(|| files.assets());
+                let assets = assets.get_or_init(|| host_assets::Assets::open(root));
                 let assets = assets.as_ref().map_err(ToString::to_string)?;
                 assets.sync_sar(vm.sar_paths())?;
                 input = assets.complete(request, &mut vm)?;

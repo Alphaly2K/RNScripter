@@ -14,7 +14,8 @@ sha2 = "0.10"
 
 [features]
 image-decoding = ["dep:image"]
-desktop = ["dep:chrono", "dep:sdl2", "dep:fontdb", "dep:fontdue", "image-decoding", "dep:symphonia"]
+desktop-io = []
+desktop = ["desktop-io", "dep:chrono", "dep:sdl2", "dep:fontdb", "dep:fontdue", "image-decoding", "dep:symphonia"]
 
 [dependencies.chrono]
 version = "0.4.45"

@@ -45,7 +45,7 @@ impl Playback {
         })
     }
 
-    pub fn handle(&mut self, event: AudioEvent, assets: &Assets<'_>) -> HostResult<()> {
+    pub fn handle(&mut self, event: AudioEvent, assets: &Assets) -> HostResult<()> {
         match event {
             AudioEvent::StopAll => {
                 let mut mixer = self.device.lock();
@@ -152,7 +152,7 @@ impl Playback {
 
     fn play_bgm(
         &mut self,
-        assets: &Assets<'_>,
+        assets: &Assets,
         path: &str,
         repeat: bool,
         offset_ms: u32,

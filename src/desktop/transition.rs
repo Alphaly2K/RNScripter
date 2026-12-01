@@ -51,7 +51,7 @@ impl<'a> Transitions<'a> {
         canvas: &mut Canvas<Window>,
         effect: &Effect,
         until: u64,
-        assets: &Assets<'_>,
+        assets: &Assets,
     ) -> HostResult<()> {
         self.active = None;
         self.shake = None;
@@ -380,7 +380,7 @@ fn shake_offset(shake: Shake, elapsed: u64, size: (u32, u32)) -> (i32, i32) {
     }
 }
 
-fn read_mask(assets: &Assets<'_>, path: &str, size: (u32, u32)) -> HostResult<Vec<u8>> {
+fn read_mask(assets: &Assets, path: &str, size: (u32, u32)) -> HostResult<Vec<u8>> {
     let mut reader = ImageReader::new(Cursor::new(assets.read(path)?)).with_guessed_format()?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(4096);

@@ -7,6 +7,11 @@
 
 #[cfg(feature = "image-decoding")]
 mod decode_image;
+#[cfg(feature = "desktop-io")]
+extern crate self as rnscripter;
+#[cfg(feature = "desktop-io")]
+#[path = "host_assets.rs"]
+pub mod host_io;
 mod image;
 mod nsa;
 mod script;

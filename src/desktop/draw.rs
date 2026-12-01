@@ -37,9 +37,9 @@ impl ButtonHit {
     }
 }
 
-pub struct Draw<'a, 'assets> {
+pub struct Draw<'a> {
     creator: &'a TextureCreator<WindowContext>,
-    assets: &'a Assets<'assets>,
+    assets: &'a Assets,
     images: HashMap<(String, Transparency, u16), Texture<'a>>,
     glyphs: HashMap<(char, u16, Option<usize>), Glyph<'a>>,
     text_images: HashMap<TextImageKey, Texture<'a>>,
@@ -91,10 +91,10 @@ struct Glyph<'a> {
     texture: Option<Texture<'a>>,
 }
 
-impl<'a, 'assets> Draw<'a, 'assets> {
+impl<'a> Draw<'a> {
     pub fn new(
         creator: &'a TextureCreator<WindowContext>,
-        assets: &'a Assets<'assets>,
+        assets: &'a Assets,
         font: Option<&Path>,
         size: (u32, u32),
     ) -> HostResult<Self> {
@@ -1019,7 +1019,7 @@ fn make_texture<'a>(
     Ok(texture)
 }
 
-fn load_asset_font(assets: &Assets<'_>, name: &str) -> Option<Font> {
+fn load_asset_font(assets: &Assets, name: &str) -> Option<Font> {
     let load = |path: &str| Font::from_bytes(assets.read(path).ok()?, FontSettings::default()).ok();
     load(name).or_else(|| {
         if Path::new(name).extension().is_some() {
@@ -1054,7 +1054,7 @@ fn load_system_font(database: &Database, name: &str) -> Option<Font> {
     })?
 }
 
-fn load_font(assets: &Assets<'_>, requested: Option<&Path>) -> HostResult<Vec<u8>> {
+fn load_font(assets: &Assets, requested: Option<&Path>) -> HostResult<Vec<u8>> {
     if let Some(path) = requested {
         return Ok(fs::read(path)?);
     }

@@ -34,76 +34,17 @@ impl AssetRequest {
     }
 }
 
-pub struct GameFiles {
+/// Desktop resource access for one game directory and its packed assets.
+pub struct Assets {
     root: PathBuf,
-    archives: Vec<Vec<u8>>,
-    ns2: bool,
-}
-
-impl GameFiles {
-    pub fn open(root: &Path) -> HostResult<Self> {
-        let root = root.canonicalize()?;
-        let mut archives = Vec::new();
-        for index in 0..100 {
-            let Some(path) = find_file(&root, &format!("{index:02}.ns2"))? else {
-                break;
-            };
-            archives.push(fs::read(path)?);
-        }
-        let ns2 = !archives.is_empty();
-        if !ns2 {
-            for index in 0..=9 {
-                let name = if index == 0 {
-                    "arc.nsa".to_owned()
-                } else {
-                    format!("arc{index}.nsa")
-                };
-                if let Some(path) = find_file(&root, &name)? {
-                    archives.push(fs::read(path)?);
-                }
-            }
-        }
-        Ok(Self {
-            root,
-            archives,
-            ns2,
-        })
-    }
-
-    pub fn assets(&self) -> HostResult<Assets<'_>> {
-        let archives = self
-            .archives
-            .iter()
-            .map(|bytes| {
-                if self.ns2 {
-                    Ns2Archive::parse(bytes).map(PackedArchive::Ns2)
-                } else {
-                    NsaArchive::parse(bytes).map(PackedArchive::Nsa)
-                }
-            })
-            .collect::<Result<_, _>>()?;
-        let default_sar = find_file(&self.root, "arc.sar")?
-            .map(|path| read_sar(&path))
-            .transpose()?;
-        Ok(Assets {
-            root: &self.root,
-            archives,
-            default_sar,
-            script_sar: RefCell::new(ScriptSar::default()),
-        })
-    }
-}
-
-pub struct Assets<'a> {
-    root: &'a Path,
-    archives: Vec<PackedArchive<'a>>,
+    archives: Vec<PackedArchive>,
     default_sar: Option<Rc<SarArchive>>,
     script_sar: RefCell<ScriptSar>,
 }
 
-enum PackedArchive<'a> {
-    Nsa(NsaArchive<'a>),
-    Ns2(Ns2Archive<'a>),
+enum PackedArchive {
+    Nsa(NsaArchive<'static>),
+    Ns2(Ns2Archive<'static>),
 }
 
 #[derive(Default)]
@@ -112,7 +53,39 @@ struct ScriptSar {
     archives: Vec<(String, Rc<SarArchive>)>,
 }
 
-impl Assets<'_> {
+impl Assets {
+    pub fn open(root: &Path) -> HostResult<Self> {
+        let root = root.canonicalize()?;
+        let mut archives = Vec::new();
+        for index in 0..100 {
+            let Some(path) = find_file(&root, &format!("{index:02}.ns2"))? else {
+                break;
+            };
+            archives.push(PackedArchive::Ns2(Ns2Archive::from_owned(fs::read(path)?)?));
+        }
+        if archives.is_empty() {
+            for index in 0..=9 {
+                let name = if index == 0 {
+                    "arc.nsa".to_owned()
+                } else {
+                    format!("arc{index}.nsa")
+                };
+                if let Some(path) = find_file(&root, &name)? {
+                    archives.push(PackedArchive::Nsa(NsaArchive::from_owned(fs::read(path)?)?));
+                }
+            }
+        }
+        let default_sar = find_file(&root, "arc.sar")?
+            .map(|path| read_sar(&path))
+            .transpose()?;
+        Ok(Self {
+            root,
+            archives,
+            default_sar,
+            script_sar: RefCell::new(ScriptSar::default()),
+        })
+    }
+
     pub fn sync_sar(&self, paths: &[String]) -> HostResult<bool> {
         let mut script = self.script_sar.borrow_mut();
         if script.paths == paths {
@@ -126,7 +99,7 @@ impl Assets<'_> {
             } else if name.eq_ignore_ascii_case("arc.sar") {
                 self.default_sar.clone()
             } else {
-                find_file(self.root, name)?
+                find_file(&self.root, name)?
                     .map(|path| read_sar(&path))
                     .transpose()?
             };
@@ -161,13 +134,13 @@ impl Assets<'_> {
     fn write_csv(&self, path: &str, bytes: &[u8]) -> HostResult<()> {
         let relative = path.replace('\\', "/");
         let relative = Path::new(&relative);
-        let target = find_file(self.root, path)?.unwrap_or_else(|| self.root.join(relative));
+        let target = find_file(&self.root, path)?.unwrap_or_else(|| self.root.join(relative));
         let name = target.file_name().ok_or("CSV path needs a filename")?;
         let parent = target
             .parent()
             .ok_or("CSV path has no parent")?
             .canonicalize()?;
-        if !parent.starts_with(self.root) || parent.join(name) == self.root {
+        if !parent.starts_with(&self.root) || parent.join(name) == self.root {
             return Err("CSV destination must be inside the game directory".into());
         }
         write_atomic(&parent.join(name), bytes)?;
@@ -175,7 +148,7 @@ impl Assets<'_> {
     }
 
     fn exists(&self, path: &str) -> HostResult<bool> {
-        if let Some(full) = find_file(self.root, path)? {
+        if let Some(full) = find_file(&self.root, path)? {
             let metadata = fs::metadata(full)?;
             if metadata.is_file() && metadata.len() != 0 {
                 return Ok(true);
@@ -201,7 +174,7 @@ impl Assets<'_> {
     }
 
     pub fn read(&self, path: &str) -> HostResult<Cow<'_, [u8]>> {
-        if let Some(full) = find_file(self.root, path)? {
+        if let Some(full) = find_file(&self.root, path)? {
             return Ok(Cow::Owned(fs::read(full)?));
         }
         let script = self.script_sar.borrow();

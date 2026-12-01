@@ -4,10 +4,10 @@ mod codec;
 
 use std::{borrow::Cow, collections::HashMap, error::Error, fmt, ops::Range};
 
-/// A standard NSA index borrowing the archive bytes supplied by the caller.
+/// A standard NSA index over archive bytes supplied by the caller.
 #[derive(Debug)]
 pub struct NsaArchive<'a> {
-    bytes: &'a [u8],
+    bytes: Cow<'a, [u8]>,
     entries: HashMap<String, Entry>,
 }
 
@@ -18,10 +18,10 @@ pub struct SarArchive {
     entries: HashMap<String, Entry>,
 }
 
-/// A plain NS2 archive borrowing the bytes supplied by the host.
+/// A plain NS2 archive over bytes supplied by the host.
 #[derive(Debug)]
 pub struct Ns2Archive<'a> {
-    bytes: &'a [u8],
+    bytes: Cow<'a, [u8]>,
     entries: HashMap<String, Range<usize>>,
 }
 
@@ -52,8 +52,17 @@ impl Error for NsaError {}
 impl<'a> NsaArchive<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self, NsaError> {
         Ok(Self {
-            bytes,
+            bytes: Cow::Borrowed(bytes),
             entries: parse_index(bytes, true)?,
+        })
+    }
+
+    /// Parse an archive and retain ownership of the supplied bytes.
+    pub fn from_owned(bytes: Vec<u8>) -> Result<NsaArchive<'static>, NsaError> {
+        let entries = parse_index(&bytes, true)?;
+        Ok(NsaArchive {
+            bytes: Cow::Owned(bytes),
+            entries,
         })
     }
 
@@ -65,7 +74,7 @@ impl<'a> NsaArchive<'a> {
     }
 
     /// Borrow an uncompressed resource by its case-insensitive archive path.
-    pub fn read(&self, path: &str) -> Result<Option<&'a [u8]>, NsaError> {
+    pub fn read(&self, path: &str) -> Result<Option<&[u8]>, NsaError> {
         let Some(entry) = self.entries.get(&normalize(path)) else {
             return Ok(None);
         };
@@ -77,7 +86,7 @@ impl<'a> NsaArchive<'a> {
 
     /// Borrow an uncompressed resource or decode it into an owned buffer.
     /// SPB entries produce 24-bit BMP data. Compressed output is limited to 256 MiB per entry.
-    pub fn decode(&self, path: &str) -> Result<Option<Cow<'a, [u8]>>, NsaError> {
+    pub fn decode(&self, path: &str) -> Result<Option<Cow<'_, [u8]>>, NsaError> {
         let Some(entry) = self.entries.get(&normalize(path)) else {
             return Ok(None);
         };
@@ -107,23 +116,36 @@ impl SarArchive {
 
 impl<'a> Ns2Archive<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self, NsaError> {
-        let error = match Self::parse_index(bytes) {
-            Ok(archive) => return Ok(archive),
+        Self::parse_bytes(Cow::Borrowed(bytes))
+    }
+
+    /// Parse an archive and retain ownership of the supplied bytes.
+    pub fn from_owned(bytes: Vec<u8>) -> Result<Ns2Archive<'static>, NsaError> {
+        Ns2Archive::parse_bytes(Cow::Owned(bytes))
+    }
+
+    fn parse_bytes(bytes: Cow<'a, [u8]>) -> Result<Self, NsaError> {
+        let error = match Self::parse_index(&bytes) {
+            Ok(entries) => return Ok(Self { bytes, entries }),
             Err(error) => error,
         };
         // Some editions reserve one or two bytes before the archive header.
         for prefix in 1..=2 {
             if let Some((header, payload)) = bytes.split_at_checked(prefix)
                 && header.iter().all(|&byte| byte == 0)
-                && let Ok(archive) = Self::parse_index(payload)
+                && let Ok(mut entries) = Self::parse_index(payload)
             {
-                return Ok(archive);
+                for range in entries.values_mut() {
+                    range.start += prefix;
+                    range.end += prefix;
+                }
+                return Ok(Self { bytes, entries });
             }
         }
         Err(error)
     }
 
-    fn parse_index(bytes: &'a [u8]) -> Result<Self, NsaError> {
+    fn parse_index(bytes: &[u8]) -> Result<HashMap<String, Range<usize>>, NsaError> {
         let Some((base, _)) = bytes.split_first_chunk::<4>() else {
             return Err(NsaError::InvalidArchive("truncated NS2 header"));
         };
@@ -155,11 +177,11 @@ impl<'a> Ns2Archive<'a> {
         if entries.is_empty() || index.len() > 1 {
             return Err(NsaError::InvalidArchive("invalid NS2 index"));
         }
-        Ok(Self { bytes, entries })
+        Ok(entries)
     }
 
     /// Borrow an asset by its case-insensitive path.
-    pub fn read(&self, path: &str) -> Option<&'a [u8]> {
+    pub fn read(&self, path: &str) -> Option<&[u8]> {
         Some(&self.bytes[self.entries.get(&normalize(path))?.clone()])
     }
 }
