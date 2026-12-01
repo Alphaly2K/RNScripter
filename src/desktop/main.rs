@@ -888,7 +888,8 @@ fn run() -> HostResult<()> {
                     let result = show_simple_message_box(
                         MessageBoxFlag::INFORMATION,
                         "RNScripter",
-                        concat!("RNScripter ", env!("CARGO_PKG_VERSION")),
+                        vm.version_text()
+                            .unwrap_or(concat!("RNScripter ", env!("CARGO_PKG_VERSION"))),
                         canvas.window(),
                     );
                     if let Err(error) = result {

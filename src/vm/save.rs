@@ -291,6 +291,8 @@ pub(super) struct Snapshot {
     #[serde(default)]
     effect_cut: bool,
     title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version_text: Option<String>,
     archive_enabled: bool,
     #[serde(default)]
     file_log_enabled: bool,
@@ -921,6 +923,7 @@ impl Vm<'_> {
             effect_skip_disabled: self.effect_skip_disabled,
             effect_cut: self.effect_cut,
             title: self.title.clone(),
+            version_text: self.version_text.clone(),
             archive_enabled: self.archive_enabled,
             file_log_enabled: self.file_log_enabled,
             image_transparency: self.image_transparency,
@@ -1264,6 +1267,7 @@ impl Vm<'_> {
         self.effect_skip_disabled = state.effect_skip_disabled;
         self.effect_cut = state.effect_cut;
         self.title = state.title;
+        self.version_text = state.version_text;
         self.archive_enabled = state.archive_enabled;
         self.file_log_enabled = state.file_log_enabled;
         self.image_transparency = state.image_transparency;

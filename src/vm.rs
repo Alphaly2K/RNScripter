@@ -816,6 +816,7 @@ pub struct Vm<'a> {
     effect_skip_disabled: bool,
     effect_cut: bool,
     title: Option<String>,
+    version_text: Option<String>,
     archive_enabled: bool,
     sar_paths: Vec<String>,
     globals_enabled: bool,
@@ -964,6 +965,7 @@ impl<'a> Vm<'a> {
             effect_skip_disabled: false,
             effect_cut: false,
             title: None,
+            version_text: None,
             archive_enabled: false,
             sar_paths: Vec::new(),
             globals_enabled: false,
@@ -1033,6 +1035,11 @@ impl<'a> Vm<'a> {
 
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
+    }
+
+    /// Script-defined About text, with a newline between the two lines.
+    pub fn version_text(&self) -> Option<&str> {
+        self.version_text.as_deref()
     }
 
     pub fn archive_enabled(&self) -> bool {
@@ -2379,6 +2386,12 @@ impl<'a> Vm<'a> {
             "caption" => {
                 count(&args, 1, 1)?;
                 self.title = Some(self.string_expr(args[0])?);
+            }
+            "versionstr" => {
+                count(&args, 2, 2)?;
+                let first = self.string_expr(args[0])?;
+                let second = self.string_expr(args[1])?;
+                self.version_text = Some(format!("{first}\n{second}"));
             }
             "effect" => {
                 count(&args, 2, 4)?;

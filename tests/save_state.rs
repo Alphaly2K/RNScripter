@@ -578,6 +578,8 @@ insertmenu "Effect volume",DWAVEVOLUME,2
 insertmenu "Legacy action",SOMEACTION,2
 insertmenu "Text",SUB,1
 insertmenu "Fast",TEXTFAST,2
+insertmenu "About",VERSION,2
+versionstr "試作版, 1.0","制作チーム"
 killmenu 1
 killmenu 2
 menuselectcolor #ff0000,#00ff00,#0000ff
@@ -632,7 +634,9 @@ end
     let MenuBarAction::Submenu(text) = &groups[0].action else {
         panic!("Text should be a submenu");
     };
-    assert_eq!(text[0].action.text_speed(), Some(TextSpeed::Fast));
+    assert_eq!(text[0].action, MenuBarAction::Version);
+    assert_eq!(text[1].action.text_speed(), Some(TextSpeed::Fast));
+    assert_eq!(restored.version_text(), Some("試作版, 1.0\n制作チーム"));
     let MenuBarAction::Submenu(audio) = &groups[1].action else {
         panic!("Audio should be a submenu");
     };
