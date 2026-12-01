@@ -2,6 +2,8 @@
 
 //! Host menu labels and actions for the script's system menu and save slots.
 
+use std::borrow::Cow;
+
 use crate::{MenuItem, MenuSound, SaveMenu, SystemRequest};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +19,7 @@ pub enum MenuAction {
     System(SystemRequest),
     SlotPage { saving: bool, page: usize },
     EmptySlot,
+    History(usize),
     Confirm(MenuConfirmation),
     Confirmed(MenuConfirmation),
     Back,
@@ -28,6 +31,7 @@ pub struct MenuModal {
     labels: Vec<String>,
     actions: Vec<MenuAction>,
     title: Option<String>,
+    body: Option<String>,
     selected: usize,
 }
 
@@ -41,6 +45,7 @@ impl MenuModal {
             labels,
             actions,
             title: None,
+            body: None,
             selected: 0,
         }
     }
@@ -125,6 +130,25 @@ impl MenuModal {
         menu
     }
 
+    /// Show one page of dialogue, indexed from the newest page.
+    pub fn history<'a>(pages: impl Iterator<Item = Cow<'a, str>>, index: usize) -> Self {
+        let mut pages = pages.skip(index);
+        let page = pages.next();
+        let mut items = Vec::new();
+        if pages.next().is_some() {
+            items.push(("Earlier".into(), MenuAction::History(index + 1)));
+        }
+        if index > 0 {
+            items.push(("Later".into(), MenuAction::History(index - 1)));
+        }
+        let mut menu = Self::new(items, "Back");
+        menu.body = Some(page.map_or_else(
+            || "No dialogue yet".into(),
+            |text| text.trim_end().to_owned(),
+        ));
+        menu
+    }
+
     /// Ask for confirmation, with the negative response initially selected.
     pub fn confirm(action: MenuConfirmation) -> Self {
         let prompt = match action {
@@ -145,6 +169,10 @@ impl MenuModal {
 
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
+    }
+
+    pub fn body(&self) -> Option<&str> {
+        self.body.as_deref()
     }
 
     pub fn selected(&self) -> usize {
