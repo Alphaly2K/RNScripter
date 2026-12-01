@@ -46,6 +46,8 @@ pub(super) struct LoopingAudio {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loop_bgm: Option<[String; 2]>,
     waves: BTreeMap<u16, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    preloaded_waves: BTreeMap<u16, String>,
 }
 
 impl LoopingAudio {
@@ -75,11 +77,29 @@ impl LoopingAudio {
                 channel,
                 path,
                 repeat,
-            } if *repeat => {
-                self.waves.insert(*channel, path.clone());
+            } => {
+                self.preloaded_waves.remove(channel);
+                if *repeat {
+                    self.waves.insert(*channel, path.clone());
+                } else {
+                    self.waves.remove(channel);
+                }
             }
-            AudioEvent::Wave { channel, .. } | AudioEvent::StopWave { channel } => {
+            AudioEvent::LoadWave { channel, path } => {
                 self.waves.remove(channel);
+                self.preloaded_waves.insert(*channel, path.clone());
+            }
+            AudioEvent::PlayLoadedWave { channel, repeat } => {
+                let loaded = self.preloaded_waves.remove(channel);
+                if !repeat {
+                    self.waves.remove(channel);
+                } else if let Some(path) = loaded {
+                    self.waves.insert(*channel, path);
+                }
+            }
+            AudioEvent::StopWave { channel } => {
+                self.waves.remove(channel);
+                self.preloaded_waves.remove(channel);
             }
         }
     }
@@ -105,6 +125,13 @@ impl LoopingAudio {
                 intro: intro.clone(),
                 body: body.clone(),
             });
+        let preloaded_waves =
+            self.preloaded_waves
+                .iter()
+                .map(|(&channel, path)| AudioEvent::LoadWave {
+                    channel,
+                    path: path.clone(),
+                });
         let waves = self.waves.iter().map(|(&channel, path)| AudioEvent::Wave {
             channel,
             path: path.clone(),
@@ -113,6 +140,7 @@ impl LoopingAudio {
         std::iter::once(AudioEvent::StopAll)
             .chain(bgm)
             .chain(loop_bgm)
+            .chain(preloaded_waves)
             .chain(waves)
             .collect()
     }

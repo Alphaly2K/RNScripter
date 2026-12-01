@@ -362,6 +362,14 @@ pub enum AudioEvent {
         path: String,
         repeat: bool,
     },
+    LoadWave {
+        channel: u16,
+        path: String,
+    },
+    PlayLoadedWave {
+        channel: u16,
+        repeat: bool,
+    },
     StopWave {
         channel: u16,
     },
@@ -2661,6 +2669,20 @@ impl<'a> Vm<'a> {
                     channel: self.sprite_slot(args[0])?,
                     path: self.string_expr(args[1])?,
                     repeat: name == "dwaveloop",
+                });
+            }
+            "dwaveload" => {
+                count(&args, 2, 2)?;
+                self.queue_audio(AudioEvent::LoadWave {
+                    channel: self.sprite_slot(args[0])?,
+                    path: self.string_expr(args[1])?,
+                });
+            }
+            "dwaveplay" | "dwaveplayloop" => {
+                count(&args, 1, 1)?;
+                self.queue_audio(AudioEvent::PlayLoadedWave {
+                    channel: self.sprite_slot(args[0])?,
+                    repeat: name == "dwaveplayloop",
                 });
             }
             "dwavestop" => {

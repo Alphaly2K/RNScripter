@@ -52,6 +52,7 @@ impl Playback {
                 mixer.bgm = None;
                 mixer.loop_bgm = None;
                 mixer.waves.clear();
+                mixer.preloaded_waves.clear();
                 mixer.interface_sound = None;
                 #[cfg(target_os = "macos")]
                 {
@@ -76,11 +77,7 @@ impl Playback {
                 let gain = f32::from(percent) / 100.0;
                 let mut mixer = self.device.lock();
                 mixer.volumes[bus.index()] = gain;
-                for (&channel, clip) in &mut mixer.waves {
-                    if wave_bus(channel) == bus {
-                        clip.volume = None;
-                    }
-                }
+                mixer.reset_wave_gain(bus);
                 drop(mixer);
                 #[cfg(target_os = "macos")]
                 if bus == AudioBus::Music
@@ -94,8 +91,13 @@ impl Playback {
                 self.device.lock().interface_sound = Some(clip);
             }
             AudioEvent::ChannelVolume { channel, percent } => {
-                if let Some(clip) = self.device.lock().waves.get_mut(&channel) {
-                    clip.volume = Some(f32::from(percent) / 100.0);
+                let mut mixer = self.device.lock();
+                let volume = Some(f32::from(percent) / 100.0);
+                if let Some(clip) = mixer.waves.get_mut(&channel) {
+                    clip.volume = volume;
+                }
+                if let Some(clip) = mixer.preloaded_waves.get_mut(&channel) {
+                    clip.volume = volume;
                 }
             }
 
@@ -104,13 +106,19 @@ impl Playback {
                 path,
                 repeat,
             } => {
-                self.device.lock().waves.remove(&channel);
+                self.device.lock().remove_wave(channel);
                 let clip = self.load(assets.read(&path)?, &path, repeat)?;
                 self.device.lock().waves.insert(channel, clip);
             }
-            AudioEvent::StopWave { channel } => {
-                self.device.lock().waves.remove(&channel);
+            AudioEvent::LoadWave { channel, path } => {
+                self.device.lock().remove_wave(channel);
+                let clip = self.load(assets.read(&path)?, &path, false)?;
+                self.device.lock().preloaded_waves.insert(channel, clip);
             }
+            AudioEvent::PlayLoadedWave { channel, repeat } => {
+                self.device.lock().play_loaded_wave(channel, repeat);
+            }
+            AudioEvent::StopWave { channel } => self.device.lock().remove_wave(channel),
         }
         Ok(())
     }
@@ -293,6 +301,7 @@ struct Mixer {
     bgm: Option<Clip>,
     loop_bgm: Option<IntroLoop>,
     waves: BTreeMap<u16, Clip>,
+    preloaded_waves: BTreeMap<u16, Clip>,
     interface_sound: Option<Clip>,
     volumes: [f32; 3],
     wave_muted: bool,
@@ -305,10 +314,36 @@ impl Default for Mixer {
             bgm: None,
             loop_bgm: None,
             waves: BTreeMap::new(),
+            preloaded_waves: BTreeMap::new(),
             interface_sound: None,
             volumes: [1.0; 3],
             wave_muted: false,
             wave_gain: 1.0,
+        }
+    }
+}
+
+impl Mixer {
+    fn remove_wave(&mut self, channel: u16) {
+        self.waves.remove(&channel);
+        self.preloaded_waves.remove(&channel);
+    }
+
+    fn reset_wave_gain(&mut self, bus: AudioBus) {
+        for (&channel, clip) in self.waves.iter_mut().chain(self.preloaded_waves.iter_mut()) {
+            if wave_bus(channel) == bus {
+                clip.volume = None;
+            }
+        }
+    }
+
+    fn play_loaded_wave(&mut self, channel: u16, repeat: bool) {
+        if let Some(clip) = self.preloaded_waves.remove(&channel) {
+            self.waves.insert(channel, clip);
+        }
+        if let Some(clip) = self.waves.get_mut(&channel) {
+            clip.cursor = 0;
+            clip.repeat = repeat;
         }
     }
 }
@@ -732,6 +767,31 @@ mod tests {
         mixer.callback(&mut second);
         assert_eq!(first, [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.3, 0.4]);
         assert_eq!(second, [0.5, 0.6, 0.3, 0.4, 0.5, 0.6]);
+    }
+
+    #[test]
+    fn playing_a_preloaded_wave_reuses_its_samples_and_releases_them_on_completion() {
+        let clip = Clip {
+            samples: vec![0.25, 0.5],
+            cursor: 0,
+            loop_start: 0,
+            volume: None,
+            repeat: false,
+        };
+        let samples = clip.samples.as_ptr();
+        let mut mixer = Mixer::default();
+        mixer.preloaded_waves.insert(2, clip);
+        let mut output = [0.0; 2];
+        mixer.callback(&mut output);
+        assert_eq!(output, [0.0; 2]);
+
+        mixer.play_loaded_wave(2, false);
+        assert_eq!(mixer.waves[&2].samples.as_ptr(), samples);
+        mixer.callback(&mut output);
+        assert_eq!(output, [0.25, 0.5]);
+        mixer.play_loaded_wave(2, false);
+        mixer.callback(&mut output);
+        assert_eq!(output, [0.0; 2]);
     }
 
     #[test]

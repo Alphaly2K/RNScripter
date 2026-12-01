@@ -1305,3 +1305,64 @@ fn bgm_loop_point_is_restored_and_empty_path_clears_it() {
         .unwrap();
     assert_eq!(vm.take_audio(), [AudioEvent::StopAll]);
 }
+
+#[test]
+fn preloaded_wave_restores_silently_and_only_restarts_once_looping() {
+    let program = Program::parse(
+        r#"*start
+dwaveload 2,"sample.wav"
+click
+dwaveplayloop 2
+click
+dwavestop 2
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    let load = AudioEvent::LoadWave {
+        channel: 2,
+        path: "sample.wav".into(),
+    };
+    assert_eq!(vm.take_audio().as_slice(), std::slice::from_ref(&load));
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(restored.take_audio(), [AudioEvent::StopAll, load]);
+    assert_eq!(
+        restored.run(11, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(
+        restored.take_audio(),
+        [AudioEvent::PlayLoadedWave {
+            channel: 2,
+            repeat: true
+        }]
+    );
+    vm.restore_state(&restored.save_state().unwrap(), 20)
+        .unwrap();
+    assert_eq!(
+        vm.take_audio(),
+        [
+            AudioEvent::StopAll,
+            AudioEvent::Wave {
+                channel: 2,
+                path: "sample.wav".into(),
+                repeat: true
+            }
+        ]
+    );
+    assert_eq!(
+        vm.run(21, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    restored
+        .restore_state(&vm.save_state().unwrap(), 30)
+        .unwrap();
+    assert_eq!(restored.take_audio(), [AudioEvent::StopAll]);
+}

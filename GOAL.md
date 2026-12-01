@@ -29,5 +29,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - Button waits activate on release by default. `btndown` and `bdown` switch a wait to press activation. Native SDL verification covered both modes and prevented a release from one wait from activating the next.
 - `btntime2` and `btime` with voice timing complete when the active voice ends. The existing timer applies if no voice plays. Native audio checks covered voice clips shorter and longer than the timer.
 - A BGM path can specify a repeat point in seconds. Timing is preserved in saves. Native checks verified WAV sample alignment and MIDI loop positions on macOS.
+- `dwaveload` decodes an idle channel before `dwaveplay` or `dwaveplayloop`. Saves restore idle preloads and restart loops. A native audio check removed the source after preloading and verified playback from memory.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.
