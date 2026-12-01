@@ -154,27 +154,42 @@ fn enabling_translation_after_a_save_updates_current_and_previous_dialogue() {
     );
     let save = vm.save_state().unwrap();
 
-    let mut restored = Vm::new(&program);
-    restored.restore_state(&save, 100).unwrap();
-    restored.set_text_translator(|source| match source {
-        "前のページ" => Some("Previous page".into()),
-        "現在のページ" => Some("Current page".into()),
-        _ => None,
-    });
-    assert_eq!(restored.scene().presentation_text(), "Current page");
-    assert_eq!(
-        restored.lookback_pages().nth(1).as_deref(),
-        Some("Previous page")
-    );
-    assert_eq!(
-        restored.run(101, Some(Input::Advance), 100).unwrap(),
-        Yield::Button
-    );
-    assert_eq!(
-        restored.run(102, Some(Input::Button(7)), 100).unwrap(),
-        Yield::End
-    );
-    assert_eq!(restored.number(0), 7);
+    let body_start = save.iter().position(|&byte| byte == b'{').unwrap();
+    let mut body: serde_json::Value = serde_json::from_slice(&save[body_start..]).unwrap();
+    body["scene"]
+        .as_object_mut()
+        .unwrap()
+        .remove("translation_spans");
+    body["dialogue_log"]["pages"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("translations");
+    let mut legacy_save = save[..body_start].to_vec();
+    serde_json::to_writer(&mut legacy_save, &body).unwrap();
+
+    for data in [&save, &legacy_save] {
+        let mut restored = Vm::new(&program);
+        restored.restore_state(data, 100).unwrap();
+        restored.set_text_translator(|source| match source {
+            "前のページ" => Some("Previous page".into()),
+            "現在のページ" => Some("Current page".into()),
+            _ => None,
+        });
+        assert_eq!(restored.scene().presentation_text(), "Current page");
+        assert_eq!(
+            restored.lookback_pages().nth(1).as_deref(),
+            Some("Previous page")
+        );
+        assert_eq!(
+            restored.run(101, Some(Input::Advance), 100).unwrap(),
+            Yield::Button
+        );
+        assert_eq!(
+            restored.run(102, Some(Input::Button(7)), 100).unwrap(),
+            Yield::End
+        );
+        assert_eq!(restored.number(0), 7);
+    }
 }
 
 #[test]

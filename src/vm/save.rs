@@ -1097,6 +1097,11 @@ impl Vm<'_> {
         self.return_value = state.return_value;
         self.random_state = state.random_state;
         self.pause = state.pause.map(|pause| pause.restore(now_ms));
+        if self.scene.translation_spans.is_empty() {
+            self.scene.translation_spans =
+                translation::legacy_spans(&self.scene.text, self.scene.text_buttons.ranges_from(0));
+        }
+        self.dialogue_log.recover_legacy_translation_spans();
         self.refresh_text_translations();
         self.fault = None;
         Ok(())

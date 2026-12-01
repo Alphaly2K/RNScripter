@@ -82,6 +82,14 @@ impl DialogueLog {
             .all(|page| translation::valid_spans(&page.text, &page.translations))
     }
 
+    pub fn recover_legacy_translation_spans(&mut self) {
+        for page in &mut self.pages {
+            if page.translations.is_empty() {
+                page.translations = translation::legacy_spans(&page.text, std::iter::empty());
+            }
+        }
+    }
+
     pub fn refresh_translations(&mut self, translator: Option<&Translator<'_>>) {
         for page in &mut self.pages {
             translation::refresh(&page.text, &mut page.translations, translator);

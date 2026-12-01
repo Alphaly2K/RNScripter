@@ -29,6 +29,40 @@ pub(super) fn valid_spans(source: &str, spans: &[TranslationSpan]) -> bool {
     true
 }
 
+// Older saves retained explicit line breaks and links but omitted the original chunks.
+pub(super) fn legacy_spans(
+    source: &str,
+    links: impl Iterator<Item = Range<usize>>,
+) -> Vec<TranslationSpan> {
+    let mut spans = Vec::new();
+    let mut offset = 0;
+    for link in links.chain(std::iter::once(source.len()..source.len())) {
+        let (Some(plain), Some(caption)) =
+            (source.get(offset..link.start), source.get(link.clone()))
+        else {
+            return Vec::new();
+        };
+        for line in plain.split_inclusive('\n') {
+            let text = line.strip_suffix('\n').unwrap_or(line);
+            if !text.trim().is_empty() {
+                spans.push(TranslationSpan {
+                    source: offset..offset + text.len(),
+                    replacement: None,
+                });
+            }
+            offset += line.len();
+        }
+        if !caption.trim().is_empty() {
+            spans.push(TranslationSpan {
+                source: link.clone(),
+                replacement: None,
+            });
+        }
+        offset = link.end;
+    }
+    spans
+}
+
 pub(super) fn refresh(
     source: &str,
     spans: &mut [TranslationSpan],
