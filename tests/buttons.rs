@@ -135,3 +135,21 @@ end
         Yield::End
     );
 }
+
+#[test]
+fn shift_jis_dialogue_displays_button_values_as_full_width_digits() {
+    use rnscripter::{ScriptEncoding, ScriptFormat};
+
+    let source =
+        "*start\nbtn 7,0,0,10,10,0,0\nbtnwait2 %0\nmov $1,\"選択\"\n$1の結果は%0です。@\nend\n";
+    let (source, _, _) = encoding_rs::SHIFT_JIS.encode(source);
+    let program =
+        Program::from_bytes(&source, ScriptFormat::Plain, ScriptEncoding::ShiftJis).unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(
+        vm.run(0, Some(Input::Button(7)), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().text, "選択の結果は７です。");
+}

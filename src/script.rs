@@ -48,6 +48,7 @@ pub struct Program {
     screen_size: (u32, u32),
     pub(crate) digest: [u8; 32],
     pub(crate) global_start: u16,
+    pub(crate) full_width_numbers: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,8 +59,15 @@ pub(crate) struct Located {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Op {
-    Command { name: String, args: String },
-    Text { text: String, wait: TextWait },
+    Command {
+        name: String,
+        args: String,
+    },
+    Text {
+        text: String,
+        wait: TextWait,
+        literal: bool,
+    },
 }
 
 impl Program {
@@ -82,7 +90,9 @@ impl Program {
             line: None,
             message: format!("script contains invalid {encoding:?} bytes"),
         })?;
-        Self::parse(&text)
+        let mut program = Self::parse(&text)?;
+        program.full_width_numbers = encoding == ScriptEncoding::ShiftJis;
+        Ok(program)
     }
 
     /// The logical resolution declared by the script header.
@@ -124,6 +134,7 @@ impl Program {
             screen_size,
             digest,
             global_start,
+            full_width_numbers: false,
         };
         let mut lines = source.lines().enumerate();
         while let Some((index, raw)) = lines.next() {
@@ -136,11 +147,15 @@ impl Program {
                     Some('*') => rest = program.label(line, rest)?,
                     Some('`') => {
                         let text = &rest[1..];
-                        program.text(line, text);
+                        program.text(line, text, true);
                         break;
                     }
-                    Some(c) if !c.is_ascii() || matches!(c, '@' | '\\') => {
-                        program.text(line, rest);
+                    Some(c)
+                        if !c.is_ascii()
+                            || c.is_ascii_digit()
+                            || matches!(c, '@' | '\\' | '%' | '$') =>
+                    {
+                        program.text(line, rest, false);
                         break;
                     }
                     Some(_) => {
@@ -203,20 +218,20 @@ impl Program {
         Ok(remaining)
     }
 
-    fn text(&mut self, line: usize, mut text: &str) {
+    fn text(&mut self, line: usize, mut text: &str, literal: bool) {
         while let Some(index) = text.find(['@', '\\']) {
             let wait = if text.as_bytes()[index] == b'@' {
                 TextWait::Click
             } else {
                 TextWait::Page
             };
-            self.push_text(line, &text[..index], wait);
+            self.push_text(line, &text[..index], wait, literal);
             if wait == TextWait::Page {
                 return;
             }
             text = &text[index + 1..];
             if text.trim_end_matches([' ', '\t']).is_empty() {
-                self.push_text(line, "", TextWait::None);
+                self.push_text(line, "", TextWait::None, literal);
                 return;
             }
         }
@@ -233,16 +248,18 @@ impl Program {
                 } else {
                     TextWait::None
                 },
+                literal,
             );
         }
     }
 
-    fn push_text(&mut self, line: usize, text: &str, wait: TextWait) {
+    fn push_text(&mut self, line: usize, text: &str, wait: TextWait, literal: bool) {
         self.ops.push(Located {
             line,
             op: Op::Text {
                 text: text.to_owned(),
                 wait,
+                literal,
             },
         });
     }
@@ -309,6 +326,7 @@ mod tests {
                     op: Op::Text {
                         text: "ソあ".into(),
                         wait: TextWait::Click,
+                        literal: false,
                     },
                 },
                 Located {
@@ -316,6 +334,7 @@ mod tests {
                     op: Op::Text {
                         text: "い".into(),
                         wait: TextWait::Page,
+                        literal: false,
                     },
                 },
                 Located {

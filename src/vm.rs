@@ -425,17 +425,11 @@ impl<'a> Vm<'a> {
             self.pc += 1;
             let result = match &located.op {
                 Op::Command { name, args } => self.execute(name, args, located.line, now_ms),
-                Op::Text { text, wait } => {
-                    self.scene.text_window_visible = true;
-                    self.scene.text.push_str(text);
-                    match wait {
-                        TextWait::None => self.scene.text.push('\n'),
-                        TextWait::Continue => {}
-                        TextWait::Click => self.pause = Some(Pause::Advance { clear_page: false }),
-                        TextWait::Page => self.pause = Some(Pause::Advance { clear_page: true }),
-                    }
-                    Ok(())
-                }
+                Op::Text {
+                    text,
+                    wait,
+                    literal,
+                } => self.show_text(text, *wait, *literal),
             };
             if let Err(message) = result {
                 let error = VmError {
@@ -457,6 +451,63 @@ impl<'a> Vm<'a> {
             },
             Some(Pause::End) => Yield::End,
         })
+    }
+
+    fn show_text(&mut self, text: &str, wait: TextWait, literal: bool) -> Exec {
+        self.scene.text_window_visible = true;
+        if literal || !text.contains(['%', '$']) {
+            self.scene.text.push_str(text);
+        } else {
+            let expanded = self.expand_text(text)?;
+            self.scene.text.push_str(&expanded);
+        }
+        match wait {
+            TextWait::None => self.scene.text.push('\n'),
+            TextWait::Continue => {}
+            TextWait::Click => self.pause = Some(Pause::Advance { clear_page: false }),
+            TextWait::Page => self.pause = Some(Pause::Advance { clear_page: true }),
+        }
+        Ok(())
+    }
+
+    fn expand_text(&self, mut remaining: &str) -> Exec<String> {
+        let mut expanded = String::with_capacity(remaining.len());
+        while let Some(index) = remaining.find(['%', '$']) {
+            expanded.push_str(&remaining[..index]);
+            remaining = &remaining[index..];
+            let sigil = char::from(remaining.as_bytes()[0]);
+            let name = &remaining[1..];
+            let len = if name.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                name.bytes().take_while(u8::is_ascii_digit).count()
+            } else {
+                name.bytes().take_while(|&byte| ident_byte(byte)).count()
+            };
+            if len == 0 {
+                expanded.push(sigil);
+                remaining = name;
+                continue;
+            }
+            let slot = self.slot(&remaining[..len + 1], sigil)?;
+            if sigil == '%' {
+                let number = self.number(slot).to_string();
+                if self.program.full_width_numbers {
+                    expanded.extend(number.chars().map(|digit| {
+                        match digit {
+                            '-' => '－',
+                            digit => char::from_u32('０' as u32 + digit as u32 - '0' as u32)
+                                .expect("decimal digit"),
+                        }
+                    }));
+                } else {
+                    expanded.push_str(&number);
+                }
+            } else {
+                expanded.push_str(self.string(slot));
+            }
+            remaining = remaining[len + 1..].trim_ascii_start();
+        }
+        expanded.push_str(remaining);
+        Ok(expanded)
     }
 
     /// Advance image cells without consuming input or resuming script execution.
