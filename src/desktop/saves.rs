@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{fs, io};
 
 use rnscripter::Vm;
 use sha2::{Digest, Sha256};
 
-use crate::assets::HostResult;
+use crate::assets::{HostResult, write_atomic};
 
 pub const SLOT_COUNT: usize = 6;
 const GLOBALS: &str = "globals.rns";
@@ -78,20 +76,6 @@ impl Saves {
 
     fn write(&self, name: &str, data: &[u8]) -> io::Result<()> {
         fs::create_dir_all(&self.directory)?;
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let tmp = self
-            .directory
-            .join(format!(".{name}.{}.{nonce}", std::process::id()));
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        let result = file.write_all(data).and_then(|()| file.sync_all());
-        drop(file);
-        let result = result.and_then(|()| fs::rename(&tmp, self.directory.join(name)));
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        result
+        write_atomic(&self.directory.join(name), data)
     }
 }

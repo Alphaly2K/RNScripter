@@ -116,7 +116,7 @@ fn run() -> HostResult<()> {
     loop {
         let now = clock.elapsed().as_millis() as u64;
         let mut action = None;
-        let mut file_check = None;
+        let mut asset_request = None;
         if skipping
             && menu.is_none()
             && (matches!(current, State::Advance) || vm.is_text_button_wait())
@@ -144,9 +144,9 @@ fn run() -> HostResult<()> {
                 Yield::Button => State::Button,
                 Yield::Timer { until_ms } => State::Timer(until_ms),
                 Yield::Budget => State::Budget,
-                Yield::FileExists(path) => {
-                    file_check = Some(path.to_owned());
-                    State::System
+                request @ (Yield::FileExists(_) | Yield::ReadCsv(_) | Yield::WriteCsv { .. }) => {
+                    asset_request = assets::AssetRequest::from_yield(request);
+                    State::Budget
                 }
                 Yield::Message { title, text } => {
                     if let Err(error) = show_simple_message_box(
@@ -172,8 +172,8 @@ fn run() -> HostResult<()> {
             if assets.sync_sar(vm.sar_paths())? {
                 draw.clear_asset_cache();
             }
-            if let Some(path) = file_check {
-                input = Some(Input::FileExists(assets.exists(&path)?));
+            if let Some(request) = asset_request {
+                input = assets.complete(request, &mut vm)?;
             }
             if vm.take_stop_skip_request() {
                 skipping = false;

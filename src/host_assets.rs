@@ -2,14 +2,35 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::fs;
-use std::io;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use rnscripter::{Ns2Archive, NsaArchive, SarArchive};
+use rnscripter::{Input, Ns2Archive, NsaArchive, SarArchive, Vm, Yield};
 
 pub type HostResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+pub enum AssetRequest {
+    Exists(String),
+    ReadCsv(String),
+    WriteCsv { path: String, bytes: Vec<u8> },
+}
+
+impl AssetRequest {
+    pub fn from_yield(request: Yield<'_>) -> Option<Self> {
+        match request {
+            Yield::FileExists(path) => Some(Self::Exists(path.to_owned())),
+            Yield::ReadCsv(path) => Some(Self::ReadCsv(path.to_owned())),
+            Yield::WriteCsv { path, bytes } => Some(Self::WriteCsv {
+                path: path.to_owned(),
+                bytes: bytes.to_owned(),
+            }),
+            _ => None,
+        }
+    }
+}
 
 pub struct GameFiles {
     root: PathBuf,
@@ -118,7 +139,37 @@ impl Assets<'_> {
         Ok(true)
     }
 
-    pub fn exists(&self, path: &str) -> HostResult<bool> {
+    pub fn complete(&self, request: AssetRequest, vm: &mut Vm<'_>) -> HostResult<Option<Input>> {
+        match request {
+            AssetRequest::Exists(path) => Ok(Some(Input::FileExists(self.exists(&path)?))),
+            AssetRequest::ReadCsv(path) => {
+                vm.provide_csv(&self.read(&path)?)?;
+                Ok(None)
+            }
+            AssetRequest::WriteCsv { path, bytes } => {
+                self.write_csv(&path, &bytes)?;
+                Ok(Some(Input::Advance))
+            }
+        }
+    }
+
+    fn write_csv(&self, path: &str, bytes: &[u8]) -> HostResult<()> {
+        let relative = path.replace('\\', "/");
+        let relative = Path::new(&relative);
+        let target = find_file(self.root, path)?.unwrap_or_else(|| self.root.join(relative));
+        let name = target.file_name().ok_or("CSV path needs a filename")?;
+        let parent = target
+            .parent()
+            .ok_or("CSV path has no parent")?
+            .canonicalize()?;
+        if !parent.starts_with(self.root) || parent.join(name) == self.root {
+            return Err("CSV destination must be inside the game directory".into());
+        }
+        write_atomic(&parent.join(name), bytes)?;
+        Ok(())
+    }
+
+    fn exists(&self, path: &str) -> HostResult<bool> {
         if let Some(full) = find_file(self.root, path)? {
             let metadata = fs::metadata(full)?;
             if metadata.is_file() && metadata.len() != 0 {
@@ -175,6 +226,25 @@ impl Assets<'_> {
         }
         Err(format!("game asset {path:?} is missing").into())
     }
+}
+
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp = path.with_file_name(format!(".rnscripter.{}.{nonce}", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let result = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let result = result.and_then(|()| fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
 }
 
 fn read_sar(path: &Path) -> HostResult<Rc<SarArchive>> {

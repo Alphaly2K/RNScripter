@@ -129,6 +129,8 @@ struct Snapshot {
     numbers: BTreeMap<u16, i32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     arrays: BTreeMap<u16, NumericArray>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    csv: Option<CsvFile>,
     strings: BTreeMap<u16, String>,
     number_aliases: BTreeMap<String, i32>,
     string_aliases: BTreeMap<String, String>,
@@ -238,6 +240,11 @@ enum SavedPause {
         skippable: bool,
     },
     System(SystemRequest),
+    ReadCsv(String),
+    WriteCsv {
+        path: String,
+        bytes: Vec<u8>,
+    },
     FileExists {
         path: String,
         destination: NumberTarget,
@@ -302,6 +309,11 @@ impl SavedPause {
                 skippable: *skippable,
             },
             Pause::System(request) => Self::System(*request),
+            Pause::ReadCsv(path) => Self::ReadCsv(path.clone()),
+            Pause::WriteCsv { path, bytes } => Self::WriteCsv {
+                path: path.clone(),
+                bytes: bytes.clone(),
+            },
             Pause::FileExists { path, destination } => Self::FileExists {
                 path: path.clone(),
                 destination: *destination,
@@ -366,6 +378,8 @@ impl SavedPause {
                 skippable,
             },
             Self::System(request) => Pause::System(request),
+            Self::ReadCsv(path) => Pause::ReadCsv(path),
+            Self::WriteCsv { path, bytes } => Pause::WriteCsv { path, bytes },
             Self::FileExists { path, destination } => Pause::FileExists { path, destination },
             Self::Message { title, text } => Pause::Message { title, text },
             Self::End => Pause::End,
@@ -410,6 +424,7 @@ impl Vm<'_> {
             loops: self.loops.clone(),
             numbers,
             arrays: self.arrays.clone(),
+            csv: self.csv.clone(),
             strings,
             number_aliases: self.number_aliases.clone(),
             string_aliases: self.string_aliases.clone(),
@@ -514,6 +529,19 @@ impl Vm<'_> {
         {
             return Err(SaveError::InvalidState("invalid for loop continuation"));
         }
+        if let Some(csv) = &state.csv
+            && (!csv.valid()
+                || matches!(
+                    &state.pause,
+                    Some(SavedPause::ReadCsv(_) | SavedPause::WriteCsv { .. })
+                ))
+        {
+            return Err(SaveError::InvalidState("invalid CSV state"));
+        }
+        if matches!(&state.pause, Some(SavedPause::WriteCsv { bytes, .. }) if bytes.len() > csv::MAX_BYTES)
+        {
+            return Err(SaveError::InvalidState("CSV output exceeds its size limit"));
+        }
         if state.arrays.values().any(|array| !array.valid()) {
             return Err(SaveError::InvalidState("invalid numeric array"));
         }
@@ -589,6 +617,7 @@ impl Vm<'_> {
         self.loops = state.loops;
         self.numbers = state.numbers;
         self.arrays = state.arrays;
+        self.csv = state.csv;
         self.strings = state.strings;
         self.number_aliases = state.number_aliases;
         self.string_aliases = state.string_aliases;

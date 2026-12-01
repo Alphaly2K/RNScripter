@@ -854,3 +854,51 @@ return
     assert_eq!(restored.run(301, None, 100).unwrap(), Yield::End);
     assert_eq!(restored.number(0), 0);
 }
+
+#[test]
+fn csv_round_trip_preserves_quoted_fields_and_saved_reader_position() {
+    let program = Program::parse(
+        r#"*start
+csvopen "state.csv","w"
+csvwrite "a,b",7
+csvwrite "",-2
+csvclose
+csvopen "state.csv","r"
+csvread $0,%0
+click
+csvread $1,%1
+csveof %2
+csvclose
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    let csv = b"\"a,b\",7\r\n\"\",-2";
+    assert_eq!(
+        vm.run(0, None, 100).unwrap(),
+        Yield::WriteCsv {
+            path: "state.csv",
+            bytes: csv
+        }
+    );
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::ReadCsv("state.csv")
+    );
+    vm.provide_csv(csv).unwrap();
+    assert_eq!(vm.run(2, None, 100).unwrap(), Yield::Advance);
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 100)
+        .unwrap();
+    assert_eq!(
+        restored.run(101, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!((restored.string(0), restored.number(0)), ("a,b", 7));
+    assert_eq!(
+        (restored.string(1), restored.number(1), restored.number(2)),
+        ("", -2, 1)
+    );
+}

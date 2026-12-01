@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 use rnscripter::{Input, Program, ScriptEncoding, SystemRequest, Vm, Yield};
 
-#[allow(dead_code)]
 mod host_assets;
 mod host_script;
 
@@ -81,14 +80,15 @@ fn main() -> Result<(), Box<dyn Error>> {
                 };
                 continue;
             }
-            Yield::FileExists(name) => {
-                let name = name.to_owned();
+            request @ (Yield::FileExists(_) | Yield::ReadCsv(_) | Yield::WriteCsv { .. }) => {
+                let request =
+                    host_assets::AssetRequest::from_yield(request).expect("asset request");
                 let files = files.get_or_init(|| host_assets::GameFiles::open(root));
                 let files = files.as_ref().map_err(ToString::to_string)?;
                 let assets = assets.get_or_init(|| files.assets());
                 let assets = assets.as_ref().map_err(ToString::to_string)?;
                 assets.sync_sar(vm.sar_paths())?;
-                input = Some(Input::FileExists(assets.exists(&name)?));
+                input = assets.complete(request, &mut vm)?;
                 continue;
             }
             Yield::Message { title, text } => {

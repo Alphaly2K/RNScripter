@@ -3,6 +3,7 @@
 mod animation;
 mod arrays;
 mod buttons;
+mod csv;
 mod custom_choices;
 mod menu_bar;
 mod save;
@@ -12,6 +13,7 @@ mod text_layout;
 use animation::Animation;
 use arrays::{NumberTarget, NumericArray};
 use buttons::SpriteControl;
+use csv::CsvFile;
 use custom_choices::CustomChoice;
 pub use custom_choices::TextChoiceButton;
 
@@ -342,6 +344,13 @@ pub enum Yield<'a> {
     System(SystemRequest),
     /// Check a game resource and return the result with `Input::FileExists`.
     FileExists(&'a str),
+    /// Read game resource bytes, then call `Vm::provide_csv`.
+    ReadCsv(&'a str),
+    /// Save CSV bytes, then resume with `Input::Advance`.
+    WriteCsv {
+        path: &'a str,
+        bytes: &'a [u8],
+    },
     /// Display a modal message and resume when the host sends `Input::Advance`.
     Message {
         title: &'a str,
@@ -411,6 +420,11 @@ enum Pause {
         skippable: bool,
     },
     System(SystemRequest),
+    ReadCsv(String),
+    WriteCsv {
+        path: String,
+        bytes: Vec<u8>,
+    },
     FileExists {
         path: String,
         destination: NumberTarget,
@@ -458,6 +472,7 @@ pub struct Vm<'a> {
     loops: Vec<ForLoop>,
     numbers: BTreeMap<u16, i32>,
     arrays: BTreeMap<u16, NumericArray>,
+    csv: Option<CsvFile>,
     strings: BTreeMap<u16, String>,
     number_aliases: BTreeMap<String, i32>,
     string_aliases: BTreeMap<String, String>,
@@ -546,6 +561,7 @@ impl<'a> Vm<'a> {
             loops: Vec::new(),
             numbers: BTreeMap::new(),
             arrays: BTreeMap::new(),
+            csv: None,
             strings: BTreeMap::new(),
             number_aliases: BTreeMap::new(),
             string_aliases: BTreeMap::new(),
@@ -712,6 +728,8 @@ impl<'a> Vm<'a> {
             Some(Pause::Button { .. }) => Yield::Button,
             Some(Pause::System(request)) => Yield::System(*request),
             Some(Pause::FileExists { path, .. }) => Yield::FileExists(path),
+            Some(Pause::ReadCsv(path)) => Yield::ReadCsv(path),
+            Some(Pause::WriteCsv { path, bytes }) => Yield::WriteCsv { path, bytes },
             Some(Pause::Message { title, text }) => Yield::Message { title, text },
             Some(
                 Pause::Timer { until_ms, .. }
@@ -1049,7 +1067,10 @@ impl<'a> Vm<'a> {
                 self.write_number(*destination, i32::from(exists));
             }
 
-            (Some(Pause::System(_) | Pause::Message { .. }), Some(Input::Advance)) => {}
+            (
+                Some(Pause::System(_) | Pause::Message { .. } | Pause::WriteCsv { .. }),
+                Some(Input::Advance),
+            ) => {}
             (
                 Some(Pause::Advance {
                     clear_page,
@@ -1249,6 +1270,7 @@ impl<'a> Vm<'a> {
         self.call_arguments.clear();
         self.keep_text_during_effects = false;
         self.text_delay_ms = None;
+        self.csv = None;
         self.auto_mode = false;
         self.dialogue_characters = 0;
         self.loops.clear();
@@ -1371,6 +1393,11 @@ impl<'a> Vm<'a> {
                 count(&args, 0, usize::from(name == "killmenu"))?;
                 self.right_menu_enabled = false;
             }
+            "csvopen" => self.csv_open(&args)?,
+            "csvread" => self.csv_read(&args)?,
+            "csvwrite" => self.csv_write(&args)?,
+            "csveof" => self.csv_eof(&args)?,
+            "csvclose" => self.csv_close(&args)?,
             "fileexist" => {
                 count(&args, 2, 2)?;
                 self.pause = Some(Pause::FileExists {
