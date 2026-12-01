@@ -181,3 +181,28 @@ fn sprite_motion_preserves_separate_layers_and_pending_transforms_across_save() 
     assert!(vm.scene().extended_sprites.is_empty());
     assert!(vm.scene().sprites.contains_key(&3));
 }
+
+#[test]
+fn sprite_cell_changes_are_published_and_restored_with_the_scene() {
+    let program = Program::parse(
+        "*start\nlsp 1,\":a/3,0,3;sheet.jpg\",10,20\nprint 1\ncell 1,8\nclick\nprint 1\nclick\ncell 1,-1\nprint 1\nclick\nend",
+    )
+    .unwrap();
+    let mut original = Vm::new(&program);
+    assert_eq!(original.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(original.scene().sprites[&1].cell, 0);
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&original.save_state().unwrap(), 0)
+        .unwrap();
+    assert_eq!(
+        restored.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().sprites[&1].cell, 2);
+    assert_eq!(
+        restored.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().sprites[&1].cell, 0);
+}

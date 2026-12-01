@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
+use crate::image::{ImageSpec, ImageTransparency};
 use crate::script::{Op, Program, TextWait, command};
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +25,9 @@ pub struct Sprite {
     pub y: i32,
     pub opacity: u8,
     pub visible: bool,
+    /// Zero-based cell in the image sheet.
+    #[serde(default)]
+    pub cell: u16,
     /// Extended sprites use a center origin and provide an affine transform.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transform: Option<SpriteTransform>,
@@ -804,9 +808,19 @@ impl<'a> Vm<'a> {
                     y: self.number_expr(args[3])?,
                     opacity: self.opacity(args.get(required).copied())?,
                     visible: matches!(name, "lsp" | "lsp2"),
+                    cell: 0,
                     transform,
                 };
                 self.staged_sprite_layer(extended).insert(slot, sprite);
+            }
+            "cell" => {
+                count(&args, 2, 2)?;
+                let slot = self.sprite_slot(args[0])?;
+                let cell = self.number_expr(args[1])?;
+                if let Some(sprite) = self.staged_sprites.get_mut(&slot) {
+                    let spec = ImageSpec::parse(&sprite.image, ImageTransparency::KeyTopLeft)?;
+                    sprite.cell = cell.clamp(0, i32::from(spec.cells) - 1) as u16;
+                }
             }
             "msp" | "amsp" | "msp2" | "amsp2" => {
                 self.move_sprite(name, &args)?;

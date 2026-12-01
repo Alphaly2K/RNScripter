@@ -5,10 +5,12 @@
 
 #![forbid(unsafe_code)]
 
+mod image;
 mod nsa;
 mod script;
 mod vm;
 
+pub use image::{ImageSpec, ImageTransparency};
 pub use nsa::{NsaArchive, NsaError};
 pub use script::{Program, ScriptEncoding, ScriptError, ScriptFormat, TextWait};
 pub use vm::{

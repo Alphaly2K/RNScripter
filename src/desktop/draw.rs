@@ -6,8 +6,10 @@ use std::io::Cursor;
 use std::path::Path;
 
 use fontdue::{Font, FontSettings, Metrics};
-use image::{ImageReader, Limits, RgbaImage};
-use rnscripter::{Background, Button, Scene, StandingPosition};
+use image::{ImageFormat, ImageReader, Limits, RgbaImage};
+use rnscripter::{
+    Background, Button, ImageSpec, ImageTransparency as Transparency, Scene, StandingPosition,
+};
 use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::rect::Rect;
 use sdl2::render::{BlendMode, Canvas, Texture, TextureCreator};
@@ -15,18 +17,10 @@ use sdl2::video::{Window, WindowContext};
 
 use crate::assets::{Assets, HostResult};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Transparency {
-    Copy,
-    KeyTopLeft,
-    KeyTopRight,
-    Alpha,
-}
-
 pub struct Draw<'a, 'assets> {
     creator: &'a TextureCreator<WindowContext>,
     assets: &'a Assets<'assets>,
-    images: HashMap<(String, Transparency), Texture<'a>>,
+    images: HashMap<(String, Transparency, u16), Texture<'a>>,
     glyphs: HashMap<(char, u16), Glyph<'a>>,
     font: Font,
     size: (u32, u32),
@@ -75,34 +69,32 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         canvas.set_draw_color(clear);
         canvas.clear();
         if let Background::Image(path) = &scene.background {
-            let texture = self.image(path, Transparency::Copy)?;
-            let query = texture.query();
+            let (texture, source) = self.image(path, Transparency::Copy, 0)?;
             canvas.copy(
                 texture,
-                None,
+                source,
                 Rect::new(
-                    (width as i32 - query.width as i32) / 2,
-                    (height as i32 - query.height as i32) / 2,
-                    query.width,
-                    query.height,
+                    (width as i32 - source.width() as i32) / 2,
+                    (height as i32 - source.height() as i32) / 2,
+                    source.width(),
+                    source.height(),
                 ),
             )?;
         }
         for (&position, path) in &scene.standing {
-            let texture = self.image(path, Transparency::KeyTopLeft)?;
-            let query = texture.query();
+            let (texture, source) = self.image(path, Transparency::KeyTopLeft, 0)?;
             let center = match position {
                 StandingPosition::Left => width / 4,
                 StandingPosition::Center => width / 2,
                 StandingPosition::Right => width * 3 / 4,
             } as i32;
             let dst = Rect::new(
-                center - query.width as i32 / 2,
-                height as i32 - query.height as i32,
-                query.width,
-                query.height,
+                center - source.width() as i32 / 2,
+                height as i32 - source.height() as i32,
+                source.width(),
+                source.height(),
             );
-            canvas.copy(texture, None, dst)?;
+            canvas.copy(texture, source, dst)?;
         }
         for sprite in scene
             .sprites
@@ -111,8 +103,8 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             .chain(scene.extended_sprites.values().rev())
             .filter(|sprite| sprite.visible)
         {
-            let texture = self.image(&sprite.image, Transparency::KeyTopLeft)?;
-            let query = texture.query();
+            let (texture, source) =
+                self.image(&sprite.image, Transparency::KeyTopLeft, sprite.cell)?;
             texture.set_alpha_mod(sprite.opacity);
             let result = if let Some(transform) = sprite.transform {
                 let [scale_x, scale_y] = transform.scale_percent;
@@ -124,11 +116,11 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                     let result = u64::from(size) * u64::from(percent.unsigned_abs()) / 100;
                     result.clamp(1, u64::from(i32::MAX as u32 / 2)) as u32
                 };
-                let width = dimension(query.width, scale_x);
-                let height = dimension(query.height, scale_y);
+                let width = dimension(source.width(), scale_x);
+                let height = dimension(source.height(), scale_y);
                 canvas.copy_ex(
                     texture,
-                    None,
+                    source,
                     Rect::new(
                         sprite.x.saturating_sub(width as i32 / 2),
                         sprite.y.saturating_sub(height as i32 / 2),
@@ -143,8 +135,8 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             } else {
                 canvas.copy(
                     texture,
-                    None,
-                    Rect::new(sprite.x, sprite.y, query.width, query.height),
+                    source,
+                    Rect::new(sprite.x, sprite.y, source.width(), source.height()),
                 )
             };
             texture.set_alpha_mod(255);
@@ -175,12 +167,11 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                         }
                     }
                     Background::Image(path) => {
-                        let texture = self.image(path, Transparency::Copy)?;
-                        let query = texture.query();
+                        let (texture, source) = self.image(path, Transparency::Copy, 0)?;
                         canvas.copy(
                             texture,
-                            None,
-                            Rect::new(left, top, query.width, query.height),
+                            source,
+                            Rect::new(left, top, source.width(), source.height()),
                         )?;
                     }
                 }
@@ -230,7 +221,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         if let Some(path) = &scene.button_atlas {
             let [x, y, width, height] = button.rect;
             let [sx, sy] = button.source;
-            let texture = self.image(path, Transparency::KeyTopLeft)?;
+            let (texture, _) = self.image(path, Transparency::KeyTopLeft, 0)?;
             let source = Rect::new(sx, sy, width as u32, height as u32);
             canvas.copy(
                 texture,
@@ -372,25 +363,41 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         }
     }
 
-    fn image(&mut self, raw: &str, default: Transparency) -> HostResult<&mut Texture<'a>> {
-        let (path, mode) = image_spec(raw, default)?;
-        let key = (path.replace('\\', "/").to_lowercase(), mode);
-        match self.images.entry(key) {
-            std::collections::hash_map::Entry::Occupied(entry) => Ok(entry.into_mut()),
+    fn image(
+        &mut self,
+        raw: &str,
+        default: Transparency,
+        cell: u16,
+    ) -> HostResult<(&mut Texture<'a>, Rect)> {
+        let spec = ImageSpec::parse(raw, default)?;
+        let key = (
+            spec.path.replace('\\', "/").to_lowercase(),
+            spec.transparency,
+            spec.cells,
+        );
+        let texture = match self.images.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let bytes = self.assets.read(path)?;
+                let bytes = self.assets.read(spec.path)?;
                 let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+                let png = reader.format() == Some(ImageFormat::Png);
                 let mut limits = Limits::default();
                 limits.max_image_width = Some(4096);
                 limits.max_image_height = Some(4096);
                 limits.max_alloc = Some(96 * 1024 * 1024);
                 reader.limits(limits);
-                let rgba = reader.decode()?.into_rgba8();
-                let rgba = prepare_image(rgba, mode);
+                let image = reader.decode()?;
+                let has_alpha = png || image.color().has_alpha();
+                let rgba =
+                    prepare_image(image.into_rgba8(), spec.transparency, spec.cells, has_alpha)?;
                 let texture = make_texture(self.creator, rgba.width(), rgba.height(), &rgba)?;
-                Ok(entry.insert(texture))
+                entry.insert(texture)
             }
-        }
+        };
+        let query = texture.query();
+        let cell_width = query.width / u32::from(spec.cells);
+        let x = u32::from(cell.min(spec.cells - 1)) * cell_width;
+        Ok((texture, Rect::new(x as i32, 0, cell_width, query.height)))
     }
 }
 
@@ -406,26 +413,16 @@ fn make_texture<'a>(
     Ok(texture)
 }
 
-fn image_spec(raw: &str, default: Transparency) -> HostResult<(&str, Transparency)> {
-    if !raw.starts_with(':') {
-        return Ok((raw, default));
-    }
-    let (mode, path) = raw[1..]
-        .split_once(';')
-        .ok_or("invalid tagged image name")?;
-    let mode = match mode {
-        "a" => Transparency::Alpha,
-        "l" => Transparency::KeyTopLeft,
-        "r" => Transparency::KeyTopRight,
-        "c" => Transparency::Copy,
-        _ => return Err(format!("unsupported image tag {mode:?}").into()),
-    };
-    Ok((path, mode))
-}
-
-fn prepare_image(mut image: RgbaImage, mode: Transparency) -> RgbaImage {
-    if image.is_empty() {
-        return image;
+fn prepare_image(
+    mut image: RgbaImage,
+    mode: Transparency,
+    cells: u16,
+    has_alpha: bool,
+) -> HostResult<RgbaImage> {
+    let cells = u32::from(cells);
+    let cell_width = image.width() / cells;
+    if cell_width == 0 || image.height() == 0 {
+        return Err("image is too small for its cell count".into());
     }
     match mode {
         Transparency::Copy => {
@@ -441,24 +438,24 @@ fn prepare_image(mut image: RgbaImage, mode: Transparency) -> RgbaImage {
             };
             let key = image.get_pixel(x, 0).0;
             for pixel in image.pixels_mut() {
-                if pixel.0[..3] == key[..3] {
-                    pixel.0[3] = 0;
-                }
+                pixel.0[3] = if pixel.0[..3] == key[..3] { 0 } else { 255 };
             }
         }
-        Transparency::Alpha
-            if image.width().is_multiple_of(2) && image.pixels().all(|p| p.0[3] == 255) =>
-        {
-            let half = image.width() / 2;
-            return RgbaImage::from_fn(half, image.height(), |x, y| {
-                let mut color = *image.get_pixel(x, y);
-                color.0[3] = 255 - image.get_pixel(x + half, y).0[0];
+        Transparency::Alpha if !has_alpha => {
+            let half = cell_width / 2;
+            if half == 0 {
+                return Err("image cell has no room for its alpha mask".into());
+            }
+            return Ok(RgbaImage::from_fn(half * cells, image.height(), |x, y| {
+                let source_x = x / half * cell_width + x % half;
+                let mut color = *image.get_pixel(source_x, y);
+                color.0[3] = 255 - image.get_pixel(source_x + half, y).0[0];
                 color
-            });
+            }));
         }
         Transparency::Alpha => {}
     }
-    image
+    Ok(image)
 }
 
 fn load_font(assets: &Assets<'_>, requested: Option<&Path>) -> HostResult<Vec<u8>> {
@@ -565,5 +562,29 @@ impl ChoiceLayout {
 
     pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
         self.rows.iter().position(|r| r.contains_point((x, y)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_cell_has_its_own_legacy_alpha_mask() {
+        let row = [
+            [255, 0, 0, 255],
+            [0, 0, 0, 255],
+            [0, 255, 0, 255],
+            [128, 128, 128, 255],
+            [0, 0, 255, 255],
+            [255, 255, 255, 255],
+        ];
+        let sheet = RgbaImage::from_raw(6, 1, row.into_iter().flatten().collect()).unwrap();
+        let rgba = prepare_image(sheet, Transparency::Alpha, 3, false).unwrap();
+        assert_eq!(rgba.dimensions(), (3, 1));
+        assert_eq!(
+            rgba.into_raw(),
+            [255, 0, 0, 255, 0, 255, 0, 127, 0, 0, 255, 0]
+        );
     }
 }
