@@ -298,8 +298,10 @@ insertmenu "Options",SUB
 insertmenu "Display",SUB,1
 insertmenu "Fullscreen",FULL,2
 insertmenu "Windowed",WINDOW,2
+insertmenu "Font",FONT,2
 insertmenu "Audio",SUB,1
 insertmenu "Mute effects",WAVEOFF,2
+insertmenu "Effect volume",DWAVEVOLUME,2
 insertmenu "Legacy action",SOMEACTION,2
 insertmenu "Text",SUB,1
 insertmenu "Fast",TEXTFAST,2
@@ -340,12 +342,14 @@ end
         panic!("Audio should be a submenu");
     };
     assert_eq!(audio[0].action, MenuBarAction::Other("SOMEACTION".into()));
-    assert_eq!(audio[1].action, MenuBarAction::WaveEnabled(false));
+    assert_eq!(audio[1].action, MenuBarAction::WaveVolume);
+    assert_eq!(audio[2].action, MenuBarAction::WaveEnabled(false));
     let MenuBarAction::Submenu(display) = &groups[2].action else {
         panic!("Display should be a submenu");
     };
-    assert_eq!(display[0].action, MenuBarAction::Fullscreen(false));
-    assert_eq!(display[1].action, MenuBarAction::Fullscreen(true));
+    assert_eq!(display[0].action, MenuBarAction::Font);
+    assert_eq!(display[1].action, MenuBarAction::Fullscreen(false));
+    assert_eq!(display[2].action, MenuBarAction::Fullscreen(true));
     assert_eq!(
         restored.right_menu().unwrap()[0].action,
         SystemRequest::Save

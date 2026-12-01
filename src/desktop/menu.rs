@@ -13,6 +13,9 @@ pub enum Action {
     MenuBranch(usize),
     Fullscreen(bool),
     WaveEnabled(bool),
+    WaveVolume(i8),
+    FontPage(usize),
+    SetFont(Option<usize>),
     TextSpeed(TextSpeed),
     Version,
     Back,
@@ -24,6 +27,7 @@ pub struct Menu {
     pub selected: usize,
     pub body: Option<String>,
     pub bar_path: Option<Vec<usize>>,
+    pub back_to_bar: Option<Vec<usize>>,
 }
 
 impl Menu {
@@ -38,6 +42,7 @@ impl Menu {
             selected: 0,
             body: None,
             bar_path: None,
+            back_to_bar: None,
         }
     }
 
@@ -74,24 +79,52 @@ impl Menu {
             entries = children;
         }
         let items = entries.iter().enumerate().filter_map(|(index, entry)| {
-            let action = match &entry.action {
-                MenuBarAction::Submenu(children) if has_supported_action(children) => {
-                    Action::MenuBranch(index)
-                }
-                MenuBarAction::System(request) => Action::System(*request),
-                MenuBarAction::Fullscreen(enabled) => Action::Fullscreen(*enabled),
-                MenuBarAction::WaveEnabled(enabled) => Action::WaveEnabled(*enabled),
-                MenuBarAction::Version => Action::Version,
-                MenuBarAction::TextSpeed(_) | MenuBarAction::Other(_) => {
-                    Action::TextSpeed(entry.action.text_speed()?)
-                }
-                MenuBarAction::Submenu(_) => return None,
-            };
-            Some((entry.caption.clone(), action))
+            Some((entry.caption.clone(), bar_action(&entry.action, index)?))
         });
         let mut menu = Self::new(items, if path.is_empty() { "Resume" } else { "Back" });
         menu.bar_path = Some(path);
         Some(menu)
+    }
+
+    pub fn wave_volume(parent: Vec<usize>, percent: u8) -> Self {
+        let mut menu = Self::new(
+            [
+                (
+                    format!("Lower wave volume ({percent}%)"),
+                    Action::WaveVolume(-10),
+                ),
+                (
+                    format!("Raise wave volume ({percent}%)"),
+                    Action::WaveVolume(10),
+                ),
+            ],
+            "Back",
+        );
+        menu.back_to_bar = Some(parent);
+        menu
+    }
+
+    pub fn fonts(parent: Vec<usize>, families: &[String], page: usize) -> Self {
+        const PER_PAGE: usize = 8;
+        let first = page * PER_PAGE;
+        let mut items = vec![("Default font".into(), Action::SetFont(None))];
+        items.extend(
+            families
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take(PER_PAGE)
+                .map(|(index, family)| (family.clone(), Action::SetFont(Some(index)))),
+        );
+        if page > 0 {
+            items.push(("Previous page".into(), Action::FontPage(page - 1)));
+        }
+        if first + PER_PAGE < families.len() {
+            items.push(("Next page".into(), Action::FontPage(page + 1)));
+        }
+        let mut menu = Self::new(items, "Back");
+        menu.back_to_bar = Some(parent);
+        menu
     }
 
     pub fn history(pages: &std::collections::VecDeque<String>, index: usize) -> Self {
@@ -146,10 +179,27 @@ impl Menu {
     }
 }
 
-fn has_supported_action(entries: &[MenuBarEntry]) -> bool {
-    entries.iter().any(|entry| match &entry.action {
-        MenuBarAction::Submenu(children) => has_supported_action(children),
-        MenuBarAction::Other(_) => entry.action.text_speed().is_some(),
-        _ => true,
+fn bar_action(action: &MenuBarAction, index: usize) -> Option<Action> {
+    Some(match action {
+        MenuBarAction::Submenu(children) => {
+            if !children
+                .iter()
+                .any(|entry| bar_action(&entry.action, 0).is_some())
+            {
+                return None;
+            }
+            Action::MenuBranch(index)
+        }
+        MenuBarAction::System(request) => Action::System(*request),
+        MenuBarAction::Fullscreen(enabled) => Action::Fullscreen(*enabled),
+        MenuBarAction::WaveEnabled(enabled) => Action::WaveEnabled(*enabled),
+        MenuBarAction::Version => Action::Version,
+        MenuBarAction::WaveVolume => Action::WaveVolume(0),
+        MenuBarAction::Font => Action::FontPage(0),
+        MenuBarAction::Other(command) if command == "DWAVEVOLUME" => Action::WaveVolume(0),
+        MenuBarAction::Other(command) if command == "FONT" => Action::FontPage(0),
+        MenuBarAction::TextSpeed(_) | MenuBarAction::Other(_) => {
+            Action::TextSpeed(action.text_speed()?)
+        }
     })
 }

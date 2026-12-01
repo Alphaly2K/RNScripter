@@ -49,6 +49,7 @@ pub struct Draw<'a, 'assets> {
     script_fonts: Vec<Font>,
     system_fonts: Option<Database>,
     font_override: bool,
+    player_font: Option<Font>,
     dialogue_font: Option<usize>,
     shadow_offset: [i32; 2],
     script_font_ids: HashMap<String, Option<usize>>,
@@ -108,6 +109,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             script_fonts: Vec::new(),
             system_fonts: None,
             font_override: font.is_some(),
+            player_font: None,
             dialogue_font: None,
             shadow_offset: [1, 2],
             script_font_ids: HashMap::new(),
@@ -126,7 +128,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
     }
 
     fn sync_text_style(&mut self, scene: &Scene) {
-        self.dialogue_font = if self.font_override {
+        self.dialogue_font = if self.font_override || self.player_font.is_some() {
             None
         } else {
             scene
@@ -606,14 +608,8 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         if let Some(&id) = self.script_font_ids.get(name) {
             return id;
         }
-        let font = load_asset_font(self.assets, name).or_else(|| {
-            let database = self.system_fonts.get_or_insert_with(|| {
-                let mut database = Database::new();
-                database.load_system_fonts();
-                database
-            });
-            load_system_font(database, name)
-        });
+        let font = load_asset_font(self.assets, name)
+            .or_else(|| load_system_font(self.system_font_database(), name));
         let id = font.map(|font| {
             let id = self.script_fonts.len();
             self.script_fonts.push(font);
@@ -621,6 +617,39 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         });
         self.script_font_ids.insert(name.to_owned(), id);
         id
+    }
+
+    fn system_font_database(&mut self) -> &Database {
+        self.system_fonts.get_or_insert_with(|| {
+            let mut database = Database::new();
+            database.load_system_fonts();
+            database
+        })
+    }
+
+    pub fn system_font_families(&mut self) -> Vec<String> {
+        let mut families: Vec<_> = self
+            .system_font_database()
+            .faces()
+            .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+            .collect();
+        families.sort_unstable();
+        families.dedup();
+        families
+    }
+
+    pub fn set_player_font(&mut self, family: Option<&str>) -> HostResult<()> {
+        self.player_font = match family {
+            Some(name) => Some(
+                load_system_font(self.system_font_database(), name)
+                    .ok_or_else(|| format!("Could not open font {name:?}"))?,
+            ),
+            None => None,
+        };
+        self.glyphs.clear();
+        self.text_images.clear();
+        self.text_image_pixels = 0;
+        Ok(())
     }
 
     fn glyph(&mut self, ch: char, size: u16, font: Option<usize>) -> HostResult<&mut Glyph<'a>> {
@@ -631,7 +660,9 @@ impl<'a, 'assets> Draw<'a, 'assets> {
         match self.glyphs.entry(key) {
             std::collections::hash_map::Entry::Occupied(entry) => Ok(entry.into_mut()),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let font = font.map_or(&self.font, |id| &self.script_fonts[id]);
+                let font = font.map_or(self.player_font.as_ref().unwrap_or(&self.font), |id| {
+                    &self.script_fonts[id]
+                });
                 let (metrics, coverage) = font.rasterize(ch, f32::from(size));
                 let texture = if metrics.width > 0 && metrics.height > 0 {
                     let pixels: Vec<_> = coverage
@@ -728,7 +759,11 @@ impl<'a, 'assets> Draw<'a, 'assets> {
 
     fn cached_text_image(&mut self, key: TextImageKey) -> HostResult<(&mut Texture<'a>, Rect)> {
         if !self.text_images.contains_key(&key) {
-            let font = key.font.map_or(&self.font, |id| &self.script_fonts[id]);
+            let font = key
+                .font
+                .map_or(self.player_font.as_ref().unwrap_or(&self.font), |id| {
+                    &self.script_fonts[id]
+                });
             let rgba = rasterize_text_image(font, &key)?;
             let pixels = rgba.width() * rgba.height();
             if self.text_images.len() >= 256 || self.text_image_pixels + pixels > 16 * 1024 * 1024 {

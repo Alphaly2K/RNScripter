@@ -55,6 +55,8 @@ pub enum MenuBarAction {
     System(SystemRequest),
     Fullscreen(bool),
     WaveEnabled(bool),
+    WaveVolume,
+    Font,
     TextSpeed(TextSpeed),
     Version,
     /// The script's action code, for a host that recognizes other menu actions.
@@ -79,6 +81,8 @@ impl MenuBarAction {
             "SUB" => Self::Submenu(Vec::new()),
             "FULL" => Self::Fullscreen(true),
             "WINDOW" => Self::Fullscreen(false),
+            "FONT" => Self::Font,
+            "DWAVEVOLUME" => Self::WaveVolume,
             "WAVEON" => Self::WaveEnabled(true),
             "WAVEOFF" => Self::WaveEnabled(false),
             "VERSION" => Self::Version,

@@ -90,6 +90,8 @@ fn run() -> HostResult<()> {
         eprintln!("Could not load global variables: {error}");
     }
     let mut menu: Option<Menu> = None;
+    let mut wave_volume = 100u8;
+    let mut font_families = None;
     let mut history = VecDeque::new();
     let mut hide_text = false;
     let mut skipping = false;
@@ -569,6 +571,41 @@ fn run() -> HostResult<()> {
                         playback.set_wave_enabled(enabled);
                     }
                 }
+                Action::WaveVolume(step) => {
+                    if let Some(open) = &menu
+                        && let Some(parent) = open.back_to_bar.as_ref().or(open.bar_path.as_ref())
+                    {
+                        wave_volume = wave_volume.saturating_add_signed(step).min(100);
+                        if let Some(playback) = &mut playback {
+                            playback.set_wave_volume(wave_volume);
+                        }
+                        let mut panel = Menu::wave_volume(parent.clone(), wave_volume);
+                        if step != 0 {
+                            panel.selected = usize::from(step > 0);
+                        }
+                        menu = Some(panel);
+                    }
+                }
+                Action::FontPage(page) => {
+                    if let Some(open) = &menu
+                        && let Some(parent) = open.back_to_bar.as_ref().or(open.bar_path.as_ref())
+                    {
+                        let families =
+                            font_families.get_or_insert_with(|| draw.system_font_families());
+                        menu = Some(Menu::fonts(parent.clone(), families, page));
+                    }
+                }
+                Action::SetFont(index) => {
+                    let family = index.and_then(|index| font_families.as_ref()?.get(index));
+                    if report(
+                        draw.set_player_font(family.map(String::as_str)),
+                        canvas.window(),
+                    ) && let Some(parent) =
+                        menu.as_ref().and_then(|open| open.back_to_bar.clone())
+                    {
+                        menu = vm.menu_bar().and_then(|entries| Menu::bar(entries, parent));
+                    }
+                }
                 Action::TextSpeed(speed) => vm.set_text_speed(speed),
                 Action::Version => {
                     let result = show_simple_message_box(
@@ -607,9 +644,13 @@ fn run() -> HostResult<()> {
                 }
                 Action::LoadSlot(_) => {}
                 Action::Back => {
-                    if let Some(mut path) = menu.as_ref().and_then(|menu| menu.bar_path.clone())
-                        && path.pop().is_some()
-                    {
+                    if let Some(path) = menu.as_ref().and_then(|menu| {
+                        menu.back_to_bar.clone().or_else(|| {
+                            let mut path = menu.bar_path.clone()?;
+                            path.pop()?;
+                            Some(path)
+                        })
+                    }) {
                         menu = vm.menu_bar().and_then(|entries| Menu::bar(entries, path));
                         continue;
                     }

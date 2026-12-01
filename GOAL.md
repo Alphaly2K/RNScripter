@@ -10,5 +10,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `loopbgm` preloads its loop and joins it to the introduction without dropping samples. Save slots restore the track from the start of the introduction.
 - Script commands control music, voice, effects, and individual playing channels. Loading a game slot retains the session volume. macOS checks covered MIDI volume at startup and during playback.
 - The desktop host resolves `defaultfont` and `spfont` as game resources or system font families. macOS Metal checks covered collection face selection, the game font taking precedence over a matching system font, `--font` overriding the dialogue face, and fallback when the requested family is missing.
+- The desktop host opens `FONT` and `DWAVEVOLUME` entries from a script menu. The official extended button demo verified choosing and resetting a font, changing wave volume, and returning to the original submenu on macOS. Menu choices apply to the current process.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

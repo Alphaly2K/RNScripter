@@ -132,6 +132,10 @@ impl Playback {
         self.device.lock().wave_muted = !enabled;
     }
 
+    pub fn set_wave_volume(&mut self, percent: u8) {
+        self.device.lock().wave_gain = f32::from(percent.min(100)) / 100.0;
+    }
+
     pub fn tick(&mut self) -> HostResult<()> {
         #[cfg(target_os = "macos")]
         if let Some(player) = &self.midi {
@@ -269,6 +273,7 @@ struct Mixer {
     waves: BTreeMap<u16, Clip>,
     volumes: [f32; 3],
     wave_muted: bool,
+    wave_gain: f32,
 }
 
 impl Default for Mixer {
@@ -279,6 +284,7 @@ impl Default for Mixer {
             waves: BTreeMap::new(),
             volumes: [1.0; 3],
             wave_muted: false,
+            wave_gain: 1.0,
         }
     }
 }
@@ -311,7 +317,7 @@ impl AudioCallback for Mixer {
                 clip.volume
                     .unwrap_or(self.volumes[wave_bus(*channel).index()])
             };
-            clip.mix(output, gain)
+            clip.mix(output, gain * self.wave_gain)
         });
         for sample in output {
             *sample = sample.clamp(-1.0, 1.0);
@@ -663,6 +669,9 @@ mod tests {
         let mut output = [0.0];
         mixer.callback(&mut output);
         assert_eq!(output, [0.4375]);
+        mixer.wave_gain = 0.5;
+        mixer.callback(&mut output);
+        assert_eq!(output, [0.28125]);
         mixer.wave_muted = true;
         mixer.callback(&mut output);
         assert_eq!(output, [0.125]);
