@@ -3,6 +3,7 @@
 mod animation;
 mod arrays;
 mod buttons;
+mod click_text;
 mod csv;
 mod custom_choices;
 mod dialogue_log;
@@ -16,6 +17,7 @@ use animation::{Animation, StandingAnimation};
 use arrays::{NumberTarget, NumericArray};
 pub use buttons::ButtonKey;
 use buttons::{ButtonKeys, SpriteControl};
+use click_text::{ClickText, DeferredClickText};
 use csv::CsvFile;
 use custom_choices::CustomChoice;
 pub use custom_choices::TextChoiceButton;
@@ -672,6 +674,8 @@ pub struct Vm<'a> {
     load_return: Option<LoadReturn>,
     text_waits: BTreeMap<usize, bool>,
     linepage: bool,
+    click_text: ClickText,
+    deferred_click_text: BTreeMap<usize, DeferredClickText>,
     autoclick_ms: Option<u32>,
     auto_mode: bool,
     voice_playing: bool,
@@ -804,6 +808,8 @@ impl<'a> Vm<'a> {
             load_return: None,
             text_waits: BTreeMap::new(),
             linepage: false,
+            click_text: ClickText::default(),
+            deferred_click_text: BTreeMap::new(),
             autoclick_ms: None,
             auto_mode: false,
             voice_playing: false,
@@ -1064,7 +1070,15 @@ impl<'a> Vm<'a> {
                     literal,
                     starts_line,
                 } => {
-                    if let Some(target) = self.pretext_hook
+                    let depth = self.calls.len();
+                    if self
+                        .deferred_click_text
+                        .get(&depth)
+                        .is_some_and(|deferred| deferred.address == self.pc - 1)
+                    {
+                        let deferred = self.deferred_click_text.remove(&depth);
+                        self.show_text("", *wait, *literal, deferred, now_ms)
+                    } else if let Some(target) = self.pretext_hook
                         && *starts_line
                         && !self.dialogue_continued
                         && self.pretext_depth.is_none()
@@ -1085,7 +1099,7 @@ impl<'a> Vm<'a> {
                         } else {
                             text
                         };
-                        self.show_text(text, *wait, *literal, now_ms)
+                        self.show_text(text, *wait, *literal, None, now_ms)
                     }
                 }
             };
@@ -1209,19 +1223,35 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
-    fn show_text(&mut self, text: &str, wait: TextWait, literal: bool, now_ms: u64) -> Exec {
-        self.dialogue_continued = wait == TextWait::Continue;
+    fn show_text(
+        &mut self,
+        text: &str,
+        wait: TextWait,
+        literal: bool,
+        deferred: Option<DeferredClickText>,
+        now_ms: u64,
+    ) -> Exec {
         self.scene.text_window_visible = true;
         let start = self.scene.text.len();
-        if literal {
-            if self.scene.ruby_style.is_some() {
-                self.append_annotated_text(text);
-            } else {
-                self.scene.text.push_str(text);
-            }
+        let wait = if self.linepage
+            && wait == TextWait::None
+            && (!text.is_empty() || deferred.is_some())
+        {
+            TextWait::Page
         } else {
-            self.append_dialogue_with_assignments(text)?;
-        }
+            wait
+        };
+        let wait = if !self.click_text.is_empty() || deferred.is_some() {
+            self.append_click_text(text, wait, literal, deferred)?
+        } else {
+            if literal {
+                self.append_text(text, true);
+            } else {
+                self.append_dialogue_with_assignments(text)?;
+            }
+            wait
+        };
+        self.dialogue_continued = wait == TextWait::Continue;
         let end = self.scene.text.len();
         let source = &self.scene.text[start..end];
         let mut cursor = start;
@@ -1243,11 +1273,6 @@ impl<'a> Vm<'a> {
         self.dialogue_characters = self
             .dialogue_characters
             .saturating_add(source.chars().count() as u64);
-        let wait = if self.linepage && wait == TextWait::None && !text.is_empty() {
-            TextWait::Page
-        } else {
-            wait
-        };
         let delay = match self.text_delay_ms.or_else(|| {
             self.scene
                 .text_window
@@ -1293,6 +1318,16 @@ impl<'a> Vm<'a> {
                     });
                 }
             }
+        }
+    }
+
+    fn append_text(&mut self, text: &str, literal: bool) {
+        if !literal {
+            self.append_dialogue(text);
+        } else if self.scene.ruby_style.is_some() {
+            self.append_annotated_text(text);
+        } else {
+            self.scene.text.push_str(text);
         }
     }
 
@@ -1921,6 +1956,7 @@ impl<'a> Vm<'a> {
         self.pretext_depth = None;
         self.dialogue_continued = false;
         self.text_waits.clear();
+        self.deferred_click_text.clear();
         self.load_return = None;
         self.fast_forwarding = false;
         self.saving_allowed = true;
@@ -2185,6 +2221,11 @@ impl<'a> Vm<'a> {
                 self.saving_allowed = true;
                 self.save_checkpoint = None;
             }
+            "clickstr" => {
+                count(&args, 2, 2)?;
+                self.click_text =
+                    ClickText::new(&self.string_expr(args[0])?, self.number_expr(args[1])?);
+            }
             "linepage" => {
                 count(&args, 0, 0)?;
                 self.linepage = true;
@@ -2349,6 +2390,14 @@ impl<'a> Vm<'a> {
                 self.call_arguments.remove(&depth);
                 self.text_waits.remove(&depth);
                 let saved = self.calls.pop().ok_or("return without gosub")?;
+                if !args.is_empty()
+                    && self
+                        .deferred_click_text
+                        .get(&(depth - 1))
+                        .is_some_and(|deferred| deferred.address == saved)
+                {
+                    self.deferred_click_text.remove(&(depth - 1));
+                }
                 self.pc = match args.first() {
                     Some(label) => self.label(label)?,
                     None => saved,
@@ -2371,7 +2420,7 @@ impl<'a> Vm<'a> {
                     };
                     let text = dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
                         .map_or(text.as_str(), |(_, tail)| tail);
-                    self.show_text(text, *wait, *literal, now_ms)?;
+                    self.show_text(text, *wait, *literal, None, now_ms)?;
                 }
             }
             "next" => {

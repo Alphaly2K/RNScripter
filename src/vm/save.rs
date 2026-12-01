@@ -183,6 +183,10 @@ pub(super) struct Snapshot {
     text_waits: BTreeMap<usize, bool>,
     #[serde(default)]
     linepage: bool,
+    #[serde(default, skip_serializing_if = "ClickText::is_empty")]
+    click_text: ClickText,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    deferred_click_text: BTreeMap<usize, DeferredClickText>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     autoclick_ms: Option<u32>,
     #[serde(default)]
@@ -775,6 +779,8 @@ impl Vm<'_> {
             load_return: self.load_return.clone(),
             text_waits: self.text_waits.clone(),
             linepage: self.linepage,
+            click_text: self.click_text.clone(),
+            deferred_click_text: self.deferred_click_text.clone(),
             autoclick_ms: self.autoclick_ms,
             auto_mode: self.auto_mode,
             auto_mode_time: self.auto_mode_time,
@@ -929,6 +935,23 @@ impl Vm<'_> {
         if state.pc > eof || state.calls.iter().any(|&target| target > eof) {
             return Err(SaveError::InvalidState("instruction address out of range"));
         }
+        if state.deferred_click_text.iter().any(|(&depth, deferred)| {
+            let address = if depth == state.calls.len() {
+                Some(state.pc)
+            } else {
+                state.calls.get(depth).copied()
+            };
+            address != Some(deferred.address)
+                || !matches!(
+                    self.program
+                        .ops
+                        .get(deferred.address)
+                        .map(|located| &located.op),
+                    Some(Op::Text { .. })
+                )
+        }) {
+            return Err(SaveError::InvalidState("invalid clickstr continuation"));
+        }
         if state.last_jump_marker.is_some_and(|marker| {
             !matches!(
                 self.program.ops.get(marker).map(|located| &located.op),
@@ -1066,6 +1089,8 @@ impl Vm<'_> {
         self.load_return = state.load_return;
         self.text_waits = state.text_waits;
         self.linepage = state.linepage;
+        self.click_text = state.click_text;
+        self.deferred_click_text = state.deferred_click_text;
         self.autoclick_ms = state.autoclick_ms;
         self.auto_mode = state.auto_mode;
         self.auto_mode_time = state.auto_mode_time;

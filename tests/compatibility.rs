@@ -896,3 +896,48 @@ mov %0,100
     );
     assert_eq!(restored.number(0), 2);
 }
+
+#[test]
+fn clickstr_groups_punctuation_and_resumes_expanded_dialogue_after_a_save() {
+    use rnscripter::{ScriptEncoding, ScriptFormat};
+
+    let source = r#"*start
+clickstr "。？！`!",0
+mov $0,"？！"
+あ$0 {%2,3}次_。は。@後!終
+clickstr "",0
+次!行
+end
+"#;
+    for encoding in [ScriptEncoding::Utf8, ScriptEncoding::ShiftJis] {
+        let bytes = match encoding {
+            ScriptEncoding::Utf8 => source.as_bytes().to_vec(),
+            ScriptEncoding::ShiftJis => encoding_rs::SHIFT_JIS.encode(source).0.into_owned(),
+        };
+        let program = Program::from_bytes(&bytes, ScriptFormat::Plain, encoding).unwrap();
+        let mut vm = Vm::new(&program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+        assert_eq!(vm.scene().text, "あ？！");
+        assert_eq!(vm.number(2), 0);
+        let mut restored = Vm::new(&program);
+        restored
+            .restore_state(&vm.save_state().unwrap(), 0)
+            .unwrap();
+        assert_eq!(
+            restored.run(0, Some(Input::Advance), 100).unwrap(),
+            Yield::Advance
+        );
+        assert_eq!(restored.scene().text, "あ？！次。は。");
+        assert_eq!(restored.number(2), 3);
+        assert_eq!(
+            restored.run(0, Some(Input::Advance), 100).unwrap(),
+            Yield::Advance
+        );
+        assert_eq!(restored.scene().text, "あ？！次。は。後!");
+        assert_eq!(
+            restored.run(0, Some(Input::Advance), 100).unwrap(),
+            Yield::End
+        );
+        assert_eq!(restored.scene().text, "あ？！次。は。後!終\n次!行\n");
+    }
+}

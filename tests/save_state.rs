@@ -1839,3 +1839,52 @@ end
     );
     assert_eq!(resumed.number(1), 4);
 }
+
+#[test]
+fn clickstr_page_wait_reveals_one_segment_and_restores_the_text_hook() {
+    for (columns, rows, direction) in [(10, 2, 0), (2, 10, 1)] {
+        let program = Program::parse(&format!(
+            r#"*define
+textgosub *hook
+clickstr "。",1
+game
+*start
+setwindow 0,0,{columns},{rows},16,16,0,0,0,0,0,#ffffff,0,0,319,239
+tateyoko {direction}
+textspeed 10
+automode_time 20
+menu_automode
+br
+文。続く
+end
+*hook
+ispage %0
+textbtnwait %1
+texec
+return
+"#
+        ))
+        .unwrap();
+        let mut vm = Vm::new(&program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 10 });
+        assert_eq!(vm.scene().visible_text(), "\n文");
+        assert_eq!(vm.run(20, None, 100).unwrap(), Yield::Button);
+        assert_eq!(vm.scene().visible_text(), "\n文。");
+        assert_eq!(vm.number(0), 1);
+        assert_eq!(vm.input_wait_deadline(), Some(40));
+
+        let mut restored = Vm::new(&program);
+        restored
+            .restore_state(&vm.save_state_at(25).unwrap(), 100)
+            .unwrap();
+        assert_eq!(restored.input_wait_deadline(), Some(115));
+        assert_eq!(
+            restored.run(115, None, 100).unwrap(),
+            Yield::Timer { until_ms: 125 }
+        );
+        assert_eq!(restored.scene().visible_text(), "続");
+        assert_eq!(restored.run(135, None, 100).unwrap(), Yield::End);
+        assert_eq!(restored.scene().text, "続く\n");
+        assert!(restored.lookback_pages().any(|page| page == "\n文。"));
+    }
+}
