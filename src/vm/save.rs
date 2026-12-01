@@ -260,6 +260,8 @@ pub(super) struct Snapshot {
     button_keys: ButtonKeys,
     #[serde(default)]
     button_wheel_enabled: bool,
+    #[serde(default)]
+    button_escape_space_enabled: bool,
     effects: BTreeMap<u16, Effect>,
     #[serde(default)]
     effect_skip_disabled: bool,
@@ -871,6 +873,7 @@ impl Vm<'_> {
             button_on_press: self.button_on_press,
             button_keys: self.button_keys,
             button_wheel_enabled: self.button_wheel_enabled,
+            button_escape_space_enabled: self.button_escape_space_enabled,
             effects: self.effects.clone(),
             effect_skip_disabled: self.effect_skip_disabled,
             effect_cut: self.effect_cut,
@@ -1188,6 +1191,7 @@ impl Vm<'_> {
         self.button_on_press = state.button_on_press;
         self.button_keys = state.button_keys;
         self.button_wheel_enabled = state.button_wheel_enabled;
+        self.button_escape_space_enabled = state.button_escape_space_enabled;
         self.effects = state.effects;
         self.effect_skip_disabled = state.effect_skip_disabled;
         self.effect_cut = state.effect_cut;

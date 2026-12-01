@@ -23,6 +23,7 @@ pub enum ButtonKey {
     Digit(u8),
     Shift,
     Ctrl,
+    Escape,
     Space,
 }
 
@@ -43,6 +44,7 @@ impl ButtonKey {
             Self::Digit(digit) => return digit.to_string(),
             Self::Shift => "SHIFT",
             Self::Ctrl => "CTRL",
+            Self::Escape => "ESC",
             Self::Space => "SPACE",
         }
         .to_owned()
@@ -65,6 +67,8 @@ pub(super) struct ButtonKeys {
     pub(super) insert: bool,
     #[serde(default)]
     pub(super) zxc: bool,
+    #[serde(default)]
+    pub(super) space_click: bool,
 }
 
 impl ButtonKeys {

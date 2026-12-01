@@ -764,6 +764,101 @@ fn extended_keys_and_middle_click_only_end_the_requested_button_wait() {
 }
 
 #[test]
+fn useescspc_preserves_mouse_results_and_survives_restore_and_reset() {
+    let program = Program::parse(
+        r#"*define
+useescspc
+game
+*start
+btnwait2 %0
+btnwait2 %1
+checkkey %2,"SPACE"
+btnwait2 %3
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    let saved = vm.save_state().unwrap();
+    let mut vm = Vm::new(&program);
+    vm.restore_state(&saved, 100).unwrap();
+    for (slot, input, code, next) in [
+        (0, Input::ButtonKey(ButtonKey::Escape), -10, Yield::Button),
+        (1, Input::ButtonKey(ButtonKey::Space), -11, Yield::Button),
+        (3, Input::Button(-1), -1, Yield::End),
+    ] {
+        if let Input::ButtonKey(key) = input {
+            assert!(vm.captures_button_key(key));
+            assert!(!vm.button_key_activates_on_press(key));
+        }
+        assert_eq!(vm.run(100, Some(input), 100).unwrap(), next);
+        assert_eq!(vm.number(slot), code);
+    }
+    assert_eq!(vm.number(2), 1);
+    vm.reset_game().unwrap();
+    assert_eq!(vm.run(200, None, 100).unwrap(), Yield::Button);
+    assert!(vm.captures_button_key(ButtonKey::Escape));
+}
+
+#[test]
+fn spclclk_overrides_useescspc_for_one_wait() {
+    let program = Program::parse(
+        r#"*define
+useescspc
+game
+*start
+btndef "buttons.bmp"
+btn 7,0,0,20,20,0,0
+spclclk
+btnwait2 %0
+btnwait2 %1
+spclclk
+btnwait2 %2
+spclclk
+btndef "buttons.bmp"
+btn 7,0,0,20,20,0,0
+btnwait2 %3
+spclclk
+bexec $0,%4
+bexec $1,%5
+bexec $2,%6
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    let space = Some(Input::ButtonKey(ButtonKey::Space));
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    let saved = vm.save_state().unwrap();
+    vm.restore_state(&saved, 100).unwrap();
+    for (slot, hover, on_press, expected) in [
+        (0, Some(7), true, 7),
+        (1, Some(7), false, -11),
+        (2, None, true, 0),
+        (3, Some(7), false, -11),
+        (4, Some(7), true, 7),
+        (5, Some(7), false, -1),
+    ] {
+        vm.set_button_hover(hover);
+        assert!(vm.captures_button_key(ButtonKey::Space));
+        assert_eq!(vm.button_key_activates_on_press(ButtonKey::Space), on_press);
+        assert_eq!(vm.run(100, space, 100).unwrap(), Yield::Button);
+        assert_eq!(vm.number(slot), expected);
+    }
+    assert_eq!(
+        vm.run(100, Some(Input::ButtonKey(ButtonKey::Escape)), 100)
+            .unwrap(),
+        Yield::End
+    );
+    assert_eq!(
+        [vm.string(0), vm.string(1), vm.string(2)],
+        ["S7", "SPACE", "ESC"]
+    );
+    assert_eq!(vm.number(6), -1);
+}
+
+#[test]
 fn key_polling_reissues_a_saved_host_request() {
     let program = Program::parse(
         r#"*start

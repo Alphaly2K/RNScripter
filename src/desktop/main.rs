@@ -530,12 +530,11 @@ fn run() -> HostResult<()> {
                     vm.set_auto_mode(false, now);
                     continue;
                 }
-                let activate = if vm.button_activates_on_press()
-                    || (vm.is_bexec_wait()
-                        && matches!(
-                            control,
-                            WaitControl::Key(_, Some(ButtonKey::Ctrl | ButtonKey::Space))
-                        )) {
+                let activates_on_press = match control {
+                    WaitControl::Key(_, Some(key)) => vm.button_key_activates_on_press(key),
+                    _ => vm.button_activates_on_press(),
+                };
+                let activate = if activates_on_press {
                     pressed
                 } else if pressed {
                     wait_presses.insert(control);
@@ -552,10 +551,10 @@ fn run() -> HostResult<()> {
                             ))
                         }
                         WaitControl::Mouse(MouseButton::Right)
-                        | WaitControl::Key(Keycode::Escape, _) => Some(Input::Button(-1)),
+                        | WaitControl::Key(Keycode::Escape, None) => Some(Input::Button(-1)),
                         WaitControl::Mouse(MouseButton::Middle) => Some(Input::MiddleClick),
                         WaitControl::Key(_, Some(key)) => {
-                            if vm.is_bexec_wait() && key == ButtonKey::Enter {
+                            if matches!(key, ButtonKey::Enter | ButtonKey::Space) {
                                 let hit = if let Some((x, y)) = pointer {
                                     draw.hit_button(vm.scene(), x, y)?
                                 } else {
@@ -1015,6 +1014,7 @@ fn button_key(key: Keycode) -> Option<ButtonKey> {
         Keycode::LShift | Keycode::RShift => ButtonKey::Shift,
         Keycode::LCtrl | Keycode::RCtrl => ButtonKey::Ctrl,
         Keycode::Space => ButtonKey::Space,
+        Keycode::Escape => ButtonKey::Escape,
         _ => match key.into_i32() {
             letter @ 97..=122 => ButtonKey::Letter(letter as u8),
             digit @ 48..=57 => ButtonKey::Digit((digit - 48) as u8),

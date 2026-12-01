@@ -777,6 +777,7 @@ pub struct Vm<'a> {
     button_on_press: bool,
     button_keys: ButtonKeys,
     button_wheel_enabled: bool,
+    button_escape_space_enabled: bool,
     effects: BTreeMap<u16, Effect>,
     effect_skip_disabled: bool,
     effect_cut: bool,
@@ -917,6 +918,7 @@ impl<'a> Vm<'a> {
             button_on_press: false,
             button_keys: ButtonKeys::default(),
             button_wheel_enabled: false,
+            button_escape_space_enabled: false,
             effects: BTreeMap::new(),
             effect_skip_disabled: false,
             effect_cut: false,
@@ -1552,13 +1554,34 @@ impl<'a> Vm<'a> {
 
     /// Whether this key should be routed to the current button wait.
     pub fn captures_button_key(&self, key: ButtonKey) -> bool {
-        match self.pause {
-            Some(Pause::Button {
-                event_slot: Some(_),
-                ..
-            }) => self.button_keys.accepts_bexec(key),
-            Some(Pause::Button { .. }) => self.button_keys.result(key).is_some(),
-            _ => false,
+        matches!(self.pause, Some(Pause::Button { .. }))
+            && (self.button_key_code(key).is_some()
+                || (key == ButtonKey::Space && self.button_keys.space_click)
+                || (self.is_bexec_wait() && self.button_keys.accepts_bexec(key)))
+    }
+
+    /// Whether a captured keyboard input completes the wait on key down.
+    pub fn button_key_activates_on_press(&self, key: ButtonKey) -> bool {
+        self.button_activates_on_press()
+            || match key {
+                ButtonKey::Ctrl => self.is_bexec_wait(),
+                ButtonKey::Space => {
+                    self.button_keys.space_click
+                        || (self.is_bexec_wait() && !self.button_escape_space_enabled)
+                }
+                _ => false,
+            }
+    }
+
+    fn button_key_code(&self, key: ButtonKey) -> Option<i32> {
+        match key {
+            ButtonKey::Escape if self.button_escape_space_enabled => Some(-10),
+            ButtonKey::Space
+                if self.button_escape_space_enabled && !self.button_keys.space_click =>
+            {
+                Some(-11)
+            }
+            _ => self.button_keys.result(key),
         }
     }
 
@@ -1914,12 +1937,16 @@ impl<'a> Vm<'a> {
                             (-70, "MCLICK".to_owned())
                         }
                         Some(Input::ButtonKey(key)) if self.captures_button_key(key) => {
-                            if let Some(id) = self.button_keys.result(key) {
+                            if let Some(id) = self.button_key_code(key) {
                                 (id, key.event_name())
                             } else if key == ButtonKey::Enter
-                                && let Some(id) = self.hovered_button
+                                || (key == ButtonKey::Space && self.button_keys.space_click)
                             {
-                                (id, format!("S{id}"))
+                                if let Some(id) = self.hovered_button {
+                                    (id, format!("S{id}"))
+                                } else {
+                                    (if bexec { -1 } else { 0 }, ButtonKey::Enter.event_name())
+                                }
                             } else {
                                 (
                                     if key == ButtonKey::Ctrl { 0 } else { -1 },
@@ -3108,6 +3135,14 @@ impl<'a> Vm<'a> {
                 count(&args, 2, 2)?;
                 self.button_hover_range =
                     Some([self.number_expr(args[0])?, self.number_expr(args[1])?]);
+            }
+            "useescspc" => {
+                count(&args, 0, 0)?;
+                self.button_escape_space_enabled = true;
+            }
+            "spclclk" => {
+                count(&args, 0, 0)?;
+                self.button_keys.space_click = true;
             }
             "usewheel" => {
                 count(&args, 0, 0)?;
