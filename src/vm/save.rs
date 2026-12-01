@@ -164,6 +164,12 @@ pub(super) struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_hook: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pretext_hook: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pretext_depth: Option<usize>,
+    #[serde(default)]
+    dialogue_continued: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     load_hook: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     load_return: Option<LoadReturn>,
@@ -734,6 +740,9 @@ impl Vm<'_> {
             pc: self.pc,
             calls: self.calls.clone(),
             text_hook: self.text_hook,
+            pretext_hook: self.pretext_hook,
+            pretext_depth: self.pretext_depth,
+            dialogue_continued: self.dialogue_continued,
             load_hook: self.load_hook,
             load_return: self.load_return.clone(),
             text_waits: self.text_waits.clone(),
@@ -873,6 +882,15 @@ impl Vm<'_> {
         if state.load_hook.is_some_and(|target| target > eof) {
             return Err(SaveError::InvalidState("invalid load callback target"));
         }
+        if state.pretext_hook.is_some_and(|target| target > eof)
+            || state.pretext_depth.is_some_and(|depth| {
+                depth == 0
+                    || depth > state.calls.len()
+                    || self.pretext_line(state.calls[depth - 1]).is_none()
+            })
+        {
+            return Err(SaveError::InvalidState("invalid pretext callback"));
+        }
         if state.text_hook.is_some_and(|target| target > eof)
             || state
                 .text_waits
@@ -981,6 +999,9 @@ impl Vm<'_> {
         self.pc = state.pc;
         self.calls = state.calls;
         self.text_hook = state.text_hook;
+        self.pretext_hook = state.pretext_hook;
+        self.pretext_depth = state.pretext_depth;
+        self.dialogue_continued = state.dialogue_continued;
         self.load_hook = state.load_hook;
         self.load_return = state.load_return;
         self.text_waits = state.text_waits;

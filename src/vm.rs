@@ -35,7 +35,8 @@ use std::fmt;
 
 use crate::image::{ImageSpec, ImageTransparency, TextImageSpec};
 use crate::script::{
-    Op, Program, ScriptEncoding, TextWait, command, dialogue_assignment_prefix, ruby_prefix,
+    Op, Program, ScriptEncoding, TextWait, command, dialogue_assignment_prefix,
+    dialogue_tag_prefix, ruby_prefix,
 };
 use serde::{Deserialize, Serialize};
 
@@ -630,6 +631,9 @@ pub struct Vm<'a> {
     pc: usize,
     calls: Vec<usize>,
     text_hook: Option<usize>,
+    pretext_hook: Option<usize>,
+    pretext_depth: Option<usize>,
+    dialogue_continued: bool,
     load_hook: Option<usize>,
     load_return: Option<LoadReturn>,
     text_waits: BTreeMap<usize, bool>,
@@ -741,6 +745,9 @@ impl<'a> Vm<'a> {
                 .unwrap_or(0),
             calls: Vec::new(),
             text_hook: None,
+            pretext_hook: None,
+            pretext_depth: None,
+            dialogue_continued: false,
             load_hook: None,
             load_return: None,
             text_waits: BTreeMap::new(),
@@ -933,7 +940,27 @@ impl<'a> Vm<'a> {
                     text,
                     wait,
                     literal,
-                } => self.show_text(text, *wait, *literal, now_ms),
+                    starts_line,
+                } => {
+                    if let Some(target) = self.pretext_hook
+                        && *starts_line
+                        && !self.dialogue_continued
+                        && self.pretext_depth.is_none()
+                    {
+                        self.calls.push(self.pc);
+                        self.pretext_depth = Some(self.calls.len());
+                        self.pc = target;
+                        self.saving_allowed = false;
+                        Ok(())
+                    } else {
+                        let text = if *starts_line && self.pretext_hook.is_some() {
+                            dialogue_tag_prefix(text).map_or(text.as_str(), |(_, tail)| tail)
+                        } else {
+                            text
+                        };
+                        self.show_text(text, *wait, *literal, now_ms)
+                    }
+                }
             };
             if let Err(message) = result {
                 let error = VmError {
@@ -980,7 +1007,39 @@ impl<'a> Vm<'a> {
         })
     }
 
+    fn pretext_line(&self, address: usize) -> Option<&'a Op> {
+        // The callback saves the address after the text it delays.
+        let op = &self.program.ops.get(address.checked_sub(1)?)?.op;
+        matches!(
+            op,
+            Op::Text {
+                starts_line: true,
+                ..
+            }
+        )
+        .then_some(op)
+    }
+
+    fn assign_fields<'b>(
+        &mut self,
+        args: &[&str],
+        mut pieces: impl Iterator<Item = &'b str>,
+    ) -> Exec {
+        for arg in args {
+            let piece = pieces.next().unwrap_or_default();
+            if arg.starts_with('$') {
+                let slot = self.slot(arg, '$')?;
+                self.strings.insert(slot, piece.to_owned());
+            } else {
+                let destination = self.number_target(arg)?;
+                self.write_number(destination, decimal_prefix(piece));
+            }
+        }
+        Ok(())
+    }
+
     fn show_text(&mut self, text: &str, wait: TextWait, literal: bool, now_ms: u64) -> Exec {
+        self.dialogue_continued = wait == TextWait::Continue;
         self.scene.text_window_visible = true;
         let start = self.scene.text.len();
         if literal {
@@ -1624,6 +1683,7 @@ impl<'a> Vm<'a> {
     }
 
     fn clear_text(&mut self) {
+        self.dialogue_continued = false;
         self.scene.text.clear();
         self.dialogue_characters = 0;
         self.scene.visible_text_end = None;
@@ -1657,6 +1717,8 @@ impl<'a> Vm<'a> {
         }
         self.pc = start;
         self.calls.clear();
+        self.pretext_depth = None;
+        self.dialogue_continued = false;
         self.text_waits.clear();
         self.load_return = None;
         self.fast_forwarding = false;
@@ -1850,9 +1912,25 @@ impl<'a> Vm<'a> {
                 count(&args, 1, 1)?;
                 self.load_hook = Some(self.label(args[0])?);
             }
-            "textgosub" => {
+            "textgosub" | "pretextgosub" => {
                 count(&args, 1, 1)?;
-                self.text_hook = Some(self.label(args[0])?);
+                let target = self.label(args[0])?;
+                if name == "pretextgosub" {
+                    self.pretext_hook = Some(target);
+                } else {
+                    self.text_hook = Some(target);
+                }
+            }
+            "gettag" => {
+                count(&args, 1, usize::MAX)?;
+                let depth = self
+                    .pretext_depth
+                    .ok_or("gettag requires a pretextgosub callback")?;
+                let Some(Op::Text { text, .. }) = self.pretext_line(self.calls[depth - 1]) else {
+                    return Err("invalid dialogue continuation".into());
+                };
+                let tag = dialogue_tag_prefix(text).map_or("", |(tag, _)| tag);
+                self.assign_fields(&args, tag.split('/'))?;
             }
             "ispage" => {
                 count(&args, 1, 1)?;
@@ -2006,6 +2084,23 @@ impl<'a> Vm<'a> {
                     None => saved,
                 };
                 self.finish_load_return(depth, args.is_empty(), now_ms)?;
+                let leaving_pretext = self.pretext_depth == Some(depth);
+                if leaving_pretext {
+                    self.pretext_depth = None;
+                }
+                if leaving_pretext && args.is_empty() {
+                    let Some(Op::Text {
+                        text,
+                        wait,
+                        literal,
+                        ..
+                    }) = self.pretext_line(saved)
+                    else {
+                        return Err("invalid dialogue continuation".into());
+                    };
+                    let text = dialogue_tag_prefix(text).map_or(text.as_str(), |(_, tail)| tail);
+                    self.show_text(text, *wait, *literal, now_ms)?;
+                }
             }
             "next" => {
                 count(&args, 0, 0)?;
@@ -2142,17 +2237,10 @@ impl<'a> Vm<'a> {
                 count(&args, 3, usize::MAX)?;
                 let text = self.string_expr(args[0])?;
                 let separator = self.string_expr(args[1])?.chars().next();
-                let mut pieces = text.split(|character| Some(character) == separator);
-                for arg in &args[2..] {
-                    let piece = pieces.next().unwrap_or_default();
-                    if arg.starts_with('$') {
-                        let slot = self.slot(arg, '$')?;
-                        self.strings.insert(slot, piece.to_owned());
-                    } else {
-                        let destination = self.number_target(arg)?;
-                        self.write_number(destination, decimal_prefix(piece));
-                    }
-                }
+                self.assign_fields(
+                    &args[2..],
+                    text.split(|character| Some(character) == separator),
+                )?;
             }
             "sin" | "cos" | "tan" => {
                 count(&args, 2, 2)?;

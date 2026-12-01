@@ -185,6 +185,68 @@ fn loading_a_save_from_systemcall_resumes_the_script() {
 }
 
 #[test]
+fn pretext_hook_reads_tags_before_dialogue_and_resumes_after_save() {
+    let program = Program::parse(
+        r#"*define
+pretextgosub *before
+ game
+*start
+[花子/voice@001.ogg/17]最初@続き@
+名前なし@
+end
+*before
+ gosub *metadata
+ saveon
+ return
+*metadata
+ inc %0
+ click
+ gettag $0,$1,%1,$2
+ return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert!(vm.scene().visible_text().is_empty());
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(
+        restored.run(10, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().visible_text(), "最初");
+    assert_eq!(restored.number(0), 1);
+    assert_eq!(restored.string(0), "花子");
+    assert_eq!(restored.string(1), "voice@001.ogg");
+    assert_eq!(restored.number(1), 17);
+    assert_eq!(restored.string(2), "");
+
+    assert_eq!(
+        restored.run(10, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().visible_text(), "最初続き");
+    assert_eq!(restored.number(0), 1);
+    assert_eq!(
+        restored.run(10, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().visible_text(), "最初続き\n");
+    assert_eq!(restored.number(0), 2);
+    assert_eq!(
+        restored.run(10, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().visible_text(), "最初続き\n名前なし");
+    assert_eq!(restored.string(0), "");
+    assert_eq!(restored.string(1), "");
+    assert_eq!(restored.number(1), 0);
+}
+
+#[test]
 fn setwindow3_keeps_lookback_while_resetting_the_current_page() {
     let program = Program::parse(
         r#"*start

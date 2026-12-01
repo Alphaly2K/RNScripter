@@ -67,6 +67,7 @@ pub(crate) enum Op {
         text: String,
         wait: TextWait,
         literal: bool,
+        starts_line: bool,
     },
 }
 
@@ -168,6 +169,7 @@ impl Program {
                         if !c.is_ascii()
                             || c.is_ascii_digit()
                             || matches!(c, '@' | '\\' | '%' | '$')
+                            || (c == '[' && dialogue_tag_prefix(rest).is_some())
                             || (c == '(' && ruby_prefix(rest).is_some())
                             || (c == '<' && text_button_prefix(rest).is_some())
                             || (c == '{' && dialogue_assignment_prefix(rest).is_some()) =>
@@ -250,19 +252,28 @@ impl Program {
     }
 
     fn text(&mut self, line: usize, mut text: &str, literal: bool) {
-        while let Some(index) = dialogue_wait_index(text, literal) {
+        let mut starts_line = true;
+        let mut offset = if literal {
+            0
+        } else {
+            dialogue_tag_prefix(text).map_or(0, |(_, tail)| text.len() - tail.len())
+        };
+        while let Some(index) = dialogue_wait_index(&text[offset..], literal) {
+            let index = offset + index;
             let wait = if text.as_bytes()[index] == b'@' {
                 TextWait::Click
             } else {
                 TextWait::Page
             };
-            self.push_text(line, &text[..index], wait, literal);
+            self.push_text(line, &text[..index], wait, literal, starts_line);
             if wait == TextWait::Page {
                 return;
             }
             text = &text[index + 1..];
+            starts_line = false;
+            offset = 0;
             if text.trim_end_matches([' ', '\t']).is_empty() {
-                self.push_text(line, "", TextWait::None, literal);
+                self.push_text(line, "", TextWait::None, literal, false);
                 return;
             }
         }
@@ -280,20 +291,34 @@ impl Program {
                     TextWait::None
                 },
                 literal,
+                starts_line,
             );
         }
     }
 
-    fn push_text(&mut self, line: usize, text: &str, wait: TextWait, literal: bool) {
+    fn push_text(
+        &mut self,
+        line: usize,
+        text: &str,
+        wait: TextWait,
+        literal: bool,
+        starts_line: bool,
+    ) {
         self.ops.push(Located {
             line,
             op: Op::Text {
                 text: text.to_owned(),
                 wait,
                 literal,
+                starts_line,
             },
         });
     }
+}
+
+pub(crate) fn dialogue_tag_prefix(text: &str) -> Option<(&str, &str)> {
+    let body = text.strip_prefix('[')?;
+    body.split_once(']')
 }
 
 fn dialogue_wait_index(text: &str, literal: bool) -> Option<usize> {
@@ -413,6 +438,7 @@ mod tests {
                         text: "ソあ".into(),
                         wait: TextWait::Click,
                         literal: false,
+                        starts_line: true,
                     },
                 },
                 Located {
@@ -421,6 +447,7 @@ mod tests {
                         text: "い".into(),
                         wait: TextWait::Page,
                         literal: false,
+                        starts_line: false,
                     },
                 },
                 Located {
