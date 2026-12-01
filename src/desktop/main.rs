@@ -30,7 +30,7 @@ use sdl2::video::FullscreenType;
 use assets::{GameFiles, HostResult};
 use audio::Playback;
 use draw::{ButtonHit, ChoiceLayout, Draw};
-use menu::{Action, Menu};
+use menu::{Action, Confirmation, Menu};
 use saves::Saves;
 use transition::Transitions;
 
@@ -530,14 +530,7 @@ fn run() -> HostResult<()> {
                                 vm.saving_allowed(),
                             ));
                         }
-                        SystemRequest::Reset => {
-                            skipping = false;
-                            vm.set_auto_mode(false, now);
-                            history.clear();
-                            if report(vm.reset_game().map_err(Into::into), canvas.window()) {
-                                current = State::Budget;
-                            }
-                        }
+                        SystemRequest::Reset => menu = Some(Menu::confirm(Confirmation::Reset)),
                         SystemRequest::WindowErase => hide_text = true,
                         SystemRequest::Lookback => {
                             menu = Some(Menu::history(&history, history.len().saturating_sub(1)));
@@ -550,7 +543,7 @@ fn run() -> HostResult<()> {
                             skipping = false;
                             vm.set_auto_mode(true, now);
                         }
-                        SystemRequest::End => return Ok(()),
+                        SystemRequest::End => menu = Some(Menu::confirm(Confirmation::Quit)),
                     }
                     if menu.is_none() && matches!(current, State::System) {
                         input = Some(Input::Advance);
@@ -624,7 +617,18 @@ fn run() -> HostResult<()> {
                     }
                 }
                 Action::History(index) => menu = Some(Menu::history(&history, index)),
-                Action::SaveSlot(slot) => {
+                Action::Confirm(action) => menu = Some(Menu::confirm(action)),
+                Action::Confirmed(Confirmation::Quit) => return Ok(()),
+                Action::Confirmed(Confirmation::Reset) => {
+                    skipping = false;
+                    vm.set_auto_mode(false, now);
+                    if report(vm.reset_game().map_err(Into::into), canvas.window()) {
+                        history.clear();
+                        current = State::Budget;
+                        menu = None;
+                    }
+                }
+                Action::Confirmed(Confirmation::Save(slot)) => {
                     let result = vm
                         .save_state_at(now)
                         .map_err(Into::into)
@@ -636,7 +640,7 @@ fn run() -> HostResult<()> {
                         }
                     }
                 }
-                Action::LoadSlot(slot) if saves.has_slot(slot) => {
+                Action::Confirmed(Confirmation::Load(slot)) => {
                     let result = saves
                         .load_slot(slot)
                         .map_err(Into::into)
@@ -647,7 +651,7 @@ fn run() -> HostResult<()> {
                         history.clear();
                     }
                 }
-                Action::LoadSlot(_) | Action::EmptySlot => {}
+                Action::EmptySlot => {}
                 Action::Back => {
                     if let Some(path) = menu.as_ref().and_then(|menu| {
                         menu.back_to_bar.clone().or_else(|| {

@@ -13,5 +13,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - The desktop host opens `FONT` and `DWAVEVOLUME` entries from a script menu. The official extended button demo verified choosing and resetting a font, changing wave volume, and returning to the original submenu on macOS. Menu choices apply to the current process.
 - `menuselectcolor` applies the script palette to the in-game system menu. Native Metal readback covered selected, normal, and empty load slot labels. Save slots preserve the palette.
 - `clickvoice` plays distinct sounds for manual click and page waits. Playback uses an interface channel. Save slots retain the sound configuration and automatic advances stay silent.
+- System menu actions confirm saving, loading, resetting, and quitting. The desktop check covered declining without creating a slot, saving after confirmation, and loading back into the saved script wait.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

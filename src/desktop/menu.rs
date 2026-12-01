@@ -8,8 +8,8 @@ use crate::saves::{SLOT_COUNT, Saves};
 
 #[derive(Clone, Copy)]
 pub enum Action {
-    SaveSlot(usize),
-    LoadSlot(usize),
+    Confirm(Confirmation),
+    Confirmed(Confirmation),
     EmptySlot,
     System(SystemRequest),
     History(usize),
@@ -22,6 +22,14 @@ pub enum Action {
     TextSpeed(TextSpeed),
     Version,
     Back,
+}
+
+#[derive(Clone, Copy)]
+pub enum Confirmation {
+    Save(usize),
+    Load(usize),
+    Reset,
+    Quit,
 }
 
 pub struct Menu {
@@ -155,9 +163,9 @@ impl Menu {
                 let status = if exists { "Saved" } else { "Empty" };
                 let verb = if saving { "Save" } else { "Load" };
                 let action = if saving {
-                    Action::SaveSlot(slot)
+                    Action::Confirm(Confirmation::Save(slot))
                 } else if exists {
-                    Action::LoadSlot(slot)
+                    Action::Confirm(Confirmation::Load(slot))
                 } else {
                     Action::EmptySlot
                 };
@@ -165,6 +173,19 @@ impl Menu {
             }),
             "Back",
         )
+    }
+
+    pub fn confirm(action: Confirmation) -> Self {
+        let prompt = match action {
+            Confirmation::Save(slot) => format!("Save to slot {slot}?"),
+            Confirmation::Load(slot) => format!("Load slot {slot}?"),
+            Confirmation::Reset => "Return to the title?".into(),
+            Confirmation::Quit => "Quit the game?".into(),
+        };
+        let mut menu = Self::new([("Yes".into(), Action::Confirmed(action))], "No");
+        menu.body = Some(prompt);
+        menu.selected = 1;
+        menu
     }
 
     pub fn label_color(&self, colors: MenuSelectColors, index: usize) -> [u8; 3] {
