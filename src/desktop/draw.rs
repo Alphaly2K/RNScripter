@@ -299,15 +299,18 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             let [left, top, right, bottom] = window.bounds;
             match &window.surface {
                 Background::Color([r, g, b]) => {
-                    let rect = Rect::new(
-                        left,
-                        top,
-                        right.saturating_sub(left).saturating_add(1).max(1) as u32,
-                        bottom.saturating_sub(top).saturating_add(1).max(1) as u32,
-                    );
                     if [*r, *g, *b] != [255, 255, 255] {
+                        let (width, height) = if let Some(path) = &window.bounds_image {
+                            let (_, source) = self.image(path, Transparency::Copy, 0)?;
+                            source.size()
+                        } else {
+                            (
+                                right.saturating_sub(left).saturating_add(1).max(1) as u32,
+                                bottom.saturating_sub(top).saturating_add(1).max(1) as u32,
+                            )
+                        };
                         canvas.set_draw_color(Color::RGBA(*r, *g, *b, 104));
-                        canvas.fill_rect(rect)?;
+                        canvas.fill_rect(Rect::new(left, top, width, height))?;
                     }
                 }
                 Background::Image(path) => {
@@ -889,6 +892,7 @@ fn rasterize_text_image(font: &Font, key: &TextImageKey) -> HostResult<RgbaImage
             shadow: key.shadow,
             surface: Background::Color([0; 3]),
             bounds: [0; 4],
+            bounds_image: None,
         };
         let row_pitch = dimensions[1].saturating_add(key.spacing[1]).max(1);
         let height = row_pitch.saturating_mul(grid[1]);

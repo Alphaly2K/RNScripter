@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use rnscripter::{AudioBus, AudioEvent, Input, Program, SaveError, SystemRequest, Vm, Yield};
+use rnscripter::{
+    AudioBus, AudioEvent, Background, Input, Program, SaveError, SystemRequest, Vm, Yield,
+};
 
 const SCRIPT: &str = r#"*define
 nsa
@@ -204,6 +206,50 @@ end
     assert!(!vm.take_lookback_flush());
     assert!(vm.scene().text.is_empty());
     assert_eq!(vm.scene().text_window.as_ref().unwrap().origin, [20, 30]);
+}
+
+#[test]
+fn setwindow2_swaps_surfaces_without_resetting_the_dialogue() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,12,3,16,16,0,0,0,1,1,":c;first.bmp",3,4
+`Keep this dialogue@
+setwindow2 ":c;second.bmp"
+click
+setwindow2 #aabbcc
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert!(vm.take_lookback_flush());
+    let mut window = vm.scene().text_window.clone().unwrap();
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    window.surface = Background::Image(":c;second.bmp".into());
+    assert_eq!(vm.scene().text_window.as_ref(), Some(&window));
+    let text = vm.scene().text.clone();
+    let cursor = vm.scene().text_cursor;
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    window.surface = Background::Color([0xaa, 0xbb, 0xcc]);
+    window.bounds_image = Some(":c;second.bmp".into());
+    assert_eq!(vm.scene().text_window.as_ref(), Some(&window));
+    assert_eq!(vm.scene().text, text);
+    assert_eq!(vm.scene().text_cursor, cursor);
+    assert!(!vm.take_lookback_flush());
+
+    let save = vm.save_state().unwrap();
+    let mut restored = Vm::new(&program);
+    restored.restore_state(&save, 0).unwrap();
+    assert_eq!(restored.scene().text_window.as_ref(), Some(&window));
+    assert_eq!(restored.scene().text, text);
 }
 
 #[test]

@@ -138,6 +138,9 @@ pub struct TextWindow {
     pub shadow: bool,
     pub surface: Background,
     pub bounds: [i32; 4],
+    /// Use this image's first cell for the tint size when a color replaces a window image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounds_image: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2524,6 +2527,10 @@ impl<'a> Vm<'a> {
                         .or(automatic),
                 });
             }
+            "setwindow2" => {
+                count(&args, 1, 1)?;
+                self.set_window_surface(args[0])?;
+            }
             "setwindow" | "setwindow3" => {
                 self.set_window(&args)?;
                 if name == "setwindow" {
@@ -3354,6 +3361,37 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
+    fn set_window_surface(&mut self, arg: &str) -> Exec {
+        let mut surface = self.background(arg)?;
+        if let Background::Image(path) = &surface
+            && path.starts_with('#')
+        {
+            surface = self.background(path)?;
+        }
+        let (width, height) = self.program.screen_size();
+        let window = self.scene.text_window.get_or_insert_with(|| TextWindow {
+            origin: [21, 16],
+            grid: [23, 16],
+            font_size: [26; 2],
+            spacing: [0, 2],
+            char_delay_ms: 20,
+            bold: true,
+            shadow: true,
+            surface: Background::Color([0x99; 3]),
+            bounds: [0, 0, width as i32 - 1, height as i32 - 1],
+            bounds_image: None,
+        });
+        match (&surface, &window.surface) {
+            (Background::Image(_), _) => window.bounds_image = None,
+            (Background::Color(_), Background::Image(path)) => {
+                window.bounds_image = Some(path.clone());
+            }
+            _ => {}
+        }
+        window.surface = surface;
+        Ok(())
+    }
+
     fn set_window(&mut self, args: &[&str]) -> Exec {
         count(args, 14, 16)?;
         let mut settings = [0; 11];
@@ -3385,6 +3423,7 @@ impl<'a> Vm<'a> {
             shadow: shadow != 0,
             surface,
             bounds,
+            bounds_image: None,
         });
         self.clear_text();
         Ok(())
