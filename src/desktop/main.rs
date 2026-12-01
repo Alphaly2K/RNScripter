@@ -124,7 +124,12 @@ fn run() -> HostResult<()> {
         {
             input = Some(Input::Advance);
         }
-        if menu.is_none() && (input.is_some() || current.ready(now)) {
+        let button_deadline = vm.button_wait_deadline();
+        if menu.is_none()
+            && (input.is_some()
+                || current.ready(now)
+                || button_deadline.is_some_and(|at| now >= at))
+        {
             let previous_timer = if let State::Timer(until) = current {
                 Some(until)
             } else {
@@ -244,7 +249,11 @@ fn run() -> HostResult<()> {
         let until_animation = vm
             .next_animation_update()
             .map_or(u64::MAX, |next| next.saturating_sub(now).max(1));
-        let delay = u64::from(delay).min(until_animation) as u32;
+        let until_button = vm
+            .button_wait_deadline()
+            .filter(|_| menu.is_none())
+            .map_or(u64::MAX, |at| at.saturating_sub(now));
+        let delay = u64::from(delay).min(until_animation).min(until_button) as u32;
         let initial = if delay == 0 || action.is_some() {
             events.poll_event()
         } else {

@@ -209,3 +209,54 @@ click
     );
     assert_eq!(restored.number(0), 7);
 }
+
+#[test]
+fn button_deadline_rebases_on_restore_and_btndef_clears_it() {
+    let program = Program::parse(
+        "*start\nbtn 1,0,0,24,24,0,0\nbtntime 50\nbtnwait2 %0\nbtndef clear\nbtnwait %1\nend\n",
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(100, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.button_wait_deadline(), Some(150));
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state_at(120).unwrap(), 1000)
+        .unwrap();
+    assert_eq!(restored.button_wait_deadline(), Some(1030));
+    assert_eq!(restored.run(1029, None, 100).unwrap(), Yield::Button);
+    assert_eq!(restored.run(1030, None, 100).unwrap(), Yield::Button);
+    assert_eq!(restored.number(0), -2);
+    assert_eq!(restored.button_wait_deadline(), None);
+    assert_eq!(restored.run(2000, None, 100).unwrap(), Yield::Button);
+    assert_eq!(
+        restored.run(2000, Some(Input::Button(0)), 100).unwrap(),
+        Yield::End
+    );
+}
+
+#[test]
+fn spstr_only_publishes_sprite_changes_on_print() {
+    let program = Program::parse(
+        r#"*start
+lsp 1,":c/2;sheet.bmp",10,20
+print 1
+spstr "M1,30,40P1,1"
+click
+print 1
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    let sprite = &vm.scene().sprites[&1];
+    assert_eq!((sprite.x, sprite.y, sprite.cell), (10, 20, 0));
+    assert_eq!(
+        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    let sprite = &vm.scene().sprites[&1];
+    assert_eq!((sprite.x, sprite.y, sprite.cell), (30, 40, 1));
+}

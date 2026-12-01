@@ -280,6 +280,7 @@ enum Pause {
     Button {
         slot: u16,
         preserve: bool,
+        deadline_ms: Option<u64>,
     },
     Timer {
         until_ms: u64,
@@ -324,6 +325,7 @@ pub struct Vm<'a> {
     sprite_buttons: Vec<SpriteButton>,
     button_controls: BTreeMap<i32, Vec<SpriteControl>>,
     hovered_button: Option<i32>,
+    button_timeout_ms: Option<u32>,
     effects: BTreeMap<u16, Effect>,
     title: Option<String>,
     archive_enabled: bool,
@@ -370,6 +372,7 @@ impl<'a> Vm<'a> {
             sprite_buttons: Vec::new(),
             button_controls: BTreeMap::new(),
             hovered_button: None,
+            button_timeout_ms: None,
             effects: BTreeMap::new(),
             title: None,
             archive_enabled: false,
@@ -577,6 +580,14 @@ impl<'a> Vm<'a> {
             .min()
     }
 
+    /// The current button wait expires at this clock time and returns -2.
+    pub fn button_wait_deadline(&self) -> Option<u64> {
+        match &self.pause {
+            Some(Pause::Button { deadline_ms, .. }) => *deadline_ms,
+            _ => None,
+        }
+    }
+
     fn resume(&mut self, now_ms: u64, input: Option<Input>) {
         match (&self.pause, input) {
             (Some(Pause::System(_)), Some(Input::Advance)) => {}
@@ -592,8 +603,22 @@ impl<'a> Vm<'a> {
                 self.pc = *target;
                 self.clear_text();
             }
-            (Some(Pause::Button { slot, preserve }), Some(Input::Button(id))) => {
+            (
+                Some(Pause::Button {
+                    slot,
+                    preserve,
+                    deadline_ms,
+                }),
+                _,
+            ) => {
                 let (slot, preserve) = (*slot, *preserve);
+                let id = if deadline_ms.is_some_and(|deadline| now_ms >= deadline) {
+                    -2
+                } else if let Some(Input::Button(id @ -1..)) = input {
+                    id
+                } else {
+                    return;
+                };
                 let atlas = self
                     .scene
                     .buttons
@@ -605,7 +630,7 @@ impl<'a> Vm<'a> {
                     .sprite_buttons
                     .iter()
                     .any(|button| button.id == id);
-                if id < -1 || (id > 0 && atlas.is_none() && !sprite_exists) {
+                if id > 0 && atlas.is_none() && !sprite_exists {
                     return;
                 }
                 if id > 0 {
@@ -616,7 +641,7 @@ impl<'a> Vm<'a> {
                         self.button_controls.clear();
                         self.scene.selected_button = atlas;
                     }
-                } else if id == 0 {
+                } else if id != -1 {
                     self.set_button_hover(None);
                 }
                 self.hovered_button = None;
@@ -676,6 +701,7 @@ impl<'a> Vm<'a> {
         self.sprite_buttons.clear();
         self.button_controls.clear();
         self.hovered_button = None;
+        self.button_timeout_ms = None;
         self.lookback_flush_pending = true;
         self.audio.clear();
         self.queue_audio(AudioEvent::StopAll);
@@ -898,6 +924,7 @@ impl<'a> Vm<'a> {
                 self.sprite_buttons.clear();
                 self.button_controls.clear();
                 self.hovered_button = None;
+                self.button_timeout_ms = None;
                 self.scene.buttons.clear();
                 self.scene.sprite_buttons.clear();
                 self.scene.selected_button = None;
@@ -945,6 +972,15 @@ impl<'a> Vm<'a> {
                 self.button_controls
                     .insert(0, SpriteControl::parse(&self.string_expr(args[0])?)?);
             }
+            "spstr" => {
+                count(&args, 1, 1)?;
+                let controls = SpriteControl::parse(&self.string_expr(args[0])?)?;
+                self.apply_sprite_controls(controls, false);
+            }
+            "btntime" => {
+                count(&args, 1, 1)?;
+                self.button_timeout_ms = u32::try_from(self.number_expr(args[0])?).ok();
+            }
             "btnnowindowerase" => {
                 count(&args, 0, 0)?;
                 self.keep_text_during_buttons = true;
@@ -971,6 +1007,9 @@ impl<'a> Vm<'a> {
                 self.pause = Some(Pause::Button {
                     slot,
                     preserve: name == "btnwait2",
+                    deadline_ms: self
+                        .button_timeout_ms
+                        .map(|delay| now_ms.saturating_add(u64::from(delay))),
                 });
             }
             "setwindow" => self.set_window(&args)?,

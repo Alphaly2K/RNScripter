@@ -108,6 +108,8 @@ struct Snapshot {
     button_controls: BTreeMap<i32, Vec<SpriteControl>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hovered_button: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    button_timeout_ms: Option<u32>,
     effects: BTreeMap<u16, Effect>,
     title: Option<String>,
     archive_enabled: bool,
@@ -154,6 +156,8 @@ enum SavedPause {
     Button {
         slot: u16,
         preserve: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remaining_ms: Option<u64>,
     },
     Timer {
         remaining_ms: u64,
@@ -173,9 +177,14 @@ impl SavedPause {
                 options: options.clone(),
                 targets: targets.clone(),
             },
-            Pause::Button { slot, preserve } => Self::Button {
+            Pause::Button {
+                slot,
+                preserve,
+                deadline_ms,
+            } => Self::Button {
                 slot: *slot,
                 preserve: *preserve,
+                remaining_ms: deadline_ms.map(|deadline| deadline.saturating_sub(now_ms)),
             },
             Pause::Timer {
                 until_ms,
@@ -193,7 +202,15 @@ impl SavedPause {
         match self {
             Self::Advance { clear_page } => Pause::Advance { clear_page },
             Self::Choice { options, targets } => Pause::Choice { options, targets },
-            Self::Button { slot, preserve } => Pause::Button { slot, preserve },
+            Self::Button {
+                slot,
+                preserve,
+                remaining_ms,
+            } => Pause::Button {
+                slot,
+                preserve,
+                deadline_ms: remaining_ms.map(|remaining| now_ms.saturating_add(remaining)),
+            },
             Self::Timer {
                 remaining_ms,
                 skippable,
@@ -245,6 +262,7 @@ impl Vm<'_> {
             sprite_buttons: self.sprite_buttons.clone(),
             button_controls: self.button_controls.clone(),
             hovered_button: self.hovered_button,
+            button_timeout_ms: self.button_timeout_ms,
             effects: self.effects.clone(),
             title: self.title.clone(),
             archive_enabled: self.archive_enabled,
@@ -337,6 +355,7 @@ impl Vm<'_> {
         self.sprite_buttons = state.sprite_buttons;
         self.button_controls = state.button_controls;
         self.hovered_button = state.hovered_button;
+        self.button_timeout_ms = state.button_timeout_ms;
         self.effects = state.effects;
         self.title = state.title;
         self.archive_enabled = state.archive_enabled;

@@ -3,7 +3,8 @@
 use std::error::Error;
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use rnscripter::{Input, Program, ScriptEncoding, ScriptFormat, SystemRequest, Vm, Yield};
 
@@ -38,6 +39,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let program = Program::from_bytes(&std::fs::read(path)?, format, encoding)?;
     let mut vm = Vm::new(&program);
+    let console = Console::new();
     let start = Instant::now();
     let mut input = None;
     loop {
@@ -50,14 +52,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             Yield::Choice(options) => Some(options.to_vec()),
             Yield::Advance => None,
             Yield::Button => {
-                let Some(line) = prompt("Button ID (0 for outside, -1 for cancel): ")? else {
-                    return Ok(());
-                };
+                let timeout = vm.button_wait_deadline().map(|deadline| {
+                    let now = start.elapsed().as_millis() as u64;
+                    Duration::from_millis(deadline.saturating_sub(now))
+                });
+                let line =
+                    match console.prompt("Button ID (0 for outside, -1 for cancel): ", timeout) {
+                        Ok(Some(line)) => line,
+                        Ok(None) => return Ok(()),
+                        Err(error) if error.kind() == io::ErrorKind::TimedOut => continue,
+                        Err(error) => return Err(error.into()),
+                    };
                 input = line.trim().parse().ok().map(Input::Button);
                 continue;
             }
             Yield::System(SystemRequest::Load) => {
-                let Some(line) = prompt("Save file path (Enter to cancel): ")? else {
+                let Some(line) = console.prompt("Save file path (Enter to cancel): ", None)? else {
                     return Ok(());
                 };
                 let path = line.trim();
@@ -123,7 +133,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 println!("{}. {option}", index + 1);
             }
             loop {
-                let Some(line) = prompt("Choice: ")? else {
+                let Some(line) = console.prompt("Choice: ", None)? else {
                     return Ok(());
                 };
                 if let Some(index) = line
@@ -136,7 +146,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
         } else {
-            let Some(_) = prompt("[Enter] ")? else {
+            let Some(_) = console.prompt("[Enter] ", None)? else {
                 return Ok(());
             };
             Some(Input::Advance)
@@ -145,10 +155,37 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn prompt(message: &str) -> io::Result<Option<String>> {
-    print!("{message}");
-    io::stdout().flush()?;
-    let mut response = String::new();
-    let count = io::stdin().read_line(&mut response)?;
-    Ok((count > 0).then_some(response))
+struct Console {
+    lines: Receiver<io::Result<String>>,
+}
+
+impl Console {
+    fn new() -> Self {
+        let (send, lines) = mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            for line in io::stdin().lines() {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { lines }
+    }
+
+    fn prompt(&self, message: &str, timeout: Option<Duration>) -> io::Result<Option<String>> {
+        print!("{message}");
+        io::stdout().flush()?;
+        let result = match timeout {
+            Some(timeout) => self.lines.recv_timeout(timeout),
+            None => self
+                .lines
+                .recv()
+                .map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match result {
+            Ok(line) => line.map(Some),
+            Err(RecvTimeoutError::Disconnected) => Ok(None),
+            Err(RecvTimeoutError::Timeout) => Err(io::ErrorKind::TimedOut.into()),
+        }
+    }
 }

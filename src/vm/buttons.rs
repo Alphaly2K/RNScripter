@@ -110,7 +110,7 @@ impl Vm<'_> {
         if let Some(id) = button_id {
             self.pose_button_sprite(id, 1);
             if let Some(controls) = self.button_controls.get(&id).cloned() {
-                self.apply_sprite_controls(controls);
+                self.apply_sprite_controls(controls, true);
             }
         }
         true
@@ -123,7 +123,7 @@ impl Vm<'_> {
             .iter()
             .find(|button| button.id == id)
         {
-            self.change_sprite(button.sprite_slot, |sprite| set_cell(sprite, cell));
+            self.change_sprite(button.sprite_slot, true, |sprite| set_cell(sprite, cell));
         }
     }
 
@@ -135,11 +135,11 @@ impl Vm<'_> {
             .any(|button| self.button_controls.contains_key(&button.id))
             && let Some(controls) = self.button_controls.get(&0).cloned()
         {
-            self.apply_sprite_controls(controls);
+            self.apply_sprite_controls(controls, true);
         }
     }
 
-    fn apply_sprite_controls(&mut self, controls: Vec<SpriteControl>) {
+    pub(super) fn apply_sprite_controls(&mut self, controls: Vec<SpriteControl>, publish: bool) {
         for control in controls {
             match control {
                 SpriteControl::Hide(first, last) => {
@@ -147,15 +147,17 @@ impl Vm<'_> {
                         for (_, sprite) in self.staged_sprites.range_mut(first..=last) {
                             sprite.visible = false;
                         }
-                        for (_, sprite) in self.scene.sprites.range_mut(first..=last) {
-                            sprite.visible = false;
+                        if publish {
+                            for (_, sprite) in self.scene.sprites.range_mut(first..=last) {
+                                sprite.visible = false;
+                            }
                         }
                     }
                 }
                 SpriteControl::Show(slot, cell) => {
-                    self.change_sprite(slot, |sprite| set_cell(sprite, cell))
+                    self.change_sprite(slot, publish, |sprite| set_cell(sprite, cell))
                 }
-                SpriteControl::Move(slot, x, y) => self.change_sprite(slot, |sprite| {
+                SpriteControl::Move(slot, x, y) => self.change_sprite(slot, publish, |sprite| {
                     (sprite.x, sprite.y) = (x, y);
                     sprite.visible = true;
                 }),
@@ -170,11 +172,11 @@ impl Vm<'_> {
         }
     }
 
-    fn change_sprite(&mut self, slot: u16, edit: impl Fn(&mut Sprite)) {
+    fn change_sprite(&mut self, slot: u16, publish: bool, edit: impl Fn(&mut Sprite)) {
         if let Some(sprite) = self.staged_sprites.get_mut(&slot) {
             edit(sprite);
         }
-        if let Some(sprite) = self.scene.sprites.get_mut(&slot) {
+        if publish && let Some(sprite) = self.scene.sprites.get_mut(&slot) {
             edit(sprite);
         }
     }
