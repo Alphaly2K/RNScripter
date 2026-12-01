@@ -624,6 +624,7 @@ pub struct Vm<'a> {
     call_arguments: BTreeMap<usize, Vec<String>>,
     loops: Vec<ForLoop>,
     numbers: BTreeMap<u16, i32>,
+    numeric_limits: BTreeMap<u16, [i32; 2]>,
     arrays: BTreeMap<u16, NumericArray>,
     csv: Option<CsvFile>,
     strings: BTreeMap<u16, String>,
@@ -728,6 +729,7 @@ impl<'a> Vm<'a> {
             call_arguments: BTreeMap::new(),
             loops: Vec::new(),
             numbers: BTreeMap::new(),
+            numeric_limits: BTreeMap::new(),
             arrays: BTreeMap::new(),
             csv: None,
             strings: BTreeMap::new(),
@@ -1050,7 +1052,7 @@ impl<'a> Vm<'a> {
             if sigil == '$' {
                 self.strings.insert(slot, value.to_owned());
             } else {
-                self.numbers.insert(slot, self.number_expr(value)?);
+                self.write_number(NumberTarget::Scalar(slot), self.number_expr(value)?);
             }
         }
         Ok(())
@@ -1923,7 +1925,7 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 let frame = self.current_loop().ok_or("next without for")?;
                 let value = self.number(frame.slot).wrapping_add(frame.step);
-                self.numbers.insert(frame.slot, value);
+                self.write_number(NumberTarget::Scalar(frame.slot), value);
                 if frame.is_past_end(value) {
                     self.loops.pop();
                 } else {
@@ -1938,6 +1940,16 @@ impl<'a> Vm<'a> {
                     None => self.skip_loop_body()?,
                 }
                 self.loops.pop();
+            }
+            "intlimit" => {
+                count(&args, 3, 3)?;
+                let slot = self.sprite_slot(args[0])?;
+                let min = self.number_expr(args[1])?;
+                let max = self.number_expr(args[2])?;
+                if min > max {
+                    return Err("intlimit minimum exceeds maximum".into());
+                }
+                self.numeric_limits.insert(slot, [min, max]);
             }
             "numalias" | "stralias" => {
                 count(&args, 2, 2)?;
@@ -2851,7 +2863,7 @@ impl<'a> Vm<'a> {
                     .transpose()?
                     .unwrap_or(0);
                 let slot = self.slot(target, '%')?;
-                self.numbers.insert(slot, i32::from(value));
+                self.write_number(NumberTarget::Scalar(slot), i32::from(value));
             } else if destination.starts_with('$') {
                 let slot = self.slot(destination, '$')?;
                 let value = match argument {
@@ -2883,7 +2895,7 @@ impl<'a> Vm<'a> {
         let (variable, raw) = raw.split_once('=').ok_or("for expects '='")?;
         let slot = self.slot(variable.trim(), '%')?;
         let (start, offset) = NumberParser::parse(self, raw)?;
-        self.numbers.insert(slot, start);
+        self.write_number(NumberTarget::Scalar(slot), start);
 
         let (keyword, raw) = command(&raw[offset..]);
         if !keyword.eq_ignore_ascii_case("to") {

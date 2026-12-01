@@ -1442,3 +1442,34 @@ fn date_and_time_request_local_calendar_values_from_the_host() {
         [40, 2, 29, 0, 1, 2]
     );
 }
+
+#[test]
+fn integer_limits_apply_to_script_writes_and_input_after_restore() {
+    let program = Program::parse(
+        r#"*define
+intlimit 0,-2,3
+intlimit 1,1,4
+game
+*start
+mov %0,12
+add %0,-20
+btndef ""
+btn 9,0,0,20,20,0,0
+btnwait2 %1
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.number(0), -2);
+    let mut resumed = Vm::new(&program);
+    resumed
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(
+        resumed.run(10, Some(Input::Button(9)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(resumed.number(1), 4);
+}

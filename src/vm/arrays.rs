@@ -148,6 +148,10 @@ impl Vm<'_> {
     pub(super) fn write_number(&mut self, target: NumberTarget, value: i32) {
         match target {
             NumberTarget::Scalar(slot) => {
+                let value = self
+                    .numeric_limits
+                    .get(&slot)
+                    .map_or(value, |&[min, max]| value.clamp(min, max));
                 self.numbers.insert(slot, value);
             }
             NumberTarget::Array { slot, index } => {

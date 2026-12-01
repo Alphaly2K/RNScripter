@@ -183,6 +183,8 @@ pub(super) struct Snapshot {
     loops: Vec<ForLoop>,
     numbers: BTreeMap<u16, i32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    numeric_limits: BTreeMap<u16, [i32; 2]>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     arrays: BTreeMap<u16, NumericArray>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     csv: Option<CsvFile>,
@@ -639,6 +641,7 @@ impl Vm<'_> {
             call_arguments: self.call_arguments.clone(),
             loops: self.loops.clone(),
             numbers,
+            numeric_limits: self.numeric_limits.clone(),
             arrays: self.arrays.clone(),
             csv: self.csv.clone(),
             strings,
@@ -792,6 +795,9 @@ impl Vm<'_> {
         {
             return Err(SaveError::InvalidState("CSV output exceeds its size limit"));
         }
+        if state.numeric_limits.values().any(|[min, max]| min > max) {
+            return Err(SaveError::InvalidState("invalid numeric limits"));
+        }
         if state.arrays.values().any(|array| !array.valid()) {
             return Err(SaveError::InvalidState("invalid numeric array"));
         }
@@ -927,6 +933,7 @@ impl Vm<'_> {
         self.call_arguments = state.call_arguments;
         self.loops = state.loops;
         self.numbers = state.numbers;
+        self.numeric_limits = state.numeric_limits;
         self.arrays = state.arrays;
         self.csv = state.csv;
         self.strings = state.strings;
