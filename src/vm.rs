@@ -423,6 +423,8 @@ pub enum Input {
     SaveSlotExists(bool),
     /// Local month, day, hour, and minute for the slot, if available.
     SaveSlotTime(Option<[u8; 4]>),
+    /// Local calendar year, month, day, hour, minute, and second.
+    LocalClock([i32; 6]),
     /// Zero-based index into the current choice list.
     Choose(usize),
     /// Script button ID, zero for a click outside, or negative one for cancel.
@@ -453,6 +455,8 @@ pub enum Yield<'a> {
     SaveSlotCaption(u16),
     /// Return the slot modification time with `Input::SaveSlotTime`.
     SaveSlotTime(u16),
+    /// Read the host’s local calendar clock and answer with `Input::LocalClock`.
+    LocalClock,
     /// Save or load the requested host slot. Resume with `Input::Advance` after writing or if loading fails.
     SaveSlot {
         slot: u16,
@@ -550,6 +554,10 @@ enum Pause {
         slot: u16,
         write: bool,
         caption: Option<String>,
+    },
+    LocalClock {
+        date: bool,
+        fields: [NumberTarget; 3],
     },
     SaveSlotTime {
         slot: u16,
@@ -903,6 +911,7 @@ impl<'a> Vm<'a> {
                 slot: *slot,
                 write: *write,
             },
+            Some(Pause::LocalClock { .. }) => Yield::LocalClock,
             Some(Pause::SaveSlotTime { slot, .. }) => Yield::SaveSlotTime(*slot),
             Some(Pause::SaveSlotCaption { slot, .. }) => Yield::SaveSlotCaption(*slot),
             Some(Pause::SaveSlotExists { slot, .. }) => Yield::SaveSlotExists(*slot),
@@ -1312,6 +1321,19 @@ impl<'a> Vm<'a> {
                 self.write_number(*destination, i32::from(exists));
             }
 
+            (
+                Some(Pause::LocalClock { date, fields }),
+                Some(Input::LocalClock([year, month, day, hour, minute, second])),
+            ) => {
+                let values = if *date {
+                    [((i64::from(year) - 1900) % 100) as i32, month, day]
+                } else {
+                    [hour, minute, second]
+                };
+                for (field, value) in (*fields).into_iter().zip(values) {
+                    self.write_number(field, value);
+                }
+            }
             (Some(Pause::SaveSlotTime { fields, .. }), Some(Input::SaveSlotTime(time))) => {
                 let fields = *fields;
                 if let Some(time) = time {
@@ -1795,6 +1817,17 @@ impl<'a> Vm<'a> {
                     slot,
                     write: name != "loadgame",
                     caption: args.get(1).map(|arg| self.string_expr(arg)).transpose()?,
+                });
+            }
+            "date" | "time" => {
+                count(&args, 3, 3)?;
+                self.pause = Some(Pause::LocalClock {
+                    date: name == "date",
+                    fields: [
+                        self.number_target(args[0])?,
+                        self.number_target(args[1])?,
+                        self.number_target(args[2])?,
+                    ],
                 });
             }
             "savetime" => {

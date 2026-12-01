@@ -339,6 +339,10 @@ enum SavedPause {
         slot: u16,
         write: bool,
     },
+    LocalClock {
+        date: bool,
+        fields: [NumberTarget; 3],
+    },
     SaveSlotTime {
         slot: u16,
         fields: [NumberTarget; 4],
@@ -435,6 +439,10 @@ impl SavedPause {
             Pause::SaveSlot { slot, write, .. } => Self::SaveSlot {
                 slot: *slot,
                 write: *write,
+            },
+            Pause::LocalClock { date, fields } => Self::LocalClock {
+                date: *date,
+                fields: *fields,
             },
             Pause::SaveSlotTime { slot, fields } => Self::SaveSlotTime {
                 slot: *slot,
@@ -533,6 +541,7 @@ impl SavedPause {
                 write,
                 caption: None,
             },
+            Self::LocalClock { date, fields } => Pause::LocalClock { date, fields },
             Self::SaveSlotTime { slot, fields } => Pause::SaveSlotTime { slot, fields },
             Self::SaveSlotCaption { slot, destination } => {
                 Pause::SaveSlotCaption { slot, destination }
@@ -806,6 +815,10 @@ impl Vm<'_> {
                 return Err(SaveError::InvalidState("invalid save slot request"));
             }
             Some(SavedPause::SaveSlotTime { fields, .. }) => fields.map(Some),
+            Some(SavedPause::LocalClock { fields, .. }) => {
+                let [first, second, third] = fields.map(Some);
+                [first, second, third, None]
+            }
             Some(SavedPause::SaveSlotExists { slot, destination }) => {
                 if *slot == 0 {
                     return Err(SaveError::InvalidState("invalid save slot request"));

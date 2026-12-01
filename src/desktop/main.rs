@@ -4,6 +4,8 @@
 mod assets;
 mod audio;
 mod draw;
+#[path = "../host_clock.rs"]
+mod host_clock;
 #[path = "../host_script.rs"]
 mod host_script;
 mod menu;
@@ -165,6 +167,10 @@ fn run() -> HostResult<()> {
                         Action::ScriptLoad(slot)
                     });
                     State::System
+                }
+                Yield::LocalClock => {
+                    input = Some(host_clock::local_time());
+                    State::Budget
                 }
                 Yield::SaveSlotTime(slot) => {
                     input = Some(Input::SaveSlotTime(saves.slot_time(usize::from(slot))));

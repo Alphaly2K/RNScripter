@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 use rnscripter::{Input, Program, ScriptEncoding, SystemRequest, Vm, Yield};
 
 mod host_assets;
+#[cfg(feature = "desktop")]
+mod host_clock;
 mod host_script;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -94,6 +96,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             Yield::SaveSlot { .. } => {
                 return Err("scripted save slots require the desktop host".into());
+            }
+            Yield::LocalClock => {
+                #[cfg(feature = "desktop")]
+                {
+                    input = Some(host_clock::local_time());
+                    continue;
+                }
+                #[cfg(not(feature = "desktop"))]
+                return Err("local clock support requires the desktop feature".into());
             }
             Yield::SaveSlotTime(_) => {
                 input = Some(Input::SaveSlotTime(None));

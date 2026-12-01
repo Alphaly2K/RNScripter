@@ -1420,3 +1420,25 @@ end
         [0, 29, 23, 49]
     );
 }
+
+#[test]
+fn date_and_time_request_local_calendar_values_from_the_host() {
+    let program = Program::parse("*start\ndate %0,%1,%2\ntime %3,%4,%5\nend\n").unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::LocalClock);
+    let mut resumed = Vm::new(&program);
+    resumed
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    let february = Input::LocalClock([2040, 2, 29, 23, 59, 58]);
+    assert_eq!(
+        resumed.run(10, Some(february), 100).unwrap(),
+        Yield::LocalClock
+    );
+    let march = Input::LocalClock([2040, 3, 1, 0, 1, 2]);
+    assert_eq!(resumed.run(11, Some(march), 100).unwrap(), Yield::End);
+    assert_eq!(
+        (0..6).map(|slot| resumed.number(slot)).collect::<Vec<_>>(),
+        [40, 2, 29, 0, 1, 2]
+    );
+}
