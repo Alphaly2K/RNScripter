@@ -14,6 +14,37 @@ pub enum ButtonKey {
     Right,
     Down,
     Left,
+    PageUp,
+    PageDown,
+    /// ASCII letter, in either case.
+    Letter(u8),
+    /// Decimal digit, from 0 through 9.
+    Digit(u8),
+    Shift,
+    Ctrl,
+    Space,
+}
+
+impl ButtonKey {
+    pub(super) fn event_name(self) -> String {
+        match self {
+            Self::Enter => "RETURN",
+            Self::Tab => "TAB",
+            Self::Function(n) => return format!("F{n}"),
+            Self::Up => "UP",
+            Self::Right => "RIGHT",
+            Self::Down => "DOWN",
+            Self::Left => "LEFT",
+            Self::PageUp => "PAGEUP",
+            Self::PageDown => "PAGEDOWN",
+            Self::Letter(letter) => return char::from(letter.to_ascii_uppercase()).to_string(),
+            Self::Digit(digit) => return digit.to_string(),
+            Self::Shift => "SHIFT",
+            Self::Ctrl => "CTRL",
+            Self::Space => "SPACE",
+        }
+        .to_owned()
+    }
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
@@ -25,6 +56,21 @@ pub(super) struct ButtonKeys {
 }
 
 impl ButtonKeys {
+    pub(super) fn accepts_bexec(self, key: ButtonKey) -> bool {
+        match key {
+            ButtonKey::Enter
+            | ButtonKey::PageUp
+            | ButtonKey::PageDown
+            | ButtonKey::Function(1..=12)
+            | ButtonKey::Digit(0..=9)
+            | ButtonKey::Shift
+            | ButtonKey::Ctrl
+            | ButtonKey::Space => true,
+            ButtonKey::Letter(letter) => letter.is_ascii_alphabetic(),
+            _ => self.result(key).is_some(),
+        }
+    }
+
     pub(super) fn result(self, key: ButtonKey) -> Option<i32> {
         match key {
             ButtonKey::Enter if self.enter => Some(-19),

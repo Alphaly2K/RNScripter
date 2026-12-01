@@ -725,3 +725,153 @@ end
     );
     assert_eq!([vm.number(0), vm.number(1)], [1, 0]);
 }
+
+#[test]
+fn bexec_keeps_buttons_and_restores_the_pending_wait_and_last_event() {
+    let program = Program::parse(
+        r#"*start
+btndef "buttons.bmp"
+btn 7,0,0,20,20,0,0
+dim ?0[0]
+bexec $0,?0[0]
+mov %0,?0[0]
+click
+checkkey %1,"S7"
+checkkey %2,"s7"
+bexec $1,%3
+bexec $2
+btnwait %4
+checkkey %5,"LCLICK"
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    let pending = vm.save_state().unwrap();
+    vm.restore_state(&pending, 100).unwrap();
+    assert!(vm.captures_button_key(ButtonKey::Enter));
+    assert!(vm.set_button_hover(Some(7)));
+    assert_eq!(
+        vm.run(101, Some(Input::ButtonKey(ButtonKey::Enter)), 100)
+            .unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.string(0), "S7");
+    assert_eq!(vm.number(0), 7);
+
+    let after_event = vm.save_state().unwrap();
+    vm.restore_state(&after_event, 200).unwrap();
+    assert_eq!(
+        vm.run(201, Some(Input::Advance), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!([vm.number(1), vm.number(2)], [1, 0]);
+    assert_eq!(vm.scene().buttons[0].id, 7);
+    assert_eq!(
+        vm.run(202, Some(Input::Button(0)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(vm.string(1), "LCLICK");
+    assert_eq!(vm.number(3), -1);
+    let string_only = vm.save_state().unwrap();
+    vm.restore_state(&string_only, 250).unwrap();
+    assert_eq!(
+        vm.run(251, Some(Input::Button(7)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(vm.string(2), "S7");
+    assert!(!vm.captures_button_key(ButtonKey::Enter));
+    assert_eq!(
+        vm.run(252, Some(Input::Button(0)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!([vm.number(4), vm.number(5)], [0, 1]);
+}
+
+#[test]
+fn bexec_captures_named_inputs_without_changing_btnwait_codes() {
+    let program = Program::parse(
+        r#"*start
+bexec $0,%0
+bexec $1,%1
+bexec $2,%2
+bexec $3,%3
+bexec $4,%4
+bexec $5,%5
+bexec $6,%6
+bexec $7,%7
+bexec $8,%8
+bexec $9,%9
+bexec $10,%10
+bexec $11,%11
+btime 5
+bexec $12,%12
+usewheel
+btnwait %13
+checkkey %14,"TIMEOUT"
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert!(vm.captures_middle_click());
+    assert!(!vm.captures_button_key(ButtonKey::Up));
+    assert!(!vm.captures_button_key(ButtonKey::Digit(10)));
+    assert_eq!(
+        vm.run(0, Some(Input::Button(99)), 100).unwrap(),
+        Yield::Button
+    );
+    for (slot, (input, name, value)) in [
+        (Input::ButtonKey(ButtonKey::Enter), "RETURN", -1),
+        (Input::ButtonKey(ButtonKey::Space), "SPACE", -1),
+        (Input::Button(-1), "RCLICK", -1),
+        (Input::MiddleClick, "MCLICK", -1),
+        (Input::Wheel { up: true }, "WHEELUP", -1),
+        (Input::Wheel { up: false }, "WHEELDOWN", -1),
+        (Input::ButtonKey(ButtonKey::PageUp), "PAGEUP", -1),
+        (Input::ButtonKey(ButtonKey::Function(12)), "F12", -1),
+        (Input::ButtonKey(ButtonKey::Letter(b'y')), "Y", -1),
+        (Input::ButtonKey(ButtonKey::Digit(9)), "9", -1),
+        (Input::ButtonKey(ButtonKey::Shift), "SHIFT", -1),
+        (Input::ButtonKey(ButtonKey::Ctrl), "CTRL", 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(vm.run(0, Some(input), 100).unwrap(), Yield::Button);
+        assert_eq!(vm.string(slot as u16), name);
+        assert_eq!(vm.number(slot as u16), value);
+    }
+    assert_eq!(vm.run(5, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.string(12), "TIMEOUT");
+    assert_eq!(vm.number(12), -1);
+    assert!(!vm.captures_middle_click());
+    assert_eq!(
+        vm.run(6, Some(Input::MiddleClick), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(vm.run(10, None, 100).unwrap(), Yield::End);
+    assert_eq!([vm.number(13), vm.number(14)], [-5, 1]);
+}
+
+#[test]
+fn fast_forward_only_completes_the_bexec_wait_automatically() {
+    let program = Program::parse("*start\nbexec $0,%0\nbtnwait %1\nend\n").unwrap();
+    for already_skipping in [false, true] {
+        let mut vm = Vm::new(&program);
+        vm.set_fast_forwarding(already_skipping);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+        assert_eq!(vm.is_bexec_wait(), !already_skipping);
+        assert_eq!(
+            vm.run(1, Some(Input::AdvanceSilently), 100).unwrap(),
+            Yield::Button
+        );
+        assert_eq!(vm.string(0), "SKIP");
+        assert_eq!(vm.number(0), -1);
+        assert!(!vm.is_bexec_wait());
+        assert_eq!(vm.run(2, Some(Input::Button(-1)), 100).unwrap(), Yield::End);
+        assert_eq!(vm.number(1), -1);
+    }
+}

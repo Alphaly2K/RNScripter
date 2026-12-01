@@ -301,6 +301,8 @@ pub(super) struct Snapshot {
     script_elapsed_ms: u64,
     #[serde(default)]
     last_button_wait_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_button_event: Option<String>,
     #[serde(default)]
     return_value: i32,
     #[serde(default)]
@@ -359,7 +361,10 @@ enum SavedPause {
         mode: ChoiceMode,
     },
     Button {
-        slot: NumberTarget,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot: Option<NumberTarget>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        event_slot: Option<u16>,
         preserve: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remaining_ms: Option<u64>,
@@ -456,7 +461,14 @@ impl SavedPause {
                 mode: ChoiceMode::Number(target),
                 ..
             } => [Some(*target), None, None, None],
-            SavedPause::Button { slot, .. } => [Some(*slot), None, None, None],
+            SavedPause::Button {
+                slot: None,
+                event_slot: None,
+                ..
+            } => {
+                return Err(SaveError::InvalidState("button wait has no destination"));
+            }
+            SavedPause::Button { slot, .. } => [*slot, None, None, None],
             SavedPause::FileExists { destination, .. }
             | SavedPause::CheckKey { destination, .. }
             | SavedPause::Confirm { destination, .. } => [Some(*destination), None, None, None],
@@ -543,6 +555,7 @@ impl SavedPause {
             },
             Pause::Button {
                 slot,
+                event_slot,
                 preserve,
                 deadline_ms,
                 started_ms,
@@ -552,6 +565,7 @@ impl SavedPause {
                 voice_started,
             } => Self::Button {
                 slot: *slot,
+                event_slot: *event_slot,
                 preserve: *preserve,
                 text_wait: *text_wait,
                 remaining_ms: deadline_ms.map(|deadline| deadline.saturating_sub(now_ms)),
@@ -665,6 +679,7 @@ impl SavedPause {
             },
             Self::Button {
                 slot,
+                event_slot,
                 preserve,
                 remaining_ms,
                 elapsed_ms,
@@ -674,6 +689,7 @@ impl SavedPause {
                 voice_started,
             } => Pause::Button {
                 slot,
+                event_slot,
                 preserve,
                 text_wait,
                 deadline_ms: remaining_ms.map(|remaining| now_ms.saturating_add(remaining)),
@@ -879,6 +895,7 @@ impl Vm<'_> {
             looping_audio: self.looping_audio.clone(),
             script_elapsed_ms: self.script_elapsed_ms(now_ms),
             last_button_wait_ms: self.last_button_wait_ms,
+            last_button_event: self.last_button_event.clone(),
             return_value: self.return_value,
             random_state: self.random_state,
             pause: self
@@ -1203,6 +1220,7 @@ impl Vm<'_> {
         self.script_timer_origin_ms =
             Some(i128::from(now_ms) - i128::from(state.script_elapsed_ms));
         self.last_button_wait_ms = state.last_button_wait_ms;
+        self.last_button_event = state.last_button_event;
         self.return_value = state.return_value;
         self.random_state = state.random_state;
         self.pause = state.pause.map(|pause| pause.restore(now_ms));

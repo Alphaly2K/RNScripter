@@ -466,6 +466,8 @@ pub enum Input {
     Button(i32),
     /// A key captured for this wait by a script input command.
     ButtonKey(ButtonKey),
+    /// Middle mouse button during a button wait that captures it.
+    MiddleClick,
     /// Vertical mouse wheel direction during a button wait.
     Wheel {
         up: bool,
@@ -570,7 +572,8 @@ enum Pause {
         mode: ChoiceMode,
     },
     Button {
-        slot: NumberTarget,
+        slot: Option<NumberTarget>,
+        event_slot: Option<u16>,
         preserve: bool,
         deadline_ms: Option<u64>,
         started_ms: i128,
@@ -809,6 +812,7 @@ pub struct Vm<'a> {
     return_value: i32,
     script_timer_origin_ms: Option<i128>,
     last_button_wait_ms: u64,
+    last_button_event: Option<String>,
     pause: Option<Pause>,
     fault: Option<VmError>,
 }
@@ -948,6 +952,7 @@ impl<'a> Vm<'a> {
             return_value: 0,
             script_timer_origin_ms: None,
             last_button_wait_ms: 0,
+            last_button_event: None,
             pause: None,
             fault: None,
         }
@@ -1534,9 +1539,32 @@ impl<'a> Vm<'a> {
         matches!(self.pause, Some(Pause::Button { .. })) && self.button_on_press
     }
 
+    /// Whether the current button wait accepts a named event instead of a numeric code.
+    pub fn is_bexec_wait(&self) -> bool {
+        matches!(
+            self.pause,
+            Some(Pause::Button {
+                event_slot: Some(_),
+                ..
+            })
+        )
+    }
+
     /// Whether this key should be routed to the current button wait.
     pub fn captures_button_key(&self, key: ButtonKey) -> bool {
-        matches!(self.pause, Some(Pause::Button { .. })) && self.button_keys.result(key).is_some()
+        match self.pause {
+            Some(Pause::Button {
+                event_slot: Some(_),
+                ..
+            }) => self.button_keys.accepts_bexec(key),
+            Some(Pause::Button { .. }) => self.button_keys.result(key).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Whether to route a middle click to the current button wait.
+    pub fn captures_middle_click(&self) -> bool {
+        self.is_bexec_wait()
     }
 
     /// Button IDs that should complete the current wait when the pointer moves over them.
@@ -1851,6 +1879,7 @@ impl<'a> Vm<'a> {
             (
                 Some(Pause::Button {
                     slot,
+                    event_slot,
                     preserve,
                     started_ms,
                     timeout_advances_text,
@@ -1859,30 +1888,48 @@ impl<'a> Vm<'a> {
                 }),
                 _,
             ) => {
-                let (slot, preserve) = (*slot, *preserve);
-                let id = if deadline_reached {
-                    if *timeout_advances_text {
+                let (slot, event_slot, preserve) = (*slot, *event_slot, *preserve);
+                let bexec = event_slot.is_some();
+                let skipping = bexec
+                    && input == Some(Input::Advance)
+                    && (self.fast_forwarding || silent_advance);
+                let (id, event) = if skipping {
+                    (-1, "SKIP".to_owned())
+                } else if deadline_reached {
+                    let id = if *timeout_advances_text {
                         0
                     } else if self.button_wheel_enabled {
                         -5
                     } else {
                         -2
-                    }
+                    };
+                    (id, "TIMEOUT".to_owned())
                 } else {
                     match input {
-                        Some(Input::Button(id @ -1..)) => id,
-                        Some(Input::ButtonKey(key)) => {
-                            let Some(id) = self.button_keys.result(key) else {
-                                return;
-                            };
-                            id
-                        }
-                        Some(Input::Advance) if *text_wait => 0,
-                        Some(Input::Wheel { up }) if self.button_wheel_enabled => {
-                            if up {
-                                -2
+                        Some(Input::Button(id @ 1..)) => (id, format!("S{id}")),
+                        Some(Input::Button(0)) => (if bexec { -1 } else { 0 }, "LCLICK".to_owned()),
+                        Some(Input::Button(-1)) => (-1, "RCLICK".to_owned()),
+                        Some(Input::MiddleClick) if bexec => (-1, "MCLICK".to_owned()),
+                        Some(Input::ButtonKey(key)) if self.captures_button_key(key) => {
+                            if let Some(id) = self.button_keys.result(key) {
+                                (id, key.event_name())
+                            } else if key == ButtonKey::Enter
+                                && let Some(id) = self.hovered_button
+                            {
+                                (id, format!("S{id}"))
                             } else {
-                                -3
+                                (
+                                    if key == ButtonKey::Ctrl { 0 } else { -1 },
+                                    key.event_name(),
+                                )
+                            }
+                        }
+                        Some(Input::Advance) if *text_wait => (0, "RETURN".to_owned()),
+                        Some(Input::Wheel { up }) if bexec || self.button_wheel_enabled => {
+                            if up {
+                                (-2, "WHEELUP".to_owned())
+                            } else {
+                                (-3, "WHEELDOWN".to_owned())
                             }
                         }
                         _ => return,
@@ -1934,7 +1981,13 @@ impl<'a> Vm<'a> {
                 self.scene.buttons.clear();
                 self.scene.sprite_buttons.clear();
                 self.scene.choice_buttons.clear();
-                self.write_number(slot, id);
+                if let Some(slot) = slot {
+                    self.write_number(slot, if bexec { id.max(-1) } else { id });
+                }
+                if let Some(slot) = event_slot {
+                    self.strings.insert(slot, event.clone());
+                }
+                self.last_button_event = Some(event);
             }
             (
                 Some(Pause::Timer {
@@ -2092,6 +2145,7 @@ impl<'a> Vm<'a> {
         self.button_on_press = false;
         self.button_keys = ButtonKeys::default();
         self.last_button_wait_ms = 0;
+        self.last_button_event = None;
         self.return_value = 0;
         self.dialogue_log.clear();
         self.lookback_flush_pending = true;
@@ -2234,10 +2288,13 @@ impl<'a> Vm<'a> {
             "csvclose" => self.csv_close(&args)?,
             "checkkey" => {
                 count(&args, 2, 2)?;
-                self.pause = Some(Pause::CheckKey {
-                    destination: self.number_target(args[0])?,
-                    name: self.string_expr(args[1])?,
-                });
+                let destination = self.number_target(args[0])?;
+                let name = self.string_expr(args[1])?;
+                if let Some(event) = &self.last_button_event {
+                    self.write_number(destination, i32::from(event == &name));
+                } else {
+                    self.pause = Some(Pause::CheckKey { destination, name });
+                }
             }
             "fileexist" => {
                 count(&args, 2, 2)?;
@@ -3085,9 +3142,17 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.scene.text_buttons.highlight(None);
             }
-            "btnwait" | "btnwait2" | "selectbtnwait" | "textbtnwait" => {
-                count(&args, 1, 1)?;
-                let slot = self.number_target(args[0])?;
+            "btnwait" | "btnwait2" | "selectbtnwait" | "textbtnwait" | "bexec" => {
+                let (slot, event_slot) = if name == "bexec" {
+                    count(&args, 1, 2)?;
+                    (
+                        args.get(1).map(|arg| self.number_target(arg)).transpose()?,
+                        Some(self.slot(args[0], '$')?),
+                    )
+                } else {
+                    count(&args, 1, 1)?;
+                    (Some(self.number_target(args[0])?), None)
+                };
                 if matches!(name, "btnwait" | "btnwait2") && !self.keep_text_during_buttons {
                     self.scene.text_window_visible = false;
                 }
@@ -3116,6 +3181,7 @@ impl<'a> Vm<'a> {
                     self.button_timeout_ms.is_some() && self.button_timeout_waits_for_voice;
                 self.pause = Some(Pause::Button {
                     slot,
+                    event_slot,
                     wait_for_voice,
                     voice_started: wait_for_voice && self.voice_playing,
                     preserve: !matches!(name, "btnwait" | "textbtnwait"),
@@ -3127,6 +3193,9 @@ impl<'a> Vm<'a> {
                         .map(|delay| now_ms.saturating_add(u64::from(delay)))
                         .or(automatic),
                 });
+                if event_slot.is_some() && self.fast_forwarding {
+                    self.resume(now_ms, Some(Input::AdvanceSilently));
+                }
             }
             "setwindow2" => {
                 count(&args, 1, 1)?;
