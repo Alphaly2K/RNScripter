@@ -33,6 +33,66 @@ fn crossing_matches_both_reference_routes() {
 }
 
 #[test]
+fn dialogue_timing_preserves_prefix_and_wait_after_restore() {
+    let program = Program::parse(
+        r#"*define
+defaultspeed 20,20,20
+game
+*start
+!s0
+あい!w40 う!d50 え!sd おか@
+`!w100 and !sd remain literal\
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 40 });
+    assert_eq!(vm.scene().visible_text(), "あい");
+    assert_eq!(
+        vm.run(10, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 40 }
+    );
+
+    let saved = vm.save_state_at(15).unwrap();
+    vm.restore_state(&saved, 100).unwrap();
+    assert_eq!(
+        vm.run(124, None, 100).unwrap(),
+        Yield::Timer { until_ms: 125 }
+    );
+    assert_eq!(vm.scene().visible_text(), "あい");
+    assert_eq!(
+        vm.run(125, None, 100).unwrap(),
+        Yield::Timer { until_ms: 175 }
+    );
+    assert_eq!(vm.scene().visible_text(), "あいう");
+    assert_eq!(
+        vm.run(130, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 150 }
+    );
+    assert_eq!(vm.scene().visible_text(), "あいうえお");
+    assert_eq!(
+        vm.run(150, None, 100).unwrap(),
+        Yield::Timer { until_ms: 170 }
+    );
+    assert_eq!(vm.scene().visible_text(), "あいうえおか");
+    assert_eq!(vm.run(170, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(
+        vm.run(170, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 190 }
+    );
+    assert_eq!(
+        vm.run(170, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(
+        vm.scene()
+            .visible_text()
+            .ends_with("!w100 and !sd remain literal")
+    );
+}
+
+#[test]
 fn publishing_an_effect_yields_a_frame_and_keeps_script_waits_distinct() {
     let program = Program::parse(
         r#"*define

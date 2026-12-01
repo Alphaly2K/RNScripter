@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
 use super::*;
-use crate::script::text_button_prefix;
+use crate::script::{DialogueTiming, dialogue_timing_prefix, text_button_prefix};
+
+enum TextBreak<'a> {
+    Click(&'a str),
+    Timing(DialogueTiming, &'a str, &'a str),
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct ClickText {
@@ -36,7 +41,7 @@ impl ClickText {
         ruby: bool,
         explicit_wait: bool,
         legacy_waits: bool,
-    ) -> (String, Option<&'a str>) {
+    ) -> (String, Option<TextBreak<'a>>) {
         let mut head = String::new();
         while let Some(ch) = text.chars().next() {
             let original = text;
@@ -53,6 +58,11 @@ impl ClickText {
             {
                 head.push_str(&original[..original.len() - tail.len()]);
                 text = tail;
+            } else if !literal
+                && ch == '!'
+                && let Some((timing, tail)) = dialogue_timing_prefix(original)
+            {
+                return (head, Some(TextBreak::Timing(timing, original, tail)));
             } else if ch == '_'
                 && let Some(escaped) = text.chars().next()
                 && self.punctuation.contains(escaped)
@@ -69,11 +79,11 @@ impl ClickText {
                 {
                     return (
                         head,
-                        Some(if literal {
+                        Some(TextBreak::Click(if literal {
                             text.trim_start_matches('\t')
                         } else {
                             text.trim_start_matches([' ', '\t'])
-                        }),
+                        })),
                     );
                 }
             }
@@ -116,6 +126,7 @@ impl Vm<'_> {
         literal: bool,
         deferred: Option<DeferredClickText>,
         linepage_wait: Option<TextWait>,
+        now_ms: u64,
     ) -> Exec<TextWait> {
         let deferred = match deferred {
             Some(text) if text.puttext => return Ok(self.append_puttext(&text.expanded)),
@@ -127,6 +138,7 @@ impl Vm<'_> {
             None => (String::new(), Cow::Borrowed(text)),
         };
         let mut raw = raw.as_ref();
+        let start = self.scene.text.len();
         loop {
             let explicit_wait = raw.is_empty() && matches!(wait, TextWait::Click | TextWait::Page);
             let (head, tail) = self.click_text.split(
@@ -137,8 +149,38 @@ impl Vm<'_> {
                 self.program.legacy_waits,
             );
             self.append_text(&head, literal);
-            if let Some(tail) = tail {
-                // A click or a text hook returns to the same text operation.
+            let resume = match tail {
+                Some(TextBreak::Click(tail)) => Some((
+                    tail,
+                    self.click_text_wait_at(self.scene.last_dialogue_origin()),
+                )),
+                Some(TextBreak::Timing(timing, original, tail)) => {
+                    if self.scene.text.len() != start {
+                        Some((original, TextWait::Continue))
+                    } else {
+                        match timing {
+                            DialogueTiming::Speed(delay) => self.text_delay_ms = Some(delay),
+                            DialogueTiming::Wait { millis, skippable }
+                                if millis > 0 && !self.fast_forwarding =>
+                            {
+                                self.pause = Some(Pause::Timer {
+                                    until_ms: now_ms.saturating_add(u64::from(millis)),
+                                    skippable,
+                                });
+                            }
+                            DialogueTiming::Wait { .. } => {}
+                        }
+                        if self.pause.is_some() {
+                            Some((tail, TextWait::Continue))
+                        } else {
+                            expanded = tail.to_owned();
+                            continue;
+                        }
+                    }
+                }
+                None => None,
+            };
+            if let Some((tail, wait)) = resume {
                 self.pc -= 1;
                 self.deferred_click_text.insert(
                     self.calls.len(),
@@ -151,7 +193,7 @@ impl Vm<'_> {
                         puttext: false,
                     },
                 );
-                return Ok(self.click_text_wait_at(self.scene.last_dialogue_origin()));
+                return Ok(wait);
             }
             if raw.is_empty() {
                 return Ok(wait);
@@ -181,7 +223,7 @@ impl Vm<'_> {
             self.program.legacy_waits,
         );
         self.append_text(&head, true);
-        let (wait, remaining) = if let Some(tail) = unfinished {
+        let (wait, remaining) = if let Some(TextBreak::Click(tail)) = unfinished {
             (
                 self.click_text_wait_at(self.scene.last_dialogue_origin()),
                 Some(&text[part.len() - tail.len()..]),

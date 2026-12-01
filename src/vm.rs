@@ -46,7 +46,8 @@ use std::sync::Arc;
 use crate::image::{ImageSpec, ImageTransparency, TextImageSpec};
 use crate::script::{
     Op, Program, ScriptEncoding, TextWait, command, dialogue_assignment_prefix,
-    dialogue_tag_prefix, dialogue_variable_length, explicit_wait_escape, ruby_prefix,
+    dialogue_tag_prefix, dialogue_timing_prefix, dialogue_variable_length, explicit_wait_escape,
+    ruby_prefix,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1202,7 +1203,7 @@ impl<'a> Vm<'a> {
                             .is_some_and(|deferred| deferred.address == self.pc - 1)
                         {
                             let deferred = self.deferred_click_text.remove(&depth);
-                            self.show_text("", *wait, *literal, deferred, now_ms)
+                            self.show_text(text, *wait, *literal, deferred, now_ms)
                         } else if let Some(target) = self.pretext_hook
                             && *starts_line
                             && !self.dialogue_continued
@@ -1381,11 +1382,19 @@ impl<'a> Vm<'a> {
             return Ok(());
         }
         let start = self.scene.text.len();
+        let controls_only = !literal && {
+            let mut remaining = text;
+            while let Some((_, tail)) = dialogue_timing_prefix(remaining) {
+                remaining = tail;
+            }
+            !text.is_empty() && remaining.is_empty()
+        };
         let linepage_wait = deferred
             .as_ref()
             .and_then(|text| text.linepage_wait)
             .or_else(|| {
                 if self.linepage
+                    && !controls_only
                     && wait == TextWait::None
                     && (!text.is_empty() || deferred.is_some())
                 {
@@ -1399,8 +1408,11 @@ impl<'a> Vm<'a> {
                 }
             });
         let wait = linepage_wait.unwrap_or(wait);
-        let wait = if !self.click_text.is_empty() || deferred.is_some() {
-            self.append_click_text(text, wait, literal, deferred, linepage_wait)?
+        let wait = if !self.click_text.is_empty()
+            || deferred.is_some()
+            || (!literal && text.contains(['!', '$']))
+        {
+            self.append_click_text(text, wait, literal, deferred, linepage_wait, now_ms)?
         } else {
             if literal {
                 self.append_text(text, true);
@@ -1414,7 +1426,16 @@ impl<'a> Vm<'a> {
         {
             self.defer_line_break();
         }
-        self.dialogue_continued = wait == TextWait::Continue;
+        let wait = if controls_only
+            && wait == TextWait::None
+            && (self.scene.text.is_empty() || self.scene.text.ends_with('\n'))
+        {
+            self.dialogue_continued = false;
+            TextWait::Continue
+        } else {
+            self.dialogue_continued = wait == TextWait::Continue;
+            wait
+        };
         let end = self.scene.text.len();
         let source = &self.scene.text[start..end];
         let mut cursor = start;

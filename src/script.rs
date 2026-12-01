@@ -222,6 +222,7 @@ impl Program {
                         if !c.is_ascii()
                             || c.is_ascii_digit()
                             || matches!(c, '@' | '\\' | '%' | '$')
+                            || dialogue_timing_prefix(rest).is_some()
                             || (wait_escapes && explicit_wait_escape(rest))
                             || (c == '[' && dialogue_tag_prefix(rest, wide_tags).is_some())
                             || (c == '(' && ruby_prefix(rest).is_some())
@@ -419,6 +420,37 @@ pub(crate) fn dialogue_tag_prefix(text: &str, wide_tags: bool) -> Option<(&str, 
     } else {
         None
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DialogueTiming {
+    Speed(i32),
+    Wait { millis: u32, skippable: bool },
+}
+
+pub(crate) fn dialogue_timing_prefix(text: &str) -> Option<(DialogueTiming, &str)> {
+    if let Some(tail) = text.strip_prefix("!sd") {
+        return Some((
+            DialogueTiming::Speed(-1),
+            tail.trim_start_matches([' ', '\t']),
+        ));
+    }
+    let kind = *text.as_bytes().get(1)?;
+    if !text.starts_with('!') || !matches!(kind, b's' | b'w' | b'd') {
+        return None;
+    }
+    let amount = &text[2..];
+    let digits = amount.bytes().take_while(u8::is_ascii_digit).count();
+    let millis = amount[..digits].parse::<i32>().ok()?;
+    let timing = if kind == b's' {
+        DialogueTiming::Speed(millis)
+    } else {
+        DialogueTiming::Wait {
+            millis: millis as u32,
+            skippable: kind == b'd',
+        }
+    };
+    Some((timing, amount[digits..].trim_start_matches([' ', '\t'])))
 }
 
 pub(crate) fn explicit_wait_escape(text: &str) -> bool {
