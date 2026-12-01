@@ -22,7 +22,7 @@ use sdl2::render::BlendMode;
 
 use assets::{GameFiles, HostResult};
 use audio::Playback;
-use draw::{ChoiceLayout, Draw};
+use draw::{ButtonHit, ChoiceLayout, Draw};
 use menu::{Action, Menu};
 use saves::Saves;
 use transition::Transitions;
@@ -205,19 +205,21 @@ fn run() -> HostResult<()> {
             .map(|menu| ChoiceLayout::menu(size, menu.labels.len(), menu.body.is_some()));
         if dirty || transitions.is_active() {
             transitions.render(&mut canvas, now, dirty, |canvas| {
-                draw.scene(canvas, scene, hide_text)?;
+                let hover = match (&current, pointer) {
+                    (State::Button, Some((x, y))) if menu.is_none() => {
+                        draw.hit_button(scene, x, y)?
+                    }
+                    _ => None,
+                };
+                draw.scene(canvas, scene, hide_text, hover)?;
                 if let (State::Choice(options), Some(layout)) = (&current, &choices) {
                     draw.choices(canvas, layout, options, selected)?;
                 }
-                let hover = match (&current, pointer) {
-                    (State::Button, Some((x, y))) => scene
-                        .buttons
-                        .iter()
-                        .find(|button| button.contains(x, y))
-                        .copied(),
+                let atlas_hover = match hover {
+                    Some(ButtonHit::Atlas(button)) => Some(button),
                     _ => None,
                 };
-                if let Some(button) = hover.or(scene.selected_button) {
+                if let Some(button) = atlas_hover.or(scene.selected_button) {
                     draw.button(canvas, scene, button)?;
                 }
                 Ok(())
@@ -340,11 +342,7 @@ fn run() -> HostResult<()> {
                             .and_then(|layout| layout.hit(x, y))
                             .map(Input::Choose),
                         State::Button => Some(Input::Button(
-                            scene
-                                .buttons
-                                .iter()
-                                .find(|button| button.contains(x, y))
-                                .map_or(0, |button| button.id),
+                            draw.hit_button(scene, x, y)?.map_or(0, ButtonHit::id),
                         )),
                         State::Advance | State::Timer(_) => Some(Input::Advance),
                         State::Budget | State::System | State::End => None,
@@ -405,10 +403,10 @@ fn run() -> HostResult<()> {
                         input = Some(Input::Choose(selected))
                     }
                     (State::Button, Keycode::Return | Keycode::Space) => {
-                        if let Some(button) = pointer.and_then(|(x, y)| {
-                            scene.buttons.iter().find(|button| button.contains(x, y))
-                        }) {
-                            input = Some(Input::Button(button.id));
+                        if let Some((x, y)) = pointer
+                            && let Some(button) = draw.hit_button(scene, x, y)?
+                        {
+                            input = Some(Input::Button(button.id()));
                         }
                     }
                     (State::Advance | State::Timer(_), Keycode::Return | Keycode::Space) => {

@@ -89,6 +89,13 @@ impl Button {
     }
 }
 
+/// An ordinary sprite used as a button. The host resolves its image dimensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpriteButton {
+    pub id: i32,
+    pub sprite_slot: u16,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShakeAxis {
     Horizontal,
@@ -122,6 +129,8 @@ pub struct Scene {
     pub button_atlas: Option<String>,
     /// Buttons currently available for hit testing. Paint the atlas slice on hover.
     pub buttons: Vec<Button>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sprite_buttons: Vec<SpriteButton>,
     /// Atlas slice retained by `btnwait` after a button is selected.
     pub selected_button: Option<Button>,
 }
@@ -142,6 +151,7 @@ impl Default for Scene {
             shake: None,
             button_atlas: None,
             buttons: Vec::new(),
+            sprite_buttons: Vec::new(),
             selected_button: None,
         }
     }
@@ -290,6 +300,7 @@ pub struct Vm<'a> {
     staged_extended_sprites: BTreeMap<u16, Sprite>,
     staged_standing: BTreeMap<StandingPosition, String>,
     buttons: Vec<Button>,
+    sprite_buttons: Vec<SpriteButton>,
     effects: BTreeMap<u16, Effect>,
     title: Option<String>,
     archive_enabled: bool,
@@ -328,6 +339,7 @@ impl<'a> Vm<'a> {
             staged_extended_sprites: BTreeMap::new(),
             staged_standing: BTreeMap::new(),
             buttons: Vec::new(),
+            sprite_buttons: Vec::new(),
             effects: BTreeMap::new(),
             title: None,
             archive_enabled: false,
@@ -497,22 +509,38 @@ impl<'a> Vm<'a> {
                 self.clear_text();
             }
             (Some(Pause::Button { slot, preserve }), Some(Input::Button(id))) => {
-                let selected = match id {
-                    -1 | 0 => None,
-                    1.. => {
-                        let Some(button) = self.buttons.iter().find(|button| button.id == id)
-                        else {
-                            return;
-                        };
-                        Some(*button)
+                let sprite = self
+                    .scene
+                    .sprite_buttons
+                    .iter()
+                    .find(|button| button.id == id);
+                let atlas = self
+                    .scene
+                    .buttons
+                    .iter()
+                    .find(|button| button.id == id)
+                    .copied();
+                if id < -1 || (id > 0 && atlas.is_none() && sprite.is_none()) {
+                    return;
+                }
+                if let Some(button) = sprite {
+                    let slot = button.sprite_slot;
+                    if let Some(sprite) = self.staged_sprites.get_mut(&slot) {
+                        let cell = ImageSpec::parse(&sprite.image, ImageTransparency::KeyTopLeft)
+                            .map_or(0, |spec| 1.min(spec.cells - 1));
+                        sprite.cell = cell;
+                        if let Some(sprite) = self.scene.sprites.get_mut(&slot) {
+                            sprite.cell = cell;
+                        }
                     }
-                    _ => return,
-                };
-                if selected.is_some() && !preserve {
+                }
+                if id > 0 && !preserve {
                     self.buttons.clear();
-                    self.scene.selected_button = selected;
+                    self.sprite_buttons.clear();
+                    self.scene.selected_button = atlas;
                 }
                 self.scene.buttons.clear();
+                self.scene.sprite_buttons.clear();
                 self.numbers.insert(*slot, id);
             }
             (
@@ -562,6 +590,7 @@ impl<'a> Vm<'a> {
         self.staged_extended_sprites.clear();
         self.staged_standing.clear();
         self.buttons.clear();
+        self.sprite_buttons.clear();
         self.lookback_flush_pending = true;
         self.audio.clear();
         self.queue_audio(AudioEvent::StopAll);
@@ -754,7 +783,9 @@ impl<'a> Vm<'a> {
                     self.scene.button_atlas = (!path.is_empty()).then_some(path);
                 }
                 self.buttons.clear();
+                self.sprite_buttons.clear();
                 self.scene.buttons.clear();
+                self.scene.sprite_buttons.clear();
                 self.scene.selected_button = None;
             }
             "btn" => {
@@ -772,9 +803,33 @@ impl<'a> Vm<'a> {
                 }
                 self.buttons.push(Button { id, rect, source });
             }
+            "spbtn" | "cellcheckspbtn" => {
+                count(&args, 2, 2)?;
+                let sprite_slot = self.number_expr(args[0])?;
+                let id = self.number_expr(args[1])?;
+                let Ok(sprite_slot) = u16::try_from(sprite_slot) else {
+                    return Ok(());
+                };
+                if id > 0
+                    && let Some(sprite) = self.staged_sprites.get(&sprite_slot)
+                {
+                    let spec = ImageSpec::parse(&sprite.image, ImageTransparency::KeyTopLeft)?;
+                    if spec.cells > 1 || name == "spbtn" {
+                        self.sprite_buttons.push(SpriteButton { id, sprite_slot });
+                    }
+                }
+            }
             "btnwait" | "btnwait2" => {
                 count(&args, 1, 1)?;
                 let slot = self.slot(args[0], '%')?;
+                self.scene.sprite_buttons.clear();
+                for &button in &self.sprite_buttons {
+                    if let Some(sprite) = self.staged_sprites.get_mut(&button.sprite_slot) {
+                        sprite.visible = true;
+                        sprite.cell = 0;
+                        self.scene.sprite_buttons.push(button);
+                    }
+                }
                 self.publish(self.effect(&["1"])?, now_ms);
                 self.scene.buttons.clone_from(&self.buttons);
                 self.scene.selected_button = None;

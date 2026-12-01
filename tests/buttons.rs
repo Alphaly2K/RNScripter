@@ -71,3 +71,67 @@ end
     assert_eq!(vm.scene().button_atlas, None);
     assert_eq!(vm.run(0, Some(Input::Button(0)), 100).unwrap(), Yield::End);
 }
+
+#[test]
+fn sprite_buttons_keep_their_cells_and_wait_rules_after_restore() {
+    let program = Program::parse(
+        r#"*start
+lsph 4,":c/2;choice.bmp",30,40
+lsph 5,":c;single.bmp",90,40
+cellcheckspbtn 5,12
+cellcheckspbtn 4,9
+spbtn 5,10
+btnwait2 %0
+btnwait %0
+click
+btnwait %0
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert!(vm.scene().sprites[&4].visible);
+    assert_eq!(vm.scene().sprites[&4].cell, 0);
+    assert_eq!(
+        vm.scene()
+            .sprite_buttons
+            .iter()
+            .map(|button| button.id)
+            .collect::<Vec<_>>(),
+        [9, 10]
+    );
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 0)
+        .unwrap();
+    assert_eq!(
+        restored.run(0, Some(Input::Button(12)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(restored.number(0), 0);
+    assert_eq!(
+        restored.run(0, Some(Input::Button(9)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(restored.number(0), 9);
+    assert_eq!(restored.scene().sprites[&4].cell, 0);
+    assert_eq!(
+        restored.run(0, Some(Input::Button(9)), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().sprites[&4].cell, 1);
+    assert!(restored.scene().sprite_buttons.is_empty());
+    assert_eq!(
+        restored.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(
+        restored.run(0, Some(Input::Button(9)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(
+        restored.run(0, Some(Input::Button(0)), 100).unwrap(),
+        Yield::End
+    );
+}
