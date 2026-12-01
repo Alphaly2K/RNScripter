@@ -105,6 +105,9 @@ fn run() -> HostResult<()> {
     if let Err(error) = saves.restore_label_log(&mut vm) {
         eprintln!("Could not load the label log: {error}");
     }
+    if let Err(error) = saves.restore_file_log(&mut vm) {
+        eprintln!("Could not load the file log: {error}");
+    }
     let mut menu: Option<Menu> = None;
     let mut menu_sound = None;
     let mut wave_volume = 100u8;
@@ -168,7 +171,10 @@ fn run() -> HostResult<()> {
                 Yield::Button => State::Button,
                 Yield::Timer { until_ms } => State::Timer(until_ms),
                 Yield::Budget => State::Budget,
-                request @ (Yield::FileExists(_) | Yield::ReadCsv(_) | Yield::WriteCsv { .. }) => {
+                request @ (Yield::FileExists(_)
+                | Yield::ImageAccess(_)
+                | Yield::ReadCsv(_)
+                | Yield::WriteCsv { .. }) => {
                     asset_request = assets::AssetRequest::from_yield(request);
                     State::Budget
                 }
@@ -289,6 +295,9 @@ fn run() -> HostResult<()> {
             if let Err(error) = saves.persist_label_log(&vm) {
                 eprintln!("Could not store the label log: {error}");
             }
+            if let Err(error) = saves.persist_file_log(&vm) {
+                eprintln!("Could not store the file log: {error}");
+            }
             if matches!(current, State::End) {
                 return Ok(());
             }
@@ -330,7 +339,7 @@ fn run() -> HostResult<()> {
                 vm.menu_window_style(),
             )
         });
-        if dirty || transitions.is_active() {
+        if (dirty || transitions.is_active()) && !matches!(input, Some(Input::ImageAccessed(_))) {
             transitions.render(&mut canvas, now, dirty, |canvas| {
                 draw.scene(canvas, scene, hide_text)?;
                 if let (State::Choice(options), Some(layout)) = (&current, &choices) {

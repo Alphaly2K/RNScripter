@@ -14,6 +14,7 @@ pub type HostResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 pub enum AssetRequest {
     Exists(String),
+    Image(String),
     ReadCsv(String),
     WriteCsv { path: String, bytes: Vec<u8> },
 }
@@ -22,6 +23,7 @@ impl AssetRequest {
     pub fn from_yield(request: Yield<'_>) -> Option<Self> {
         match request {
             Yield::FileExists(path) => Some(Self::Exists(path.to_owned())),
+            Yield::ImageAccess(path) => Some(Self::Image(path.to_owned())),
             Yield::ReadCsv(path) => Some(Self::ReadCsv(path.to_owned())),
             Yield::WriteCsv { path, bytes } => Some(Self::WriteCsv {
                 path: path.to_owned(),
@@ -142,6 +144,9 @@ impl Assets<'_> {
     pub fn complete(&self, request: AssetRequest, vm: &mut Vm<'_>) -> HostResult<Option<Input>> {
         match request {
             AssetRequest::Exists(path) => Ok(Some(Input::FileExists(self.exists(&path)?))),
+            AssetRequest::Image(path) => Ok(Some(Input::ImageAccessed(
+                self.read(&path).is_ok_and(|bytes| !bytes.is_empty()),
+            ))),
             AssetRequest::ReadCsv(path) => {
                 vm.provide_csv(&self.read(&path)?)?;
                 Ok(None)

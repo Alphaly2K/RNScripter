@@ -13,11 +13,13 @@ use crate::assets::{HostResult, write_atomic};
 
 const GLOBALS: &str = "globals.rns";
 const LABEL_LOG: &str = "labels.rns";
+const FILE_LOG: &str = "files.rns";
 
 pub struct Saves {
     directory: PathBuf,
     last_globals: Vec<u8>,
     last_label_count: usize,
+    last_image_count: usize,
 }
 
 impl Saves {
@@ -35,6 +37,7 @@ impl Saves {
             directory,
             last_globals: Vec::new(),
             last_label_count: 0,
+            last_image_count: 0,
         })
     }
 
@@ -115,6 +118,25 @@ impl Saves {
         if count != self.last_label_count {
             self.write(LABEL_LOG, &vm.save_label_log()?)?;
             self.last_label_count = count;
+        }
+        Ok(())
+    }
+
+    pub fn restore_file_log(&mut self, vm: &mut Vm<'_>) -> HostResult<()> {
+        match self.read(FILE_LOG) {
+            Ok(data) => vm.restore_file_log(&data)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.last_image_count = vm.accessed_image_count();
+        Ok(())
+    }
+
+    pub fn persist_file_log(&mut self, vm: &Vm<'_>) -> HostResult<()> {
+        let count = vm.accessed_image_count();
+        if count != self.last_image_count {
+            self.write(FILE_LOG, &vm.save_file_log()?)?;
+            self.last_image_count = count;
         }
         Ok(())
     }

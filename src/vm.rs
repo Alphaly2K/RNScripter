@@ -33,7 +33,7 @@ use text_layout::{LineBreakRules, RubySpan, RubyStyle};
 use translation::{TranslationSpan, Translator, translate};
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::error::Error;
 use std::fmt;
 
@@ -443,6 +443,8 @@ pub enum Input {
     /// A right click during a left-or-right-click wait.
     RightClick,
     FileExists(bool),
+    /// Whether the Host read a nonempty image resource requested by `Yield::ImageAccess`.
+    ImageAccessed(bool),
     KeyPressed(bool),
     SpriteSize([u32; 2]),
     SaveSlotExists(bool),
@@ -472,6 +474,8 @@ pub enum Yield<'a> {
     System(SystemRequest),
     /// Check a game resource and return the result with `Input::FileExists`.
     FileExists(&'a str),
+    /// Read an image resource and respond with `Input::ImageAccessed` before execution resumes.
+    ImageAccess(&'a str),
     /// Query a named key in the host and answer with `Input::KeyPressed`.
     CheckKey(&'a str),
     /// Move the host pointer to a position in script coordinates and resume with `Input::Advance`.
@@ -697,6 +701,9 @@ pub struct Vm<'a> {
     sar_paths: Vec<String>,
     globals_enabled: bool,
     visited_labels: BTreeSet<String>,
+    file_log_enabled: bool,
+    accessed_images: BTreeSet<String>,
+    pending_image_reads: VecDeque<String>,
     right_menu_enabled: bool,
     keep_text_during_effects: bool,
     keep_text_during_buttons: bool,
@@ -814,6 +821,9 @@ impl<'a> Vm<'a> {
             sar_paths: Vec::new(),
             globals_enabled: false,
             visited_labels: BTreeSet::new(),
+            file_log_enabled: false,
+            accessed_images: BTreeSet::new(),
+            pending_image_reads: VecDeque::new(),
             right_menu_enabled: true,
             keep_text_during_effects: false,
             keep_text_during_buttons: false,
@@ -892,6 +902,22 @@ impl<'a> Vm<'a> {
         self.visited_labels.len()
     }
 
+    /// Number of distinct image resources read while file logging was enabled.
+    pub fn accessed_image_count(&self) -> usize {
+        self.accessed_images.len()
+    }
+
+    fn queue_image_read(&mut self, raw: &str) {
+        if self.file_log_enabled
+            && !TextImageSpec::is_tagged(raw)
+            && let Ok(spec) = ImageSpec::parse(raw, ImageTransparency::Copy)
+            && !spec.path.is_empty()
+            && !self.accessed_images.contains(&image_log_key(spec.path))
+        {
+            self.pending_image_reads.push_back(spec.path.to_owned());
+        }
+    }
+
     /// Available right-click actions, if the script allows a right-click menu.
     pub fn right_menu(&self) -> Option<&[MenuItem]> {
         self.right_menu_enabled.then_some(&self.right_menu)
@@ -962,9 +988,22 @@ impl<'a> Vm<'a> {
         self.script_timer_origin_ms
             .get_or_insert(i128::from(now_ms));
         self.update_animations(now_ms);
-        self.resume(now_ms, input);
+        let input = if !self.pending_image_reads.is_empty() {
+            if let Some(Input::ImageAccessed(accessed)) = input {
+                let path = self.pending_image_reads.pop_front().unwrap();
+                if accessed {
+                    self.accessed_images.insert(image_log_key(&path));
+                }
+            }
+            None
+        } else {
+            input
+        };
+        if self.pending_image_reads.is_empty() {
+            self.resume(now_ms, input);
+        }
         for _ in 0..budget {
-            if self.pause.is_some() {
+            if self.pause.is_some() || !self.pending_image_reads.is_empty() {
                 break;
             }
             let Some(located) = self.program.ops.get(self.pc) else {
@@ -1019,6 +1058,9 @@ impl<'a> Vm<'a> {
                 self.fault = Some(error.clone());
                 return Err(error);
             }
+        }
+        if let Some(path) = self.pending_image_reads.front() {
+            return Ok(Yield::ImageAccess(path));
         }
         Ok(match &self.pause {
             None => Yield::Budget,
@@ -1885,6 +1927,7 @@ impl<'a> Vm<'a> {
             .retain(|event| matches!(event, AudioEvent::Volume { .. }));
         self.queue_audio(AudioEvent::StopAll);
         self.pause = None;
+        self.pending_image_reads.clear();
         self.fault = None;
         Ok(())
     }
@@ -1908,6 +1951,10 @@ impl<'a> Vm<'a> {
         let args = arguments(raw)?;
         match name {
             "english" | "labellog" => count(&args, 0, 0)?,
+            "filelog" => {
+                count(&args, 0, 0)?;
+                self.file_log_enabled = true;
+            }
             "game" => {
                 count(&args, 0, 0)?;
                 self.pc = self.label("*start")?;
@@ -2617,6 +2664,7 @@ impl<'a> Vm<'a> {
                 count(&args, 1, 1)?;
                 if !args[0].eq_ignore_ascii_case("clear") {
                     let path = self.string_expr(args[0])?;
+                    self.queue_image_read(&path);
                     self.scene.button_atlas = (!path.is_empty()).then_some(path);
                 }
                 self.buttons.clear();
@@ -2924,7 +2972,11 @@ impl<'a> Vm<'a> {
             "bg" => {
                 count(&args, 2, 4)?;
                 let effect = self.effect(&args[1..])?;
-                self.staged_background = self.background(args[0])?;
+                let background = self.background(args[0])?;
+                if let Background::Image(path) = &background {
+                    self.queue_image_read(path);
+                }
+                self.staged_background = background;
                 self.clear_staged_standing();
                 if !self.keep_text_during_effects {
                     self.scene.text_window_visible = false;
@@ -2947,6 +2999,7 @@ impl<'a> Vm<'a> {
                 } else {
                     self.staged_standing_baselines.remove(&position);
                 }
+                self.queue_image_read(&image);
                 self.staged_standing.insert(position, image);
                 if !self.keep_text_during_effects {
                     self.scene.text_window_visible = false;
@@ -3053,6 +3106,7 @@ impl<'a> Vm<'a> {
                     multiline_text: None,
                     transform,
                 };
+                self.queue_image_read(&sprite.image);
                 self.staged_sprite_layer(extended).insert(slot, sprite);
             }
             "cell" => {
@@ -3456,6 +3510,14 @@ impl<'a> Vm<'a> {
                 operand[end..].trim_start(),
             ));
         }
+        if command.eq_ignore_ascii_case("fchk") {
+            let end = string_end(operand)?;
+            let raw = self.string_expr(&operand[..end])?;
+            let seen = !TextImageSpec::is_tagged(&raw)
+                && ImageSpec::parse(&raw, ImageTransparency::Copy)
+                    .is_ok_and(|spec| self.accessed_images.contains(&image_log_key(spec.path)));
+            return Ok((seen, operand[end..].trim_start()));
+        }
         let is_string = matches!(input.as_bytes().first(), Some(b'"' | b'$'));
         let left_end = if is_string {
             string_end(input)?
@@ -3660,6 +3722,9 @@ impl<'a> Vm<'a> {
         {
             surface = self.background(path)?;
         }
+        if let Background::Image(path) = &surface {
+            self.queue_image_read(path);
+        }
         let (width, height) = self.program.screen_size();
         let window = self.scene.text_window.get_or_insert_with(|| TextWindow {
             origin: [21, 16],
@@ -3705,6 +3770,9 @@ impl<'a> Vm<'a> {
             _ => return Err("invalid geometry for text window surface".into()),
         };
         self.text_delay_ms = None;
+        if let Background::Image(path) = &surface {
+            self.queue_image_read(path);
+        }
         self.scene.text_window = Some(TextWindow {
             origin: [x, y],
             grid: [cols, rows],
@@ -3803,6 +3871,11 @@ impl<'a> Vm<'a> {
     fn begin_effect(&mut self, mut effect: Effect, now_ms: u64) {
         effect.duration_ms = self.effect_duration(effect.duration_ms);
         if effect.duration_ms > 0 {
+            if matches!(effect.kind, 15 | 18)
+                && let Some(mask) = &effect.mask
+            {
+                self.queue_image_read(mask);
+            }
             self.pause = Some(Pause::Timer {
                 until_ms: now_ms.saturating_add(u64::from(effect.duration_ms)),
                 skippable: !self.effect_skip_disabled,
@@ -4159,4 +4232,8 @@ impl<'a, 'b, 'c> NumberParser<'a, 'b, 'c> {
             self.vm.constant(token)
         }
     }
+}
+
+fn image_log_key(path: &str) -> String {
+    path.replace('\\', "/").to_lowercase()
 }

@@ -5,6 +5,7 @@ use super::*;
 const MAGIC: &[u8] = b"RNS\0";
 const GLOBAL_MAGIC: &[u8] = b"RNG\0";
 const LABEL_LOG_MAGIC: &[u8] = b"RNL\0";
+const FILE_LOG_MAGIC: &[u8] = b"RNF\0";
 const VERSION: u8 = 1;
 
 #[derive(Debug)]
@@ -256,6 +257,10 @@ pub(super) struct Snapshot {
     effect_cut: bool,
     title: Option<String>,
     archive_enabled: bool,
+    #[serde(default)]
+    file_log_enabled: bool,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    pending_image_reads: VecDeque<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sar_paths: Vec<String>,
     globals_enabled: bool,
@@ -311,6 +316,12 @@ struct Globals {
     script: [u8; 32],
     numbers: BTreeMap<u16, i32>,
     strings: BTreeMap<u16, String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FileLog {
+    script: [u8; 32],
+    images: BTreeSet<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -803,6 +814,8 @@ impl Vm<'_> {
             effect_cut: self.effect_cut,
             title: self.title.clone(),
             archive_enabled: self.archive_enabled,
+            file_log_enabled: self.file_log_enabled,
+            pending_image_reads: self.pending_image_reads.clone(),
             sar_paths: self.sar_paths.clone(),
             globals_enabled: self.globals_enabled,
             right_menu_enabled: self.right_menu_enabled,
@@ -853,6 +866,11 @@ impl Vm<'_> {
         let mut state: Snapshot = decode(MAGIC, data)?;
         if state.script != self.program.digest {
             return Err(SaveError::WrongScript);
+        }
+        if (!state.file_log_enabled && !state.pending_image_reads.is_empty())
+            || state.pending_image_reads.iter().any(String::is_empty)
+        {
+            return Err(SaveError::InvalidState("invalid pending image access"));
         }
         if state.save_checkpoint.as_ref().is_some_and(|checkpoint| {
             state.saving_allowed
@@ -1077,6 +1095,8 @@ impl Vm<'_> {
         self.effect_cut = state.effect_cut;
         self.title = state.title;
         self.archive_enabled = state.archive_enabled;
+        self.file_log_enabled = state.file_log_enabled;
+        self.pending_image_reads = state.pending_image_reads;
         self.sar_paths = state.sar_paths;
         self.globals_enabled = state.globals_enabled;
         self.right_menu_enabled = state.right_menu_enabled;
@@ -1231,6 +1251,34 @@ impl Vm<'_> {
         self.strings.split_off(&start);
         self.numbers.append(&mut globals.numbers);
         self.strings.append(&mut globals.strings);
+        Ok(())
+    }
+
+    /// Serialize image access history independently of game slots.
+    pub fn save_file_log(&self) -> Result<Vec<u8>, SaveError> {
+        encode(
+            FILE_LOG_MAGIC,
+            &FileLog {
+                script: self.program.digest,
+                images: self.accessed_images.clone(),
+            },
+        )
+    }
+
+    /// Merge image access history for this script into the current session.
+    pub fn restore_file_log(&mut self, data: &[u8]) -> Result<(), SaveError> {
+        let log: FileLog = decode(FILE_LOG_MAGIC, data)?;
+        if log.script != self.program.digest {
+            return Err(SaveError::WrongScript);
+        }
+        if log
+            .images
+            .iter()
+            .any(|key| key.is_empty() || *key != image_log_key(key))
+        {
+            return Err(SaveError::InvalidState("invalid image name in file log"));
+        }
+        self.accessed_images.extend(log.images);
         Ok(())
     }
 

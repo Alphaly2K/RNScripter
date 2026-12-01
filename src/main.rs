@@ -101,7 +101,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 };
                 continue;
             }
-            request @ (Yield::FileExists(_) | Yield::ReadCsv(_) | Yield::WriteCsv { .. }) => {
+            request @ (Yield::FileExists(_)
+            | Yield::ImageAccess(_)
+            | Yield::ReadCsv(_)
+            | Yield::WriteCsv { .. }) => {
                 let request =
                     host_assets::AssetRequest::from_yield(request).expect("asset request");
                 let files = files.get_or_init(|| host_assets::GameFiles::open(root));
