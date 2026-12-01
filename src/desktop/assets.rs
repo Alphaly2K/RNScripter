@@ -7,37 +7,57 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use rnscripter::{NsaArchive, SarArchive};
+use rnscripter::{Ns2Archive, NsaArchive, SarArchive};
 
 pub type HostResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 pub struct GameFiles {
     root: PathBuf,
     archives: Vec<Vec<u8>>,
+    ns2: bool,
 }
 
 impl GameFiles {
     pub fn open(root: &Path) -> HostResult<Self> {
         let root = root.canonicalize()?;
         let mut archives = Vec::new();
-        for index in 0..=9 {
-            let name = if index == 0 {
-                "arc.nsa".to_owned()
-            } else {
-                format!("arc{index}.nsa")
+        for index in 0..100 {
+            let Some(path) = find_file(&root, &format!("{index:02}.ns2"))? else {
+                break;
             };
-            if let Some(path) = find_file(&root, &name)? {
-                archives.push(fs::read(path)?);
+            archives.push(fs::read(path)?);
+        }
+        let ns2 = !archives.is_empty();
+        if !ns2 {
+            for index in 0..=9 {
+                let name = if index == 0 {
+                    "arc.nsa".to_owned()
+                } else {
+                    format!("arc{index}.nsa")
+                };
+                if let Some(path) = find_file(&root, &name)? {
+                    archives.push(fs::read(path)?);
+                }
             }
         }
-        Ok(Self { root, archives })
+        Ok(Self {
+            root,
+            archives,
+            ns2,
+        })
     }
 
     pub fn assets(&self) -> HostResult<Assets<'_>> {
         let archives = self
             .archives
             .iter()
-            .map(|bytes| NsaArchive::parse(bytes))
+            .map(|bytes| {
+                if self.ns2 {
+                    Ns2Archive::parse(bytes).map(PackedArchive::Ns2)
+                } else {
+                    NsaArchive::parse(bytes).map(PackedArchive::Nsa)
+                }
+            })
             .collect::<Result<_, _>>()?;
         let default_sar = find_file(&self.root, "arc.sar")?
             .map(|path| read_sar(&path))
@@ -53,9 +73,14 @@ impl GameFiles {
 
 pub struct Assets<'a> {
     root: &'a Path,
-    archives: Vec<NsaArchive<'a>>,
+    archives: Vec<PackedArchive<'a>>,
     default_sar: Option<Rc<SarArchive>>,
     script_sar: RefCell<ScriptSar>,
+}
+
+enum PackedArchive<'a> {
+    Nsa(NsaArchive<'a>),
+    Ns2(Ns2Archive<'a>),
 }
 
 #[derive(Default)]
@@ -100,7 +125,11 @@ impl Assets<'_> {
         let script = self.script_sar.borrow();
         if script.paths.is_empty() {
             for archive in &self.archives {
-                if let Some(bytes) = archive.decode(path)? {
+                let bytes = match archive {
+                    PackedArchive::Nsa(archive) => archive.decode(path)?,
+                    PackedArchive::Ns2(archive) => archive.read(path).map(Cow::Borrowed),
+                };
+                if let Some(bytes) = bytes {
                     return Ok(bytes);
                 }
             }

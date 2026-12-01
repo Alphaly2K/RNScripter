@@ -18,6 +18,13 @@ pub struct SarArchive {
     entries: HashMap<String, Entry>,
 }
 
+/// A plain NS2 archive borrowing the bytes supplied by the host.
+#[derive(Debug)]
+pub struct Ns2Archive<'a> {
+    bytes: &'a [u8],
+    entries: HashMap<String, Range<usize>>,
+}
+
 #[derive(Debug)]
 struct Entry {
     range: Range<usize>,
@@ -91,6 +98,65 @@ impl SarArchive {
     }
 }
 
+impl<'a> Ns2Archive<'a> {
+    pub fn parse(bytes: &'a [u8]) -> Result<Self, NsaError> {
+        let error = match Self::parse_index(bytes) {
+            Ok(archive) => return Ok(archive),
+            Err(error) => error,
+        };
+        // Some editions reserve one or two bytes before the archive header.
+        for prefix in 1..=2 {
+            if let Some((header, payload)) = bytes.split_at_checked(prefix)
+                && header.iter().all(|&byte| byte == 0)
+                && let Ok(archive) = Self::parse_index(payload)
+            {
+                return Ok(archive);
+            }
+        }
+        Err(error)
+    }
+
+    fn parse_index(bytes: &'a [u8]) -> Result<Self, NsaError> {
+        let Some((base, _)) = bytes.split_first_chunk::<4>() else {
+            return Err(NsaError::InvalidArchive("truncated NS2 header"));
+        };
+        let base = u32::from_le_bytes(*base) as usize;
+        let mut index = bytes
+            .get(4..base)
+            .ok_or(NsaError::InvalidArchive("NS2 data offset outside archive"))?;
+        let mut start = base;
+        let mut entries = HashMap::new();
+        while let Some(rest) = index.strip_prefix(b"\"") {
+            let quote = rest
+                .iter()
+                .position(|&byte| byte == b'"')
+                .ok_or(NsaError::InvalidArchive("unterminated NS2 entry name"))?;
+            let name = decode_archive_name(&rest[..quote])?;
+            let Some((stored, next)) = rest[quote + 1..].split_first_chunk::<4>() else {
+                return Err(NsaError::InvalidArchive("truncated NS2 entry length"));
+            };
+            let end = start
+                .checked_add(u32::from_le_bytes(*stored) as usize)
+                .filter(|&end| end <= bytes.len())
+                .ok_or(NsaError::InvalidArchive("NS2 entry outside archive"))?;
+            if entries.insert(normalize(&name), start..end).is_some() {
+                return Err(NsaError::InvalidArchive("duplicate NS2 entry name"));
+            }
+            start = end;
+            index = next;
+        }
+        if entries.is_empty() || index.len() > 1 {
+            return Err(NsaError::InvalidArchive("invalid NS2 index"));
+        }
+        Ok(Self { bytes, entries })
+    }
+
+    /// Borrow an asset by its case-insensitive path.
+    pub fn read(&self, path: &str) -> Option<&'a [u8]> {
+        Some(&self.bytes[self.entries.get(&normalize(path))?.clone()])
+    }
+}
+
 fn parse_index(bytes: &[u8], nsa: bool) -> Result<HashMap<String, Entry>, NsaError> {
     let Some((header, _)) = bytes.split_first_chunk::<6>() else {
         return Err(NsaError::InvalidArchive("truncated header"));
@@ -110,10 +176,7 @@ fn parse_index(bytes: &[u8], nsa: bool) -> Result<HashMap<String, Entry>, NsaErr
             .iter()
             .position(|&byte| byte == 0)
             .ok_or(NsaError::InvalidArchive("unterminated entry name"))?;
-        let name = encoding_rs::SHIFT_JIS
-            .decode_without_bom_handling_and_without_replacement(&index[..end])
-            .filter(|name| !name.is_empty())
-            .ok_or(NsaError::InvalidArchive("invalid CP932 entry name"))?;
+        let name = decode_archive_name(&index[..end])?;
         let Some((fields, next)) = index[end + 1..].split_at_checked(field_size) else {
             return Err(NsaError::InvalidArchive("truncated entry fields"));
         };
@@ -163,6 +226,13 @@ fn parse_index(bytes: &[u8], nsa: bool) -> Result<HashMap<String, Entry>, NsaErr
         return Err(NsaError::InvalidArchive("overlapping entry data"));
     }
     Ok(entries)
+}
+
+fn decode_archive_name(bytes: &[u8]) -> Result<Cow<'_, str>, NsaError> {
+    encoding_rs::SHIFT_JIS
+        .decode_without_bom_handling_and_without_replacement(bytes)
+        .filter(|name| !name.is_empty())
+        .ok_or(NsaError::InvalidArchive("invalid CP932 entry name"))
 }
 
 fn normalize(path: &str) -> String {
@@ -224,6 +294,29 @@ mod tests {
             SarArchive::parse(bytes),
             Err(NsaError::InvalidArchive("entry outside archive"))
         ));
+    }
+
+    #[test]
+    fn ns2_entries_follow_the_index_order_and_validate_their_boundaries() {
+        let mut index = Vec::new();
+        for (name, length) in [
+            (b"\"bg\\\x83\x5c.bmp\"".as_slice(), 3_u32),
+            (b"\"data.bin\"", 4),
+        ] {
+            index.extend_from_slice(name);
+            index.extend_from_slice(&length.to_le_bytes());
+        }
+        index.push(b'e');
+        let mut bytes = vec![0, 0];
+        bytes.extend_from_slice(&((4 + index.len()) as u32).to_le_bytes());
+        bytes.extend(index);
+        bytes.extend(b"rgbDATA");
+        for slice in [&bytes[..], &bytes[2..]] {
+            let archive = Ns2Archive::parse(slice).unwrap();
+            assert_eq!(archive.read("BG/ソ.BMP"), Some(&b"rgb"[..]));
+            assert_eq!(archive.read("data.bin"), Some(&b"DATA"[..]));
+            assert!(Ns2Archive::parse(&slice[..slice.len() - 1]).is_err());
+        }
     }
 
     #[test]

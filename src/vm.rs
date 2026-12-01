@@ -1049,7 +1049,7 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.pc = self.label("*start")?;
             }
-            "nsa" => {
+            "nsa" | "ns2" | "ns3" => {
                 count(&args, 0, 0)?;
                 self.archive_enabled = true;
                 self.sar_paths.clear();
