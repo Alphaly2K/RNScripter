@@ -155,6 +155,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                 input = Some(Input::Advance);
                 continue;
             }
+            Yield::Confirm {
+                title,
+                text,
+                yes_no,
+            } => {
+                println!("{title}\n{text}");
+                let prompt = if yes_no { "[y/N] " } else { "[OK/Cancel] " };
+                let Some(answer) = console.prompt(prompt, None)? else {
+                    return Ok(());
+                };
+                let answer = answer.trim().to_ascii_lowercase();
+                let accepted = if yes_no {
+                    matches!(answer.as_str(), "y" | "yes")
+                } else {
+                    answer == "ok"
+                };
+                input = Some(Input::Confirm(accepted));
+                continue;
+            }
             Yield::System(SystemRequest::Load) => {
                 let Some(line) = console.prompt("Save file path (Enter to cancel): ", None)? else {
                     return Ok(());

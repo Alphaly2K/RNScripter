@@ -448,6 +448,8 @@ pub enum Input {
     AdvanceSilently,
     /// A right click during a left-or-right-click wait.
     RightClick,
+    /// Response to a script confirmation. A dismissal is a negative response.
+    Confirm(bool),
     FileExists(bool),
     /// Whether the Host read a nonempty image resource requested by `Yield::ImageAccess`.
     ImageAccessed(bool),
@@ -512,6 +514,12 @@ pub enum Yield<'a> {
     Message {
         title: &'a str,
         text: &'a str,
+    },
+    /// Show two response buttons and continue with `Input::Confirm`.
+    Confirm {
+        title: &'a str,
+        text: &'a str,
+        yes_no: bool,
     },
     /// Resume once the caller's monotonic clock reaches this millisecond deadline.
     Timer {
@@ -625,6 +633,12 @@ enum Pause {
     Message {
         title: String,
         text: String,
+    },
+    Confirm {
+        title: String,
+        text: String,
+        yes_no: bool,
+        destination: NumberTarget,
     },
     End,
 }
@@ -1190,6 +1204,16 @@ impl<'a> Vm<'a> {
             Some(Pause::ReadCsv(path)) => Yield::ReadCsv(path),
             Some(Pause::WriteCsv { path, bytes }) => Yield::WriteCsv { path, bytes },
             Some(Pause::Message { title, text }) => Yield::Message { title, text },
+            Some(Pause::Confirm {
+                title,
+                text,
+                yes_no,
+                ..
+            }) => Yield::Confirm {
+                title,
+                text,
+                yes_no: *yes_no,
+            },
             Some(
                 Pause::Timer { until_ms, .. }
                 | Pause::RevealText {
@@ -1717,6 +1741,9 @@ impl<'a> Vm<'a> {
         let deadline_reached = self.input_wait_deadline().is_some_and(|at| now_ms >= at);
         let mut click_sound = None;
         match (&self.pause, input) {
+            (Some(Pause::Confirm { destination, .. }), Some(Input::Confirm(accepted))) => {
+                self.write_number(*destination, i32::from(accepted));
+            }
             (Some(Pause::CheckKey { destination, .. }), Some(Input::KeyPressed(pressed))) => {
                 self.write_number(*destination, i32::from(pressed));
             }
@@ -2217,6 +2244,15 @@ impl<'a> Vm<'a> {
                 self.pause = Some(Pause::FileExists {
                     destination: self.number_target(args[0])?,
                     path: self.string_expr(args[1])?,
+                });
+            }
+            "yesnobox" | "okcancelbox" => {
+                count(&args, 3, 3)?;
+                self.pause = Some(Pause::Confirm {
+                    destination: self.number_target(args[0])?,
+                    text: self.string_expr(args[1])?,
+                    title: self.string_expr(args[2])?,
+                    yes_no: name == "yesnobox",
                 });
             }
             "mesbox" => {

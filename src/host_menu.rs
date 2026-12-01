@@ -22,6 +22,7 @@ pub enum MenuAction {
     History(usize),
     Confirm(MenuConfirmation),
     Confirmed(MenuConfirmation),
+    Answer(bool),
     Back,
 }
 
@@ -138,6 +139,27 @@ impl MenuModal {
         menu
     }
 
+    /// Show a script confirmation with the negative response initially selected.
+    pub fn script_confirmation(title: &str, text: &str, yes_no: bool) -> Self {
+        let (accept, decline) = if yes_no {
+            ("Yes", "No")
+        } else {
+            ("OK", "Cancel")
+        };
+        Self {
+            labels: vec![accept.into(), decline.into()],
+            actions: vec![MenuAction::Answer(true), MenuAction::Answer(false)],
+            title: (!title.is_empty()).then(|| title.to_owned()),
+            body: Some(text.to_owned()),
+            selected: 1,
+        }
+    }
+
+    /// The action for Escape or a secondary click.
+    pub fn back_action(&self) -> MenuAction {
+        self.actions.last().copied().unwrap_or(MenuAction::Back)
+    }
+
     /// Show one page of dialogue, indexed from the newest page.
     pub fn history<'a>(pages: impl Iterator<Item = Cow<'a, str>>, index: usize) -> Self {
         let mut pages = pages.skip(index);
@@ -218,7 +240,8 @@ impl MenuModal {
                 MenuSound::No
             }
             MenuAction::Back => MenuSound::Cancel,
-            MenuAction::Confirmed(_) => MenuSound::Yes,
+            MenuAction::Confirmed(_) | MenuAction::Answer(true) => MenuSound::Yes,
+            MenuAction::Answer(false) => MenuSound::No,
             MenuAction::EmptySlot => MenuSound::Unavailable,
             _ => MenuSound::Choose,
         }

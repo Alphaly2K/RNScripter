@@ -428,6 +428,12 @@ enum SavedPause {
         title: String,
         text: String,
     },
+    Confirm {
+        title: String,
+        text: String,
+        yes_no: bool,
+        destination: NumberTarget,
+    },
     End,
 }
 
@@ -452,7 +458,8 @@ impl SavedPause {
             } => [Some(*target), None, None, None],
             SavedPause::Button { slot, .. } => [Some(*slot), None, None, None],
             SavedPause::FileExists { destination, .. }
-            | SavedPause::CheckKey { destination, .. } => [Some(*destination), None, None, None],
+            | SavedPause::CheckKey { destination, .. }
+            | SavedPause::Confirm { destination, .. } => [Some(*destination), None, None, None],
             SavedPause::SaveSlot { slot: 0, .. }
             | SavedPause::SaveSlotCaption { slot: 0, .. }
             | SavedPause::SaveSlotTime { slot: 0, .. } => {
@@ -619,6 +626,17 @@ impl SavedPause {
                 title: title.clone(),
                 text: text.clone(),
             },
+            Pause::Confirm {
+                title,
+                text,
+                yes_no,
+                destination,
+            } => Self::Confirm {
+                title: title.clone(),
+                text: text.clone(),
+                yes_no: *yes_no,
+                destination: *destination,
+            },
             Pause::End => Self::End,
         }
     }
@@ -711,6 +729,17 @@ impl SavedPause {
                 cells,
             },
             Self::Message { title, text } => Pause::Message { title, text },
+            Self::Confirm {
+                title,
+                text,
+                yes_no,
+                destination,
+            } => Pause::Confirm {
+                title,
+                text,
+                yes_no,
+                destination,
+            },
             Self::End => Pause::End,
         }
     }

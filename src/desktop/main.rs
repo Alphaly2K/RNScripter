@@ -246,6 +246,14 @@ fn run() -> HostResult<()> {
                     input = Some(Input::Advance);
                     State::System
                 }
+                Yield::Confirm {
+                    title,
+                    text,
+                    yes_no,
+                } => {
+                    menu = Some(Menu::script_confirmation(title, text, yes_no));
+                    State::System
+                }
                 Yield::System(request) => {
                     action = Some(Action::System(request));
                     State::System
@@ -440,7 +448,7 @@ fn run() -> HostResult<()> {
                         repeat: false,
                         ..
                     } => {
-                        action = Some(Action::Back);
+                        action = Some(open.back_action());
                     }
                     Event::KeyDown {
                         keycode: Some(key),
@@ -454,7 +462,9 @@ fn run() -> HostResult<()> {
                             }
                             dirty = true;
                         }
-                        Keycode::Return | Keycode::Space => action = open.action(open.selected),
+                        Keycode::Return | Keycode::KpEnter | Keycode::Space => {
+                            action = open.action(open.selected);
+                        }
                         _ => {}
                     },
                     _ => {}
@@ -855,6 +865,10 @@ fn run() -> HostResult<()> {
                     } else if matches!(action, Action::ScriptLoad(_)) {
                         input = Some(Input::Advance);
                     }
+                }
+                Action::Answer(accepted) => {
+                    input = Some(Input::Confirm(accepted));
+                    menu = None;
                 }
                 Action::EmptySlot => {}
                 Action::Back => {

@@ -13,6 +13,7 @@ use crate::saves::Saves;
 pub enum Action {
     Confirm(Confirmation),
     Confirmed(Confirmation),
+    Answer(bool),
     ScriptSave(usize),
     ScriptLoad(usize),
     EmptySlot,
@@ -67,6 +68,7 @@ impl Menu {
                     MenuAction::History(index) => Action::History(index),
                     MenuAction::Confirm(action) => Action::Confirm(action),
                     MenuAction::Confirmed(action) => Action::Confirmed(action),
+                    MenuAction::Answer(answer) => Action::Answer(answer),
                     MenuAction::Back => Action::Back,
                 })
                 .collect(),
@@ -154,6 +156,18 @@ impl Menu {
         Self::from_modal(MenuModal::confirm(action))
     }
 
+    pub fn script_confirmation(title: &str, text: &str, yes_no: bool) -> Self {
+        let mut menu = Self::from_modal(MenuModal::script_confirmation(title, text, yes_no));
+        if !title.is_empty() && !text.is_empty() {
+            menu.body = Some(format!("{title}\n{text}"));
+        }
+        menu
+    }
+
+    pub fn back_action(&self) -> Action {
+        self.actions.last().copied().unwrap_or(Action::Back)
+    }
+
     pub fn is_system(&self) -> bool {
         self.bar_path.is_none() && self.back_to_bar.is_none()
     }
@@ -164,7 +178,8 @@ impl Menu {
                 MenuSound::No
             }
             Action::Back => MenuSound::Cancel,
-            Action::Confirmed(_) => MenuSound::Yes,
+            Action::Confirmed(_) | Action::Answer(true) => MenuSound::Yes,
+            Action::Answer(false) => MenuSound::No,
             Action::EmptySlot => MenuSound::Unavailable,
             _ => MenuSound::Choose,
         }
