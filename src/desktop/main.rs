@@ -149,6 +149,7 @@ fn run() -> HostResult<()> {
             };
             wait_presses.clear();
             vm.set_pointer_position(last_pointer_position);
+            vm.set_fast_forwarding(skipping);
             current = match vm.run(now, input.take(), 8192)? {
                 Yield::End => State::End,
                 Yield::Advance => State::Advance,
@@ -267,15 +268,20 @@ fn run() -> HostResult<()> {
                     history.push_back(text.into());
                 }
             }
+            let scene = vm.scene();
             if let State::Timer(until) = current
-                && previous_timer != Some(until)
+                && (scene.effect.is_some() || scene.shake.is_some())
             {
-                if let Some(effect) = &vm.scene().effect {
-                    transitions.start(&mut canvas, effect, until, &assets)?;
+                if previous_timer != Some(until) {
+                    if let Some(effect) = &scene.effect {
+                        transitions.start(&mut canvas, effect, until, &assets)?;
+                    }
+                    if let Some(shake) = scene.shake {
+                        transitions.start_shake(shake, until);
+                    }
                 }
-                if let Some(shake) = vm.scene().shake {
-                    transitions.start_shake(shake, until);
-                }
+            } else {
+                transitions.finish();
             }
             if let Err(error) = saves.persist_globals(&vm) {
                 eprintln!("Could not store global variables: {error}");

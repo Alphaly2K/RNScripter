@@ -113,6 +113,11 @@ impl<'a> Transitions<'a> {
         self.shake = (shake.amplitude > 0 && shake.duration_ms > 0).then_some((shake, until));
     }
 
+    pub fn finish(&mut self) {
+        self.active = None;
+        self.shake = None;
+    }
+
     pub fn is_active(&self) -> bool {
         self.active.is_some() || self.shake.is_some()
     }

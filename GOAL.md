@@ -41,5 +41,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `checkkey` queries the desktop keyboard state as described in the NScripter manual. The terminal returns released for all keys. A saved request is sent to the host again when play resumes.
 - Scripts can inspect the current dialogue with `gettext` and tell a page break from a click in `textgosub` with `ispage`. Both work from nested script calls after restoring a save.
 - `getcursorpos2` returns the position of the last dialogue glyph, excluding ruby readings. `setwindow3` changes the dialogue window and clears the current page while retaining earlier pages in lookback.
+- `effectskip` controls whether a click finishes a transition or quake. Fast-forward shortens these effects and `effectcut` bypasses them. The desktop stops composing an effect when its VM wait ends.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

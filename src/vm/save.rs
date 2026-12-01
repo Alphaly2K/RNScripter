@@ -241,6 +241,10 @@ pub(super) struct Snapshot {
     #[serde(default)]
     button_wheel_enabled: bool,
     effects: BTreeMap<u16, Effect>,
+    #[serde(default)]
+    effect_skip_disabled: bool,
+    #[serde(default)]
+    effect_cut: bool,
     title: Option<String>,
     archive_enabled: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -774,6 +778,8 @@ impl Vm<'_> {
             button_keys: self.button_keys,
             button_wheel_enabled: self.button_wheel_enabled,
             effects: self.effects.clone(),
+            effect_skip_disabled: self.effect_skip_disabled,
+            effect_cut: self.effect_cut,
             title: self.title.clone(),
             archive_enabled: self.archive_enabled,
             sar_paths: self.sar_paths.clone(),
@@ -1019,6 +1025,8 @@ impl Vm<'_> {
         self.button_keys = state.button_keys;
         self.button_wheel_enabled = state.button_wheel_enabled;
         self.effects = state.effects;
+        self.effect_skip_disabled = state.effect_skip_disabled;
+        self.effect_cut = state.effect_cut;
         self.title = state.title;
         self.archive_enabled = state.archive_enabled;
         self.sar_paths = state.sar_paths;
@@ -1035,6 +1043,7 @@ impl Vm<'_> {
         self.click_sounds = state.click_sounds;
         self.text_sprite_font = state.text_sprite_font;
         self.stop_skip_pending = false;
+        self.fast_forwarding = false;
         self.lookback_flush_pending = true;
         self.audio
             .retain(|event| matches!(event, AudioEvent::Volume { .. }));

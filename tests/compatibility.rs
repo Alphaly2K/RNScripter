@@ -77,6 +77,71 @@ fn publishing_an_effect_yields_a_frame_and_keeps_script_waits_distinct() {
 }
 
 #[test]
+fn effect_clicks_and_fast_forward_follow_the_script_settings() {
+    let program = Program::parse(
+        r#"*define
+effect 2,10,150
+effectcut
+game
+*start
+effectskip 0
+bg #112233,2
+effectskip 1
+bg #445566,2
+click
+bg #778899,2
+quake 5,100
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(
+        vm.run(0, None, 100).unwrap(),
+        Yield::Timer { until_ms: 150 }
+    );
+    let saved = vm.save_state_at(50).unwrap();
+    vm.restore_state(&saved, 200).unwrap();
+    assert_eq!(
+        vm.run(210, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 300 }
+    );
+    assert_eq!(
+        vm.run(300, None, 100).unwrap(),
+        Yield::Timer { until_ms: 450 }
+    );
+    assert_eq!(
+        vm.run(320, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(vm.scene().effect.is_none());
+    assert_eq!(vm.scene().background, Background::Color([68, 85, 102]));
+    vm.set_fast_forwarding(true);
+    assert_eq!(
+        vm.run(320, Some(Input::AdvanceSilently), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().background, Background::Color([119, 136, 153]));
+    assert!(vm.scene().effect.is_none());
+    assert!(vm.scene().shake.is_none());
+
+    let program = Program::parse("*start\nbg #112233,10,150\nwait 20\nend\n").unwrap();
+    let mut vm = Vm::new(&program);
+    vm.set_fast_forwarding(true);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 15 });
+    assert_eq!(vm.scene().effect.as_ref().unwrap().duration_ms, 15);
+    assert_eq!(
+        vm.run(15, None, 100).unwrap(),
+        Yield::Timer { until_ms: 35 }
+    );
+    assert_eq!(
+        vm.run(20, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 35 }
+    );
+}
+
+#[test]
 fn window_effect_and_quake_expose_distinct_host_state() {
     let program = Program::parse(
         r#"*define

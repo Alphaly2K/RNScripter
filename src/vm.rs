@@ -673,6 +673,8 @@ pub struct Vm<'a> {
     button_keys: ButtonKeys,
     button_wheel_enabled: bool,
     effects: BTreeMap<u16, Effect>,
+    effect_skip_disabled: bool,
+    effect_cut: bool,
     title: Option<String>,
     archive_enabled: bool,
     sar_paths: Vec<String>,
@@ -690,6 +692,7 @@ pub struct Vm<'a> {
     text_sprite_font: Option<TextSpriteFont>,
     lookback_flush_pending: bool,
     stop_skip_pending: bool,
+    fast_forwarding: bool,
     audio: Vec<AudioEvent>,
     random_state: u64,
     volumes: [u8; 3],
@@ -781,6 +784,8 @@ impl<'a> Vm<'a> {
             button_keys: ButtonKeys::default(),
             button_wheel_enabled: false,
             effects: BTreeMap::new(),
+            effect_skip_disabled: false,
+            effect_cut: false,
             title: None,
             archive_enabled: false,
             sar_paths: Vec::new(),
@@ -798,6 +803,7 @@ impl<'a> Vm<'a> {
             text_sprite_font: None,
             lookback_flush_pending: false,
             stop_skip_pending: false,
+            fast_forwarding: false,
             audio: Vec::new(),
             random_state: seed,
             volumes: [100; 3],
@@ -862,6 +868,11 @@ impl<'a> Vm<'a> {
     /// Return and clear a pending request to discard the host's dialogue history.
     pub fn take_lookback_flush(&mut self) -> bool {
         std::mem::take(&mut self.lookback_flush_pending)
+    }
+
+    /// Supply the host's fast-forward state before advancing the script.
+    pub fn set_fast_forwarding(&mut self, enabled: bool) {
+        self.fast_forwarding = enabled;
     }
 
     /// Consume a script request to stop fast-forwarding dialogue.
@@ -1645,6 +1656,7 @@ impl<'a> Vm<'a> {
         self.calls.clear();
         self.text_waits.clear();
         self.load_return = None;
+        self.fast_forwarding = false;
         self.saving_allowed = true;
         self.save_checkpoint = None;
         self.call_arguments.clear();
@@ -2175,6 +2187,7 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.set_auto_mode(true, now_ms);
                 self.stop_skip_pending = true;
+                self.fast_forwarding = false;
             }
             "autoclick" => {
                 count(&args, 1, 1)?;
@@ -2189,6 +2202,7 @@ impl<'a> Vm<'a> {
             "lrclick" => {
                 count(&args, 0, 0)?;
                 self.stop_skip_pending = true;
+                self.fast_forwarding = false;
                 self.pause = Some(Pause::LeftOrRightClick);
             }
             "getret" => {
@@ -2538,6 +2552,15 @@ impl<'a> Vm<'a> {
             "skipoff" => {
                 count(&args, 0, 0)?;
                 self.stop_skip_pending = true;
+                self.fast_forwarding = false;
+            }
+            "effectskip" => {
+                count(&args, 1, 1)?;
+                self.effect_skip_disabled = self.number_expr(args[0])? == 0;
+            }
+            "effectcut" => {
+                count(&args, 0, 0)?;
+                self.effect_cut = true;
             }
             "windoweffect" => {
                 count(&args, 1, 3)?;
@@ -2790,6 +2813,7 @@ impl<'a> Vm<'a> {
                 let duration_ms = u32::try_from(self.number_expr(args[1])?)
                     .map_err(|_| "negative quake duration")?
                     .max(amplitude.saturating_mul(4));
+                let duration_ms = self.effect_duration(duration_ms);
                 if duration_ms > 0 {
                     let axis = match name {
                         "quakex" => ShakeAxis::Horizontal,
@@ -2803,7 +2827,7 @@ impl<'a> Vm<'a> {
                     });
                     self.pause = Some(Pause::Timer {
                         until_ms: now_ms.saturating_add(u64::from(duration_ms)),
-                        skippable: false,
+                        skippable: !self.effect_skip_disabled,
                     });
                 }
             }
@@ -3417,11 +3441,26 @@ impl<'a> Vm<'a> {
         self.begin_effect(effect, now_ms);
     }
 
-    fn begin_effect(&mut self, effect: Effect, now_ms: u64) {
+    fn effect_duration(&self, duration: u32) -> u32 {
+        if duration == 0 || !self.fast_forwarding {
+            duration
+        } else if self.effect_cut {
+            0
+        } else if duration > 100 {
+            duration / 10
+        } else if duration > 10 {
+            10
+        } else {
+            1
+        }
+    }
+
+    fn begin_effect(&mut self, mut effect: Effect, now_ms: u64) {
+        effect.duration_ms = self.effect_duration(effect.duration_ms);
         if effect.duration_ms > 0 {
             self.pause = Some(Pause::Timer {
                 until_ms: now_ms.saturating_add(u64::from(effect.duration_ms)),
-                skippable: false,
+                skippable: !self.effect_skip_disabled,
             });
             self.scene.effect = Some(effect);
         } else {
