@@ -1111,3 +1111,43 @@ end
     );
     assert_eq!([restored.number(0), restored.number(1)], [1, 0]);
 }
+
+#[test]
+fn direct_save_resumes_after_the_write_and_load_can_replace_live_state() {
+    let program = Program::parse(
+        r#"*start
+mov %0,7
+savegame 3
+click
+mov %0,9
+loadgame 3
+mov %0,99
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(
+        vm.run(1, None, 100).unwrap(),
+        Yield::SaveSlot {
+            slot: 3,
+            write: true
+        }
+    );
+    let save = vm.save_state_at(1).unwrap();
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(
+        vm.run(2, Some(Input::Advance), 100).unwrap(),
+        Yield::SaveSlot {
+            slot: 3,
+            write: false
+        }
+    );
+    assert_eq!(vm.number(0), 9);
+    vm.restore_state(&save, 20).unwrap();
+    assert_eq!(vm.run(20, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.number(0), 7);
+}

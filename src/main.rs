@@ -91,6 +91,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 input = assets.complete(request, &mut vm)?;
                 continue;
             }
+            Yield::SaveSlot { .. } => {
+                return Err("scripted save slots require the desktop host".into());
+            }
             Yield::SaveSlotExists(_) => {
                 input = Some(Input::SaveSlotExists(false));
                 continue;

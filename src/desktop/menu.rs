@@ -11,6 +11,8 @@ use crate::saves::Saves;
 pub enum Action {
     Confirm(Confirmation),
     Confirmed(Confirmation),
+    ScriptSave(usize),
+    ScriptLoad(usize),
     EmptySlot,
     SlotPage { saving: bool, page: usize },
     System(SystemRequest),

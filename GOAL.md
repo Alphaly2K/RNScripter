@@ -19,5 +19,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `underline` sets the ground line for newly loaded portraits. `humanorder` controls which portraits are visible and their stacking order. Saves retain both settings and native Metal readback covered their effect on overlapping portraits.
 - Scripts can query sprite position and visibility before publishing a frame. The desktop host measures bitmap cells and rendered text for `getspsize`. Save states retain pending measurements.
 - `savenumber` and `savename` configure the save and load menus. `savefileexist` checks the host’s save storage. The desktop host paginates up to 20 slots and verified saving in slot 12 at 320×240.
+- The desktop host executes `savegame` and `loadgame` through the same storage as the system menu. A native round trip restored script position and local variables, and a missing slot returned control to the script.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

@@ -153,6 +153,15 @@ fn run() -> HostResult<()> {
                     asset_request = assets::AssetRequest::from_yield(request);
                     State::Budget
                 }
+                Yield::SaveSlot { slot, write } => {
+                    let slot = usize::from(slot);
+                    action = Some(if write {
+                        Action::ScriptSave(slot)
+                    } else {
+                        Action::ScriptLoad(slot)
+                    });
+                    State::System
+                }
                 Yield::SaveSlotExists(slot) => {
                     input = Some(Input::SaveSlotExists(saves.has_slot(usize::from(slot))));
                     State::Budget
@@ -668,19 +677,20 @@ fn run() -> HostResult<()> {
                         menu = None;
                     }
                 }
-                Action::Confirmed(Confirmation::Save(slot)) => {
+                Action::Confirmed(Confirmation::Save(slot)) | Action::ScriptSave(slot) => {
                     let result = vm
                         .save_state_at(now)
                         .map_err(Into::into)
                         .and_then(|data| saves.write_slot(slot, &data).map_err(Into::into));
-                    if report(result, canvas.window()) {
+                    if report(result, canvas.window()) || matches!(action, Action::ScriptSave(_)) {
                         menu = None;
                         if matches!(current, State::System) {
                             input = Some(Input::Advance);
                         }
                     }
                 }
-                Action::Confirmed(Confirmation::Load(slot)) => {
+                Action::ScriptLoad(slot) if !saves.has_slot(slot) => input = Some(Input::Advance),
+                Action::Confirmed(Confirmation::Load(slot)) | Action::ScriptLoad(slot) => {
                     let result = saves
                         .load_slot(slot)
                         .map_err(Into::into)
@@ -689,6 +699,10 @@ fn run() -> HostResult<()> {
                         current = State::Budget;
                         menu = None;
                         history.clear();
+                        skipping = false;
+                        hide_text = false;
+                    } else if matches!(action, Action::ScriptLoad(_)) {
+                        input = Some(Input::Advance);
                     }
                 }
                 Action::EmptySlot => {}

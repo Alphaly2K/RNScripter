@@ -269,6 +269,10 @@ enum SavedPause {
         path: String,
         destination: NumberTarget,
     },
+    SaveSlot {
+        slot: u16,
+        write: bool,
+    },
     SaveSlotExists {
         slot: u16,
         destination: NumberTarget,
@@ -348,6 +352,10 @@ impl SavedPause {
                 path: path.clone(),
                 destination: *destination,
             },
+            Pause::SaveSlot { slot, write } => Self::SaveSlot {
+                slot: *slot,
+                write: *write,
+            },
             Pause::SaveSlotExists { slot, destination } => Self::SaveSlotExists {
                 slot: *slot,
                 destination: *destination,
@@ -426,6 +434,7 @@ impl SavedPause {
             Self::ReadCsv(path) => Pause::ReadCsv(path),
             Self::WriteCsv { path, bytes } => Pause::WriteCsv { path, bytes },
             Self::FileExists { path, destination } => Pause::FileExists { path, destination },
+            Self::SaveSlot { slot, write } => Pause::SaveSlot { slot, write },
             Self::SaveSlotExists { slot, destination } => {
                 Pause::SaveSlotExists { slot, destination }
             }
@@ -527,7 +536,12 @@ impl Vm<'_> {
             pause: self
                 .pause
                 .as_ref()
-                .filter(|pause| !matches!(pause, Pause::System(SystemRequest::Save)))
+                .filter(|pause| {
+                    !matches!(
+                        pause,
+                        Pause::System(SystemRequest::Save) | Pause::SaveSlot { write: true, .. }
+                    )
+                })
                 .map(|pause| SavedPause::capture(pause, now_ms)),
         };
         for sprite in state.sprites_mut() {
@@ -631,6 +645,9 @@ impl Vm<'_> {
             }) => [Some(*target), None, None],
             Some(SavedPause::Button { slot, .. }) => [Some(*slot), None, None],
             Some(SavedPause::FileExists { destination, .. }) => [Some(*destination), None, None],
+            Some(SavedPause::SaveSlot { slot: 0, .. }) => {
+                return Err(SaveError::InvalidState("invalid save slot request"));
+            }
             Some(SavedPause::SaveSlotExists { slot, destination }) => {
                 if *slot == 0 {
                     return Err(SaveError::InvalidState("invalid save slot request"));

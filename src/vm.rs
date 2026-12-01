@@ -429,6 +429,11 @@ pub enum Yield<'a> {
     SpriteSize(&'a Sprite),
     /// Check a slot in the host's save storage and answer with `Input::SaveSlotExists`.
     SaveSlotExists(u16),
+    /// Save or load the requested host slot. Resume with `Input::Advance` after writing or if loading fails.
+    SaveSlot {
+        slot: u16,
+        write: bool,
+    },
     /// Read game resource bytes, then call `Vm::provide_csv`.
     ReadCsv(&'a str),
     /// Save CSV bytes, then resume with `Input::Advance`.
@@ -513,6 +518,10 @@ enum Pause {
     FileExists {
         path: String,
         destination: NumberTarget,
+    },
+    SaveSlot {
+        slot: u16,
+        write: bool,
     },
     SaveSlotExists {
         slot: u16,
@@ -841,6 +850,10 @@ impl<'a> Vm<'a> {
             Some(Pause::Button { .. }) => Yield::Button,
             Some(Pause::System(request)) => Yield::System(*request),
             Some(Pause::FileExists { path, .. }) => Yield::FileExists(path),
+            Some(Pause::SaveSlot { slot, write }) => Yield::SaveSlot {
+                slot: *slot,
+                write: *write,
+            },
             Some(Pause::SaveSlotExists { slot, .. }) => Yield::SaveSlotExists(*slot),
             Some(Pause::SpriteSize { sprite, .. }) => {
                 Yield::SpriteSize(&self.staged_sprites[sprite])
@@ -1225,7 +1238,12 @@ impl<'a> Vm<'a> {
                 }
             }
             (
-                Some(Pause::System(_) | Pause::Message { .. } | Pause::WriteCsv { .. }),
+                Some(
+                    Pause::System(_)
+                    | Pause::Message { .. }
+                    | Pause::WriteCsv { .. }
+                    | Pause::SaveSlot { .. },
+                ),
                 Some(Input::Advance),
             ) => {}
             (
@@ -1645,6 +1663,17 @@ impl<'a> Vm<'a> {
                     self.string_expr(args[1])?,
                     self.string_expr(args[2])?,
                 ]);
+            }
+            "savegame" | "loadgame" => {
+                count(&args, 1, 1)?;
+                let slot = u16::try_from(self.number_expr(args[0])?)
+                    .ok()
+                    .filter(|&slot| slot != 0)
+                    .ok_or("save slot number is out of range")?;
+                self.pause = Some(Pause::SaveSlot {
+                    slot,
+                    write: name == "savegame",
+                });
             }
             "savefileexist" => {
                 count(&args, 2, 2)?;
