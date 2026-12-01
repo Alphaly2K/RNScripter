@@ -143,6 +143,41 @@ end
 }
 
 #[test]
+fn enabling_translation_after_a_save_updates_current_and_previous_dialogue() {
+    let program =
+        Program::parse("*start\n前のページ\\\n<7現在のページ>@/\ntextbtnwait %0\nend\n").unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    let save = vm.save_state().unwrap();
+
+    let mut restored = Vm::new(&program);
+    restored.restore_state(&save, 100).unwrap();
+    restored.set_text_translator(|source| match source {
+        "前のページ" => Some("Previous page".into()),
+        "現在のページ" => Some("Current page".into()),
+        _ => None,
+    });
+    assert_eq!(restored.scene().presentation_text(), "Current page");
+    assert_eq!(
+        restored.lookback_pages().nth(1).as_deref(),
+        Some("Previous page")
+    );
+    assert_eq!(
+        restored.run(101, Some(Input::Advance), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(
+        restored.run(102, Some(Input::Button(7)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(restored.number(0), 7);
+}
+
+#[test]
 fn indent_only_changes_future_automatic_wraps_even_after_restoring_translated_text() {
     let program = Program::parse(
         r#"*start

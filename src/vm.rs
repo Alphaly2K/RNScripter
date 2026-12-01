@@ -1130,22 +1130,20 @@ impl<'a> Vm<'a> {
         }
         let end = self.scene.text.len();
         let source = &self.scene.text[start..end];
-        if self.translator.is_some() {
-            let mut cursor = start;
-            let links = self.scene.text_buttons.ranges_from(start);
-            let spans = links.chain(std::iter::once(end..end)).flat_map(|link| {
-                let plain = cursor..link.start;
-                cursor = link.end;
-                [plain, link]
-            });
-            for span in spans {
-                let text = &self.scene.text[span.clone()];
-                if !text.trim().is_empty() {
-                    self.scene.translation_spans.push(TranslationSpan {
-                        source: span,
-                        replacement: translate(self.translator.as_ref(), text),
-                    });
-                }
+        let mut cursor = start;
+        let links = self.scene.text_buttons.ranges_from(start);
+        let spans = links.chain(std::iter::once(end..end)).flat_map(|link| {
+            let plain = cursor..link.start;
+            cursor = link.end;
+            [plain, link]
+        });
+        for span in spans {
+            let text = &self.scene.text[span.clone()];
+            if !text.trim().is_empty() {
+                self.scene.translation_spans.push(TranslationSpan {
+                    source: span,
+                    replacement: translate(self.translator.as_ref(), text),
+                });
             }
         }
         self.dialogue_characters = self
