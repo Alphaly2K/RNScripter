@@ -52,6 +52,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Yield::Choice(options) => Some(options.to_vec()),
             Yield::Advance => None,
             Yield::Button => {
+                show_scene(&mut vm, trace);
                 let timeout = vm.button_wait_deadline().map(|deadline| {
                     let now = start.elapsed().as_millis() as u64;
                     Duration::from_millis(deadline.saturating_sub(now))
@@ -111,30 +112,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Yield::End => break,
             Yield::Budget => unreachable!(),
         };
-        if trace {
-            for event in vm.take_audio() {
-                println!("audio {event:?}");
-            }
-            let scene = vm.scene();
-            println!("background {:?}", scene.background);
-            for (position, path) in &scene.standing {
-                println!("standing {position:?} {path:?}");
-            }
-            for (slot, sprite) in scene
-                .sprites
-                .iter()
-                .rev()
-                .filter(|(_, sprite)| sprite.visible)
-            {
-                println!("sprite {slot} {sprite:?}");
-            }
-        } else {
-            vm.take_audio();
-        }
-        let text = vm.scene().text.trim_end();
-        if !text.is_empty() {
-            println!("{text}");
-        }
+        show_scene(&mut vm, trace);
         input = if let Some(options) = state {
             for (index, option) in options.iter().enumerate() {
                 println!("{}. {option}", index + 1);
@@ -160,6 +138,33 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
     }
     Ok(())
+}
+
+fn show_scene(vm: &mut Vm<'_>, trace: bool) {
+    if trace {
+        for event in vm.take_audio() {
+            println!("audio {event:?}");
+        }
+        let scene = vm.scene();
+        println!("background {:?}", scene.background);
+        for (position, path) in &scene.standing {
+            println!("standing {position:?} {path:?}");
+        }
+        for (slot, sprite) in scene
+            .sprites
+            .iter()
+            .rev()
+            .filter(|(_, sprite)| sprite.visible)
+        {
+            println!("sprite {slot} {sprite:?}");
+        }
+    } else {
+        vm.take_audio();
+    }
+    let text = vm.scene().text.trim_end();
+    if !text.is_empty() {
+        println!("{text}");
+    }
 }
 
 struct Console {

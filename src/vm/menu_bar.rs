@@ -2,7 +2,17 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Exec, SystemRequest, Vm};
+use super::{Background, Exec, SystemRequest, Vm};
+
+/// Script-provided style for the in-game menu window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MenuWindowStyle {
+    pub font_size: [i32; 2],
+    pub spacing: [i32; 2],
+    pub bold: bool,
+    pub shadow: bool,
+    pub color: [u8; 3],
+}
 
 /// A script-defined entry in the desktop menu bar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +49,34 @@ impl MenuBarAction {
 }
 
 impl Vm<'_> {
+    pub fn menu_window_style(&self) -> Option<MenuWindowStyle> {
+        self.menu_window_style
+    }
+
+    pub(super) fn set_menu_window_style(&mut self, args: &[&str]) -> Exec {
+        let mut values = [0; 6];
+        for (value, expression) in values.iter_mut().zip(args) {
+            *value = self.number_expr(expression)?;
+        }
+        let [width, height, x_spacing, y_spacing, bold, shadow] = values;
+        let color = if let Some(value) = args.get(6) {
+            let Background::Color(color) = self.background(value)? else {
+                return Err("menusetwindow expects a color".into());
+            };
+            color
+        } else {
+            [0x99; 3]
+        };
+        self.menu_window_style = Some(MenuWindowStyle {
+            font_size: [width, height],
+            spacing: [x_spacing, y_spacing],
+            bold: bold != 0,
+            shadow: shadow != 0,
+            color,
+        });
+        Ok(())
+    }
+
     /// The script-defined menu bar, separate from the in-game right-click menu.
     pub fn menu_bar(&self) -> Option<&[MenuBarEntry]> {
         self.menu_bar.as_deref()

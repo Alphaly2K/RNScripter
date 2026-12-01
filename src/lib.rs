@@ -15,6 +15,6 @@ pub use nsa::{NsaArchive, NsaError};
 pub use script::{Program, ScriptEncoding, ScriptError, ScriptFormat, TextWait};
 pub use vm::{
     AudioEvent, Background, Button, Effect, Input, MenuBarAction, MenuBarEntry, MenuItem,
-    SaveError, Scene, Shake, ShakeAxis, Sprite, SpriteButton, SpriteTransform, StandingPosition,
-    SystemRequest, TextChoiceButton, TextWindow, Vm, VmError, Yield,
+    MenuWindowStyle, SaveError, Scene, Shake, ShakeAxis, Sprite, SpriteButton, SpriteTransform,
+    StandingPosition, SystemRequest, TextChoiceButton, TextWindow, Vm, VmError, Yield,
 };

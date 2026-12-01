@@ -28,6 +28,8 @@ use menu::{Action, Menu};
 use saves::Saves;
 use transition::Transitions;
 
+const SKIP_INTERVAL_MS: u64 = 60;
+
 struct Options {
     root: PathBuf,
     font: Option<PathBuf>,
@@ -150,6 +152,9 @@ fn run() -> HostResult<()> {
                     State::Choice(options.to_vec())
                 }
             };
+            if vm.take_stop_skip_request() && auto_interval == Some(SKIP_INTERVAL_MS) {
+                auto_interval = None;
+            }
             if let Some(interval) = auto_interval {
                 advance_at = now.saturating_add(interval);
             }
@@ -211,9 +216,14 @@ fn run() -> HostResult<()> {
             State::Choice(options) => Some(ChoiceLayout::new(scene, size, options.len())),
             _ => None,
         };
-        let menu_layout = menu
-            .as_ref()
-            .map(|menu| ChoiceLayout::menu(size, menu.labels.len(), menu.body.is_some()));
+        let menu_layout = menu.as_ref().map(|menu| {
+            ChoiceLayout::menu(
+                size,
+                menu.labels.len(),
+                menu.body.is_some(),
+                vm.menu_window_style(),
+            )
+        });
         if dirty || transitions.is_active() {
             transitions.render(&mut canvas, now, dirty, |canvas| {
                 draw.scene(canvas, scene, hide_text)?;
@@ -478,7 +488,7 @@ fn run() -> HostResult<()> {
                         SystemRequest::Lookback => {
                             menu = Some(Menu::history(&history, history.len().saturating_sub(1)));
                         }
-                        SystemRequest::Skip => auto_interval = Some(60),
+                        SystemRequest::Skip => auto_interval = Some(SKIP_INTERVAL_MS),
                         SystemRequest::AutoMode => auto_interval = Some(1800),
                         SystemRequest::End => return Ok(()),
                     }

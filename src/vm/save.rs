@@ -136,6 +136,8 @@ struct Snapshot {
     right_menu: Vec<MenuItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     menu_bar: Option<Vec<MenuBarEntry>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    menu_window_style: Option<MenuWindowStyle>,
     looping_audio: LoopingAudio,
     pause: Option<SavedPause>,
 }
@@ -318,6 +320,7 @@ impl Vm<'_> {
             keep_text_during_buttons: self.keep_text_during_buttons,
             right_menu: self.right_menu.clone(),
             menu_bar: self.menu_bar.clone(),
+            menu_window_style: self.menu_window_style,
             looping_audio: self.looping_audio.clone(),
             pause: self
                 .pause
@@ -440,6 +443,8 @@ impl Vm<'_> {
         self.keep_text_during_buttons = state.keep_text_during_buttons;
         self.right_menu = state.right_menu;
         self.menu_bar = state.menu_bar;
+        self.menu_window_style = state.menu_window_style;
+        self.stop_skip_pending = false;
         self.lookback_flush_pending = true;
         self.audio = state.looping_audio.restart();
         self.looping_audio = state.looping_audio;

@@ -3,13 +3,14 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::Cursor;
+use std::ops::Bound::{Excluded, Unbounded};
 use std::path::Path;
 
 use fontdue::{Font, FontSettings, Metrics};
 use image::{ImageFormat, ImageReader, Limits, RgbaImage};
 use rnscripter::{
-    Background, Button, ImageSpec, ImageTransparency as Transparency, Scene, Sprite, SpriteButton,
-    StandingPosition, TextImageSpec,
+    Background, Button, ImageSpec, ImageTransparency as Transparency, MenuWindowStyle, Scene,
+    Sprite, SpriteButton, StandingPosition, TextImageSpec,
 };
 use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::rect::Rect;
@@ -59,6 +60,7 @@ struct TextStyle {
     line_height: i32,
     max_width: i32,
     shadow: bool,
+    menu_style: Option<MenuWindowStyle>,
 }
 
 struct Glyph<'a> {
@@ -111,6 +113,15 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 ),
             )?;
         }
+        let background_sprites = scene
+            .sprites
+            .range((Excluded(scene.standing_layer), Unbounded));
+        for (_, sprite) in background_sprites
+            .rev()
+            .filter(|(_, sprite)| sprite.visible)
+        {
+            self.sprite(canvas, sprite)?;
+        }
         for (&position, path) in &scene.standing {
             let (texture, source) = self.image(path, Transparency::KeyTopLeft, 0)?;
             let center = match position {
@@ -126,58 +137,27 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             );
             canvas.copy(texture, source, dst)?;
         }
-        for sprite in scene
-            .sprites
-            .values()
-            .rev()
-            .chain(scene.extended_sprites.values().rev())
-            .filter(|sprite| sprite.visible)
-        {
-            let (texture, source, [r, g, b]) = self.sprite_image(sprite)?;
-            texture.set_alpha_mod(sprite.opacity);
-            texture.set_color_mod(r, g, b);
-            let result = if let Some(transform) = sprite.transform {
-                let [scale_x, scale_y] = transform.scale_percent;
-                if scale_x == 0 || scale_y == 0 {
-                    texture.set_alpha_mod(255);
-                    texture.set_color_mod(255, 255, 255);
-                    continue;
-                }
-                let dimension = |size: u32, percent: i32| {
-                    let result = u64::from(size) * u64::from(percent.unsigned_abs()) / 100;
-                    result.clamp(1, u64::from(i32::MAX as u32 / 2)) as u32
-                };
-                let width = dimension(source.width(), scale_x);
-                let height = dimension(source.height(), scale_y);
-                canvas.copy_ex(
-                    texture,
-                    source,
-                    Rect::new(
-                        sprite.x.saturating_sub(width as i32 / 2),
-                        sprite.y.saturating_sub(height as i32 / 2),
-                        width,
-                        height,
-                    ),
-                    -f64::from(transform.angle_degrees_ccw % 360),
-                    None,
-                    scale_x < 0,
-                    scale_y < 0,
-                )
-            } else {
-                canvas.copy(
-                    texture,
-                    source,
-                    Rect::new(sprite.x, sprite.y, source.width(), source.height()),
-                )
-            };
-            texture.set_alpha_mod(255);
-            texture.set_color_mod(255, 255, 255);
-            result?;
-        }
-        if !hide_text {
-            if scene.text_window_visible {
+        let draw_dialogue = scene.text_window_visible && !hide_text;
+        if scene.window_behind_sprites {
+            self.extended_sprites(canvas, scene)?;
+            if draw_dialogue {
                 self.text_window(canvas, scene)?;
             }
+        }
+        let foreground_sprites = scene.sprites.range(..=scene.standing_layer);
+        for (_, sprite) in foreground_sprites
+            .rev()
+            .filter(|(_, sprite)| sprite.visible)
+        {
+            self.sprite(canvas, sprite)?;
+        }
+        if !scene.window_behind_sprites {
+            self.extended_sprites(canvas, scene)?;
+            if draw_dialogue {
+                self.text_window(canvas, scene)?;
+            }
+        }
+        if !hide_text {
             for button in scene.choice_buttons.values() {
                 let (texture, source) =
                     self.text_image(&button.caption, button.font_size, 0, true)?;
@@ -193,6 +173,62 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 result?;
             }
         }
+        Ok(())
+    }
+
+    fn extended_sprites(&mut self, canvas: &mut Canvas<Window>, scene: &Scene) -> HostResult<()> {
+        for sprite in scene
+            .extended_sprites
+            .values()
+            .rev()
+            .filter(|sprite| sprite.visible)
+        {
+            self.sprite(canvas, sprite)?;
+        }
+        Ok(())
+    }
+
+    fn sprite(&mut self, canvas: &mut Canvas<Window>, sprite: &Sprite) -> HostResult<()> {
+        let (texture, source, [r, g, b]) = self.sprite_image(sprite)?;
+        texture.set_alpha_mod(sprite.opacity);
+        texture.set_color_mod(r, g, b);
+        let result = if let Some(transform) = sprite.transform {
+            let [scale_x, scale_y] = transform.scale_percent;
+            if scale_x == 0 || scale_y == 0 {
+                texture.set_alpha_mod(255);
+                texture.set_color_mod(255, 255, 255);
+                return Ok(());
+            }
+            let dimension = |size: u32, percent: i32| {
+                let result = u64::from(size) * u64::from(percent.unsigned_abs()) / 100;
+                result.clamp(1, u64::from(i32::MAX as u32 / 2)) as u32
+            };
+            let width = dimension(source.width(), scale_x);
+            let height = dimension(source.height(), scale_y);
+            canvas.copy_ex(
+                texture,
+                source,
+                Rect::new(
+                    sprite.x.saturating_sub(width as i32 / 2),
+                    sprite.y.saturating_sub(height as i32 / 2),
+                    width,
+                    height,
+                ),
+                -f64::from(transform.angle_degrees_ccw % 360),
+                None,
+                scale_x < 0,
+                scale_y < 0,
+            )
+        } else {
+            canvas.copy(
+                texture,
+                source,
+                Rect::new(sprite.x, sprite.y, source.width(), source.height()),
+            )
+        };
+        texture.set_alpha_mod(255);
+        texture.set_color_mod(255, 255, 255);
+        result?;
         Ok(())
     }
 
@@ -256,6 +292,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 line_height,
                 max_width,
                 shadow,
+                menu_style: None,
             },
         )
     }
@@ -321,6 +358,7 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 line_height: i32::from(font) + 6,
                 max_width: width as i32 - 2 * margin,
                 shadow: true,
+                menu_style: None,
             },
         );
         canvas.set_clip_rect(None);
@@ -340,7 +378,8 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 canvas.set_draw_color(if active {
                     Color::RGBA(46, 79, 100, 224)
                 } else {
-                    Color::RGBA(12, 20, 30, 220)
+                    let [r, g, b] = choice.background;
+                    Color::RGBA(r, g, b, 220)
                 });
                 canvas.fill_rect(*area)?;
             }
@@ -352,7 +391,8 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                     font: choice.font,
                     line_height: area.height() as i32,
                     max_width: (area.width() as i32 - 16).max(1),
-                    shadow: true,
+                    shadow: choice.shadow,
+                    menu_style: choice.menu_style,
                 },
             )?;
         }
@@ -369,8 +409,13 @@ impl<'a, 'assets> Draw<'a, 'assets> {
             line_height,
             max_width,
             shadow,
+            menu_style,
         }: TextStyle,
     ) -> HostResult<()> {
+        let (horizontal_scale, spacing, bold) = menu_style.map_or((1.0, 0, false), |style| {
+            let [width, height] = style.font_size.map(|size| size.clamp(1, 256) as f32);
+            (width / height, style.spacing[0], style.bold)
+        });
         let mut x = start_x;
         let mut y = start_y.saturating_add(i32::from(font));
         for ch in text.chars() {
@@ -380,16 +425,20 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                 continue;
             }
             let glyph = self.glyph(ch, font)?;
-            let advance = glyph.metrics.advance_width.ceil() as i32;
+            let advance = ((glyph.metrics.advance_width * horizontal_scale).ceil() as i32)
+                .saturating_add(spacing)
+                .max(1);
             if x != start_x && x.saturating_add(advance) > start_x.saturating_add(max_width) {
                 x = start_x;
                 y = y.saturating_add(line_height);
             }
             if let Some(texture) = &mut glyph.texture {
                 let metrics = &glyph.metrics;
-                let left = x.saturating_add(metrics.xmin);
+                let left =
+                    x.saturating_add((metrics.xmin as f32 * horizontal_scale).floor() as i32);
                 let top = y.saturating_sub(metrics.ymin + metrics.height as i32);
-                let area = Rect::new(left, top, metrics.width as u32, metrics.height as u32);
+                let glyph_width = (metrics.width as f32 * horizontal_scale).ceil() as u32;
+                let area = Rect::new(left, top, glyph_width, metrics.height as u32);
                 if shadow {
                     texture.set_color_mod(20, 17, 18);
                     canvas.copy(
@@ -405,6 +454,13 @@ impl<'a, 'assets> Draw<'a, 'assets> {
                     texture.set_color_mod(255, 255, 255);
                 }
                 canvas.copy(texture, None, area)?;
+                if bold {
+                    canvas.copy(
+                        texture,
+                        None,
+                        Rect::new(left.saturating_add(1), top, area.width(), area.height()),
+                    )?;
+                }
             }
             x = x.saturating_add(advance);
         }
@@ -660,6 +716,9 @@ pub struct ChoiceLayout {
     pub rows: Vec<Rect>,
     font: u16,
     script_positioned: bool,
+    background: [u8; 3],
+    shadow: bool,
+    menu_style: Option<MenuWindowStyle>,
 }
 
 impl ChoiceLayout {
@@ -706,11 +765,25 @@ impl ChoiceLayout {
             rows,
             font,
             script_positioned,
+            background: [12, 20, 30],
+            shadow: true,
+            menu_style: None,
         }
     }
 
-    pub fn menu((width, height): (u32, u32), count: usize, body: bool) -> Self {
-        let row_height = (height / (count as u32 + 2)).clamp(12, 42);
+    pub fn menu(
+        (width, height): (u32, u32),
+        count: usize,
+        body: bool,
+        style: Option<MenuWindowStyle>,
+    ) -> Self {
+        let max_height = (height / (count as u32 + 2)).max(12);
+        let row_height = style.map_or(max_height.min(42), |style| {
+            style.font_size[1]
+                .saturating_add(style.spacing[1])
+                .saturating_add(6)
+                .clamp(12, max_height as i32) as u32
+        });
         let row_width = (width * 2 / 3).min(460);
         let room = height.saturating_sub(row_height * count as u32);
         let top = if body {
@@ -730,8 +803,13 @@ impl ChoiceLayout {
             .collect();
         Self {
             rows,
-            font: (row_height * 3 / 5) as u16,
+            font: style.map_or((row_height * 3 / 5) as u16, |style| {
+                style.font_size[1].clamp(8, (row_height - 4) as i32) as u16
+            }),
             script_positioned: false,
+            background: style.map_or([12, 20, 30], |style| style.color),
+            shadow: style.is_none_or(|style| style.shadow),
+            menu_style: style,
         }
     }
 

@@ -11,7 +11,7 @@ use buttons::SpriteControl;
 use custom_choices::CustomChoice;
 pub use custom_choices::TextChoiceButton;
 
-pub use menu_bar::{MenuBarAction, MenuBarEntry};
+pub use menu_bar::{MenuBarAction, MenuBarEntry, MenuWindowStyle};
 pub use save::SaveError;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,6 +132,10 @@ pub struct Shake {
     pub duration_ms: u32,
 }
 
+const fn default_standing_layer() -> u16 {
+    499
+}
+
 /// The published frame in script coordinates. Paint sprites from largest slot to smallest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scene {
@@ -141,6 +145,12 @@ pub struct Scene {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extended_sprites: BTreeMap<u16, Sprite>,
     pub standing: BTreeMap<StandingPosition, String>,
+    /// Ordinary sprite slots above this threshold are behind standing portraits.
+    #[serde(default = "default_standing_layer")]
+    pub standing_layer: u16,
+    /// Place the dialogue window behind the foreground ordinary sprites.
+    #[serde(default)]
+    pub window_behind_sprites: bool,
     pub text: String,
     pub text_window: Option<TextWindow>,
     pub text_window_visible: bool,
@@ -167,6 +177,8 @@ impl Default for Scene {
             sprites: BTreeMap::new(),
             extended_sprites: BTreeMap::new(),
             standing: BTreeMap::new(),
+            standing_layer: default_standing_layer(),
+            window_behind_sprites: false,
             text: String::new(),
             text_window: None,
             text_window_visible: false,
@@ -369,7 +381,9 @@ pub struct Vm<'a> {
     keep_text_during_buttons: bool,
     right_menu: Vec<MenuItem>,
     menu_bar: Option<Vec<MenuBarEntry>>,
+    menu_window_style: Option<MenuWindowStyle>,
     lookback_flush_pending: bool,
+    stop_skip_pending: bool,
     audio: Vec<AudioEvent>,
     looping_audio: save::LoopingAudio,
     last_now_ms: u64,
@@ -423,7 +437,9 @@ impl<'a> Vm<'a> {
             keep_text_during_buttons: false,
             right_menu: Vec::new(),
             menu_bar: None,
+            menu_window_style: None,
             lookback_flush_pending: false,
+            stop_skip_pending: false,
             audio: Vec::new(),
             looping_audio: save::LoopingAudio::default(),
             last_now_ms: 0,
@@ -472,6 +488,11 @@ impl<'a> Vm<'a> {
     /// Return and clear a pending request to discard the host's dialogue history.
     pub fn take_lookback_flush(&mut self) -> bool {
         std::mem::take(&mut self.lookback_flush_pending)
+    }
+
+    /// Consume a script request to stop fast-forwarding dialogue.
+    pub fn take_stop_skip_request(&mut self) -> bool {
+        std::mem::take(&mut self.stop_skip_pending)
     }
 
     pub fn take_audio(&mut self) -> Vec<AudioEvent> {
@@ -790,6 +811,8 @@ impl<'a> Vm<'a> {
         self.loops.clear();
         self.scene = Scene {
             window_effect: self.scene.window_effect.take(),
+            standing_layer: self.scene.standing_layer,
+            window_behind_sprites: self.scene.window_behind_sprites,
             ..Scene::default()
         };
         self.staged_background = Background::Color([0; 3]);
@@ -857,6 +880,10 @@ impl<'a> Vm<'a> {
             "insertmenu" => {
                 count(&args, 2, 3)?;
                 self.insert_menu_bar_entry(&args)?;
+            }
+            "menusetwindow" => {
+                count(&args, 6, 7)?;
+                self.set_menu_window_style(&args)?;
             }
             "rmenu" => {
                 if args.is_empty() || !args.len().is_multiple_of(2) {
@@ -1211,6 +1238,18 @@ impl<'a> Vm<'a> {
             "erasetextwindow" => {
                 count(&args, 1, 1)?;
                 self.keep_text_during_effects = self.number_expr(args[0])? == 0;
+            }
+            "humanz" => {
+                count(&args, 1, 1)?;
+                self.scene.standing_layer = self.sprite_slot(args[0])?;
+            }
+            "windowback" => {
+                count(&args, 0, 0)?;
+                self.scene.window_behind_sprites = true;
+            }
+            "skipoff" => {
+                count(&args, 0, 0)?;
+                self.stop_skip_pending = true;
             }
             "windoweffect" => {
                 count(&args, 1, 3)?;
