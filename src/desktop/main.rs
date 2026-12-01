@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use rnscripter::{
-    AudioEvent, ButtonKey, Input, MenuSound, Program, ScriptEncoding, ScriptFormat, SystemRequest,
-    TextSpeed, Vm, Yield,
+    AudioEvent, ButtonKey, Input, MenuSound, Program, ScriptEncoding, SystemRequest, TextSpeed, Vm,
+    Yield,
 };
 use sdl2::event::Event;
 use sdl2::keyboard::{KeyboardState, Keycode, Scancode};
@@ -61,11 +61,7 @@ fn run() -> HostResult<()> {
     };
     let assets = Assets::open(&options.root)?;
     let (format, script) = host_script::read_script(&options.root)?;
-    let encoding = options.encoding.or(match format {
-        ScriptFormat::NscriptDat => Some(ScriptEncoding::ShiftJis),
-        ScriptFormat::Plain => None,
-    });
-    let program = match encoding {
+    let program = match options.encoding {
         Some(encoding) => Program::from_bytes(&script, format, encoding),
         None => Program::from_bytes_auto(&script, format),
     }?;
@@ -1116,7 +1112,7 @@ fn options() -> HostResult<Option<Options>> {
         match arg.to_str() {
             Some("-h" | "--help") => {
                 println!(
-                    "Usage: rnscripter-play [--font FONT] [--shift-jis | --utf8] [--software] [--mute] [--save-dir DIRECTORY] [--translation-patch PATH] GAME_DIRECTORY"
+                    "Usage: rnscripter-play [--font FONT] [--shift-jis | --utf8 | --latin1] [--software] [--mute] [--save-dir DIRECTORY] [--translation-patch PATH] GAME_DIRECTORY"
                 );
                 return Ok(None);
             }
@@ -1125,6 +1121,7 @@ fn options() -> HostResult<Option<Options>> {
             }
             Some("--shift-jis") => encoding = Some(ScriptEncoding::ShiftJis),
             Some("--utf8") => encoding = Some(ScriptEncoding::Utf8),
+            Some("--latin1") => encoding = Some(ScriptEncoding::Latin1),
             Some("--software") => software = true,
             Some("--mute") => mute = true,
             Some("--save-dir") => {

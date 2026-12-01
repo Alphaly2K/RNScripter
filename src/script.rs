@@ -14,6 +14,42 @@ pub enum ScriptFormat {
 pub enum ScriptEncoding {
     Utf8,
     ShiftJis,
+    Latin1,
+}
+
+impl ScriptEncoding {
+    pub(crate) fn decode(self, bytes: &[u8]) -> Option<Cow<'_, str>> {
+        match self {
+            Self::Utf8 => std::str::from_utf8(bytes).ok().map(Cow::Borrowed),
+            Self::ShiftJis => {
+                encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(bytes)
+            }
+            Self::Latin1 => Some(decode_latin1(bytes)),
+        }
+    }
+
+    pub(crate) fn encode(self, text: &str) -> Option<Cow<'_, [u8]>> {
+        match self {
+            Self::Utf8 => Some(Cow::Borrowed(text.as_bytes())),
+            Self::ShiftJis => {
+                let (bytes, _, errors) = encoding_rs::SHIFT_JIS.encode(text);
+                (!errors).then_some(bytes)
+            }
+            Self::Latin1 if text.is_ascii() => Some(Cow::Borrowed(text.as_bytes())),
+            Self::Latin1 => text
+                .chars()
+                .map(|ch| u8::try_from(u32::from(ch)).ok())
+                .collect::<Option<Vec<_>>>()
+                .map(Cow::Owned),
+        }
+    }
+}
+
+pub(crate) fn decode_latin1(bytes: &[u8]) -> Cow<'_, str> {
+    match std::str::from_utf8(bytes) {
+        Ok(ascii) if ascii.is_ascii() => Cow::Borrowed(ascii),
+        _ => Cow::Owned(bytes.iter().map(|&byte| char::from(byte)).collect()),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -76,6 +112,13 @@ pub(crate) enum Op {
     },
 }
 
+fn invalid_encoding(encoding: ScriptEncoding) -> ScriptError {
+    ScriptError {
+        line: None,
+        message: format!("script contains invalid {encoding:?} bytes"),
+    }
+}
+
 fn decode_script(bytes: &[u8], format: ScriptFormat) -> Cow<'_, [u8]> {
     match format {
         ScriptFormat::Plain => Cow::Borrowed(bytes),
@@ -92,29 +135,35 @@ impl Program {
         Self::from_decoded_bytes(&decode_script(bytes, format), encoding)
     }
 
-    /// Use UTF-8 for valid UTF-8 script data and Shift-JIS otherwise.
+    /// Detect UTF-8 and Shift-JIS, with a Latin-1 fallback for legacy single-byte dialogue.
     pub fn from_bytes_auto(bytes: &[u8], format: ScriptFormat) -> Result<Self, ScriptError> {
         let decoded = decode_script(bytes, format);
-        let encoding = if std::str::from_utf8(&decoded).is_ok() {
-            ScriptEncoding::Utf8
-        } else {
-            ScriptEncoding::ShiftJis
-        };
-        Self::from_decoded_bytes(&decoded, encoding)
+        if (format == ScriptFormat::Plain || !decoded.is_ascii())
+            && let Some(text) = ScriptEncoding::Utf8.decode(&decoded)
+        {
+            return Self::parse_encoded(&text, ScriptEncoding::Utf8);
+        }
+        if let Some(text) = ScriptEncoding::ShiftJis.decode(&decoded) {
+            return Self::parse_encoded(&text, ScriptEncoding::ShiftJis);
+        }
+        if decoded.split(|&byte| byte == b'\n').any(|line| {
+            let line = line.trim_ascii_start();
+            line.starts_with(b"`") && ScriptEncoding::ShiftJis.decode(line).is_none()
+        }) {
+            return Self::parse_encoded(&decode_latin1(&decoded), ScriptEncoding::Latin1);
+        }
+        Err(invalid_encoding(ScriptEncoding::ShiftJis))
     }
 
     fn from_decoded_bytes(bytes: &[u8], encoding: ScriptEncoding) -> Result<Self, ScriptError> {
-        let text = match encoding {
-            ScriptEncoding::Utf8 => std::str::from_utf8(bytes).ok().map(Cow::Borrowed),
-            ScriptEncoding::ShiftJis => {
-                encoding_rs::SHIFT_JIS.decode_without_bom_handling_and_without_replacement(bytes)
-            }
-        }
-        .ok_or_else(|| ScriptError {
-            line: None,
-            message: format!("script contains invalid {encoding:?} bytes"),
-        })?;
-        let mut program = Self::parse(&text)?;
+        let text = encoding
+            .decode(bytes)
+            .ok_or_else(|| invalid_encoding(encoding))?;
+        Self::parse_encoded(&text, encoding)
+    }
+
+    fn parse_encoded(text: &str, encoding: ScriptEncoding) -> Result<Self, ScriptError> {
+        let mut program = Self::parse(text)?;
         program.encoding = encoding;
         if let Some(legacy) = &mut program.legacy_wait_layout {
             legacy.encoding = encoding;
@@ -583,6 +632,23 @@ fn at(line: usize, message: impl Into<String>) -> ScriptError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_legacy_single_byte_dialogue_and_arguments() {
+        let source = b"*start\nmov $0,\"caf\xe9\"\n`caf\xe9 @\nend\n";
+        let packed: Vec<_> = source.iter().map(|byte| byte ^ 0x84).collect();
+        let program = Program::from_bytes_auto(&packed, ScriptFormat::NscriptDat).unwrap();
+        assert_eq!(program.encoding, ScriptEncoding::Latin1);
+        let expected = Program::parse("*start\nmov $0,\"café\"\n`café @\nend\n").unwrap();
+        assert_eq!(program.ops, expected.ops);
+        assert_eq!(
+            program.encoding.encode("café").as_deref(),
+            Some(b"caf\xe9".as_slice())
+        );
+        assert!(
+            Program::from_bytes_auto(b"*start\nmov $0,\"\x82\"\n", ScriptFormat::Plain).is_err()
+        );
+    }
 
     #[test]
     fn decodes_multibyte_text_before_tokenizing_wait_markers() {

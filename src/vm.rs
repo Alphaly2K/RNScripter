@@ -2986,6 +2986,7 @@ impl<'a> Vm<'a> {
                         encoding_rs::SHIFT_JIS.decode_without_bom_handling(part).0
                     }
                     ScriptEncoding::Utf8 => String::from_utf8_lossy(part),
+                    ScriptEncoding::Latin1 => crate::script::decode_latin1(part),
                 };
                 self.strings.insert(destination, part.into_owned());
             }
@@ -4741,21 +4742,14 @@ fn remove_wait_escapes(text: &str) -> Cow<'_, str> {
 }
 
 fn script_bytes(text: &str, encoding: ScriptEncoding) -> Exec<Cow<'_, [u8]>> {
-    match encoding {
-        ScriptEncoding::ShiftJis => {
-            let (bytes, _, errors) = encoding_rs::SHIFT_JIS.encode(text);
-            if errors {
-                return Err("string contains characters outside Shift-JIS".into());
-            }
-            Ok(bytes)
-        }
-        ScriptEncoding::Utf8 => Ok(Cow::Borrowed(text.as_bytes())),
-    }
+    encoding
+        .encode(text)
+        .ok_or_else(|| format!("string contains characters outside {encoding:?}"))
 }
 
 fn format_script_number(value: i32, encoding: ScriptEncoding) -> String {
     let text = value.to_string();
-    if encoding == ScriptEncoding::Utf8 {
+    if encoding != ScriptEncoding::ShiftJis {
         return text;
     }
     text.bytes()

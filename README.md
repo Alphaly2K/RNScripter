@@ -12,7 +12,7 @@ cargo run --locked --features desktop --bin rnscripter-play -- demos/crossing
 
 Use the mouse or arrow keys and Enter to select an option. Click or press Enter to advance. Escape and right click open the game menu when the script allows it. F5 and F9 open the save and load menus. F10 opens the script-defined menu bar when the game supplies one. Saves and unlocked progress use the platform's application data directory by default. `--save-dir DIRECTORY` selects a different directory.
 
-The host looks for `0.txt`, `00.txt`, or `nscript.dat` and reads loose assets and plain NSA, SAR, and NS2 archives. Plain scripts may be split into numbered files in the game directory. Use `--font FONT` to supply a font with the game's character set. `--shift-jis` and `--utf8` override the script encoding. Desktop sound supports WAV, Ogg Vorbis, and MP3. MIDI playback is available on macOS.
+The host looks for `0.txt`, `00.txt`, or `nscript.dat` and reads loose assets and plain NSA, SAR, and NS2 archives. Plain scripts may be split into numbered files in the game directory. Use `--font FONT` to supply a font with the game's character set. Use `--shift-jis`, `--utf8`, or `--latin1` to override the script encoding. Desktop sound supports WAV, Ogg Vorbis, and MP3. MIDI playback is available on macOS.
 
 ## Run a terminal trace
 
@@ -20,7 +20,7 @@ The host looks for `0.txt`, `00.txt`, or `nscript.dat` and reads loose assets an
 cargo run --locked -- --trace demos/crossing/0.txt
 ```
 
-Press Enter to advance and enter `1` or `2` to choose a route. `--trace` prints scene changes and audio requests. The terminal host is intended for script debugging. It uses UTF-8 when the script is valid UTF-8, with Shift-JIS as the fallback. Use `--shift-jis` or `--utf8` to override detection.
+Press Enter to advance and enter `1` or `2` to choose a route. `--trace` prints scene changes and audio requests. The terminal host is intended for script debugging. It detects UTF-8, Shift-JIS, and legacy Latin-1 dialogue. Use `--shift-jis`, `--utf8`, or `--latin1` to override detection.
 
 ## Translation patches
 

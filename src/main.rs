@@ -17,7 +17,7 @@ mod host_assets;
 mod host_script;
 mod host_translation;
 
-const USAGE: &str = "Usage: rnscripter [--shift-jis|--utf8] [--trace] [--translation-patch PATH] SCRIPT_OR_GAME_DIRECTORY";
+const USAGE: &str = "Usage: rnscripter [--shift-jis|--utf8|--latin1] [--trace] [--translation-patch PATH] SCRIPT_OR_GAME_DIRECTORY";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut encoding = None;
@@ -29,6 +29,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         match arg.to_str() {
             Some("--shift-jis") => encoding = Some(ScriptEncoding::ShiftJis),
             Some("--utf8") => encoding = Some(ScriptEncoding::Utf8),
+            Some("--latin1") => encoding = Some(ScriptEncoding::Latin1),
             Some("--trace") => trace = true,
             Some("--translation-patch") => {
                 translation_patch = Some(PathBuf::from(

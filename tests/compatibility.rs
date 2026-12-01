@@ -760,9 +760,10 @@ cmp %7,$5,"ｶ"
 end
 "#,
         );
-        let bytes = match encoding {
-            ScriptEncoding::Utf8 => script.as_bytes().to_vec(),
-            ScriptEncoding::ShiftJis => encoding_rs::SHIFT_JIS.encode(&script).0.into_owned(),
+        let bytes = if encoding == ScriptEncoding::ShiftJis {
+            encoding_rs::SHIFT_JIS.encode(&script).0.into_owned()
+        } else {
+            script.as_bytes().to_vec()
         };
         let program = Program::from_bytes(&bytes, ScriptFormat::Plain, encoding).unwrap();
         let mut vm = Vm::new(&program);
@@ -1046,9 +1047,10 @@ clickstr "",0
 end
 "#;
     for encoding in [ScriptEncoding::Utf8, ScriptEncoding::ShiftJis] {
-        let bytes = match encoding {
-            ScriptEncoding::Utf8 => source.as_bytes().to_vec(),
-            ScriptEncoding::ShiftJis => encoding_rs::SHIFT_JIS.encode(source).0.into_owned(),
+        let bytes = if encoding == ScriptEncoding::ShiftJis {
+            encoding_rs::SHIFT_JIS.encode(source).0.into_owned()
+        } else {
+            source.as_bytes().to_vec()
         };
         let program = Program::from_bytes(&bytes, ScriptFormat::Plain, encoding).unwrap();
         let mut vm = Vm::new(&program);
@@ -1094,9 +1096,10 @@ _@ソ_\続
 前%2_@3%slot_@後
 end
 "#;
-        let bytes = match encoding {
-            ScriptEncoding::Utf8 => source.as_bytes().to_vec(),
-            ScriptEncoding::ShiftJis => encoding_rs::SHIFT_JIS.encode(source).0.into_owned(),
+        let bytes = if encoding == ScriptEncoding::ShiftJis {
+            encoding_rs::SHIFT_JIS.encode(source).0.into_owned()
+        } else {
+            source.as_bytes().to_vec()
         };
         let program = Program::from_bytes(&bytes, ScriptFormat::Plain, encoding).unwrap();
         let mut vm = Vm::new(&program);
