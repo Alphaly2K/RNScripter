@@ -2040,6 +2040,34 @@ impl<'a> Vm<'a> {
                 };
                 self.strings.insert(destination, part.into_owned());
             }
+            "split" | "splitstring" => {
+                count(&args, 3, usize::MAX)?;
+                let text = self.string_expr(args[0])?;
+                let separator = self.string_expr(args[1])?.chars().next();
+                let mut pieces = text.split(|character| Some(character) == separator);
+                for arg in &args[2..] {
+                    let piece = pieces.next().unwrap_or_default();
+                    if arg.starts_with('$') {
+                        let slot = self.slot(arg, '$')?;
+                        self.strings.insert(slot, piece.to_owned());
+                    } else {
+                        let destination = self.number_target(arg)?;
+                        self.write_number(destination, decimal_prefix(piece));
+                    }
+                }
+            }
+            "sin" | "cos" | "tan" => {
+                count(&args, 2, 2)?;
+                let destination = self.number_target(args[0])?;
+                let degrees = f64::from(self.number_expr(args[1])?);
+                let radians = std::f64::consts::PI * degrees / 180.0;
+                let value = match name {
+                    "sin" => radians.sin(),
+                    "cos" => radians.cos(),
+                    _ => radians.tan(),
+                };
+                self.write_number(destination, (value * 1000.0) as i32);
+            }
             "add" | "sub" | "mul" | "div" | "mod" | "inc" | "dec" => {
                 self.arithmetic(name, &args)?
             }

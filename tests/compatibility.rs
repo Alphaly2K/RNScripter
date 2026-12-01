@@ -461,3 +461,37 @@ end
         );
     }
 }
+
+#[test]
+fn split_assigns_mixed_destinations_and_trig_uses_fixed_point() {
+    let program = Program::parse(
+        r#"*start
+dim ?0[1]
+split "日本語|  -15px||3|unused","|",$0,?0[0],$1,%0
+splitstring "甲、乙","、",$2,$3,$4,%1
+mov %2,?0[0]
+sin %3,90
+cos %4,180
+tan ?0[1],30
+mov %5,?0[1]
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
+    assert_eq!(
+        [
+            vm.string(0),
+            vm.string(1),
+            vm.string(2),
+            vm.string(3),
+            vm.string(4)
+        ],
+        ["日本語", "", "甲", "乙", ""]
+    );
+    assert_eq!(
+        (0..6).map(|slot| vm.number(slot)).collect::<Vec<_>>(),
+        [3, 0, -15, 1000, -1000, 577]
+    );
+}
