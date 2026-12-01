@@ -57,6 +57,13 @@ impl<'a> NsaArchive<'a> {
         })
     }
 
+    /// Check whether the index names a resource with a nonempty payload.
+    pub fn contains_nonempty(&self, path: &str) -> bool {
+        self.entries
+            .get(&normalize(path))
+            .is_some_and(|entry| !entry.range.is_empty())
+    }
+
     /// Borrow an uncompressed resource by its case-insensitive archive path.
     pub fn read(&self, path: &str) -> Result<Option<&'a [u8]>, NsaError> {
         let Some(entry) = self.entries.get(&normalize(path)) else {

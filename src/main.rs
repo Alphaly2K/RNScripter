@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
+use std::cell::OnceCell;
 use std::error::Error;
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use rnscripter::{Input, Program, ScriptEncoding, SystemRequest, Vm, Yield};
 
+#[allow(dead_code)]
+mod host_assets;
 mod host_script;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -34,6 +37,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (format, script) = host_script::read_script(&path)?;
     let program = Program::from_bytes(&script, format, encoding)?;
     let mut vm = Vm::with_seed(&program, RandomState::new().hash_one(()));
+    let root = if path.is_dir() {
+        path.as_path()
+    } else {
+        path.parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+    };
+    let files = OnceCell::new();
+    let assets = OnceCell::new();
     let console = Console::new();
     let start = Instant::now();
     let mut input = None;
@@ -67,6 +79,16 @@ fn main() -> Result<(), Box<dyn Error>> {
                     "down" => Some(Input::Wheel { up: false }),
                     id => id.parse().ok().map(Input::Button),
                 };
+                continue;
+            }
+            Yield::FileExists(name) => {
+                let name = name.to_owned();
+                let files = files.get_or_init(|| host_assets::GameFiles::open(root));
+                let files = files.as_ref().map_err(ToString::to_string)?;
+                let assets = assets.get_or_init(|| files.assets());
+                let assets = assets.as_ref().map_err(ToString::to_string)?;
+                assets.sync_sar(vm.sar_paths())?;
+                input = Some(Input::FileExists(assets.exists(&name)?));
                 continue;
             }
             Yield::Message { title, text } => {

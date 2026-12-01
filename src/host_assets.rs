@@ -118,6 +118,32 @@ impl Assets<'_> {
         Ok(true)
     }
 
+    pub fn exists(&self, path: &str) -> HostResult<bool> {
+        if let Some(full) = find_file(self.root, path)? {
+            let metadata = fs::metadata(full)?;
+            if metadata.is_file() && metadata.len() != 0 {
+                return Ok(true);
+            }
+        }
+        let script = self.script_sar.borrow();
+        let present = |bytes: Option<&[u8]>| bytes.is_some_and(|bytes| !bytes.is_empty());
+        if script.paths.is_empty() {
+            Ok(self.archives.iter().any(|archive| match archive {
+                PackedArchive::Nsa(archive) => archive.contains_nonempty(path),
+                PackedArchive::Ns2(archive) => present(archive.read(path)),
+            }) || present(
+                self.default_sar
+                    .as_ref()
+                    .and_then(|archive| archive.read(path)),
+            ))
+        } else {
+            Ok(script
+                .archives
+                .iter()
+                .any(|(_, archive)| present(archive.read(path))))
+        }
+    }
+
     pub fn read(&self, path: &str) -> HostResult<Cow<'_, [u8]>> {
         if let Some(full) = find_file(self.root, path)? {
             return Ok(Cow::Owned(fs::read(full)?));

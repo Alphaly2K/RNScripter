@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
+#[path = "../host_assets.rs"]
 mod assets;
 mod audio;
 mod draw;
@@ -113,6 +114,7 @@ fn run() -> HostResult<()> {
     loop {
         let now = clock.elapsed().as_millis() as u64;
         let mut action = None;
+        let mut file_check = None;
         if auto_interval.is_some()
             && menu.is_none()
             && (matches!(current, State::Advance) || vm.is_text_button_wait())
@@ -138,6 +140,10 @@ fn run() -> HostResult<()> {
                 Yield::Button => State::Button,
                 Yield::Timer { until_ms } => State::Timer(until_ms),
                 Yield::Budget => State::Budget,
+                Yield::FileExists(path) => {
+                    file_check = Some(path.to_owned());
+                    State::System
+                }
                 Yield::Message { title, text } => {
                     if let Err(error) = show_simple_message_box(
                         MessageBoxFlag::INFORMATION,
@@ -161,6 +167,9 @@ fn run() -> HostResult<()> {
             };
             if assets.sync_sar(vm.sar_paths())? {
                 draw.clear_asset_cache();
+            }
+            if let Some(path) = file_check {
+                input = Some(Input::FileExists(assets.exists(&path)?));
             }
             if vm.take_stop_skip_request() && auto_interval == Some(SKIP_INTERVAL_MS) {
                 auto_interval = None;
@@ -274,7 +283,7 @@ fn run() -> HostResult<()> {
             .filter(|_| menu.is_none())
             .map_or(u64::MAX, |at| at.saturating_sub(now));
         let delay = u64::from(delay).min(until_animation).min(until_button) as u32;
-        let initial = if delay == 0 || action.is_some() {
+        let initial = if delay == 0 || action.is_some() || input.is_some() {
             events.poll_event()
         } else {
             events.wait_event_timeout(delay)

@@ -318,6 +318,7 @@ pub struct MenuItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
     Advance,
+    FileExists(bool),
     /// Zero-based index into the current choice list.
     Choose(usize),
     /// Script button ID, zero for a click outside, or negative one for cancel.
@@ -336,6 +337,8 @@ pub enum Yield<'a> {
     Choice(&'a [String]),
     Button,
     System(SystemRequest),
+    /// Check a game resource and return the result with `Input::FileExists`.
+    FileExists(&'a str),
     /// Display a modal message and resume when the host sends `Input::Advance`.
     Message {
         title: &'a str,
@@ -397,6 +400,10 @@ enum Pause {
         skippable: bool,
     },
     System(SystemRequest),
+    FileExists {
+        path: String,
+        destination: NumberTarget,
+    },
     Message {
         title: String,
         text: String,
@@ -669,6 +676,7 @@ impl<'a> Vm<'a> {
             Some(Pause::Choice { options, .. }) => Yield::Choice(options),
             Some(Pause::Button { .. }) => Yield::Button,
             Some(Pause::System(request)) => Yield::System(*request),
+            Some(Pause::FileExists { path, .. }) => Yield::FileExists(path),
             Some(Pause::Message { title, text }) => Yield::Message { title, text },
             Some(Pause::Timer { until_ms, .. }) => Yield::Timer {
                 until_ms: *until_ms,
@@ -870,6 +878,10 @@ impl<'a> Vm<'a> {
 
     fn resume(&mut self, now_ms: u64, input: Option<Input>) {
         match (&self.pause, input) {
+            (Some(Pause::FileExists { destination, .. }), Some(Input::FileExists(exists))) => {
+                self.write_number(*destination, i32::from(exists));
+            }
+
             (Some(Pause::System(_) | Pause::Message { .. }), Some(Input::Advance)) => {}
             (Some(Pause::Advance { clear_page }), Some(Input::Advance)) => {
                 if *clear_page {
@@ -1128,6 +1140,13 @@ impl<'a> Vm<'a> {
             "killmenu" | "roff" => {
                 count(&args, 0, usize::from(name == "killmenu"))?;
                 self.right_menu_enabled = false;
+            }
+            "fileexist" => {
+                count(&args, 2, 2)?;
+                self.pause = Some(Pause::FileExists {
+                    destination: self.number_target(args[0])?,
+                    path: self.string_expr(args[1])?,
+                });
             }
             "mesbox" => {
                 count(&args, 2, 2)?;

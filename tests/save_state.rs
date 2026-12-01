@@ -683,3 +683,31 @@ end
         [restored.number(2), restored.number(3)]
     );
 }
+
+#[test]
+fn a_saved_file_check_waits_for_the_host_and_writes_its_array_result() {
+    let program = Program::parse(
+        r#"*start
+dim ?0[1]
+fileexist ?0[1],"data.bmp"
+mov %0,?0[1]
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::FileExists("data.bmp"));
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 5)
+        .unwrap();
+    assert_eq!(
+        restored.run(6, Some(Input::Advance), 100).unwrap(),
+        Yield::FileExists("data.bmp")
+    );
+    assert_eq!(
+        restored.run(7, Some(Input::FileExists(true)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(restored.number(0), 1);
+}

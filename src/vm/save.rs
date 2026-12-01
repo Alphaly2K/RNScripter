@@ -215,6 +215,10 @@ enum SavedPause {
         skippable: bool,
     },
     System(SystemRequest),
+    FileExists {
+        path: String,
+        destination: NumberTarget,
+    },
     Message {
         title: String,
         text: String,
@@ -258,6 +262,10 @@ impl SavedPause {
                 skippable: *skippable,
             },
             Pause::System(request) => Self::System(*request),
+            Pause::FileExists { path, destination } => Self::FileExists {
+                path: path.clone(),
+                destination: *destination,
+            },
             Pause::Message { title, text } => Self::Message {
                 title: title.clone(),
                 text: text.clone(),
@@ -299,6 +307,7 @@ impl SavedPause {
                 skippable,
             },
             Self::System(request) => Pause::System(request),
+            Self::FileExists { path, destination } => Pause::FileExists { path, destination },
             Self::Message { title, text } => Pause::Message { title, text },
             Self::End => Pause::End,
         }
@@ -439,6 +448,7 @@ impl Vm<'_> {
                 ..
             }) => Some(*target),
             Some(SavedPause::Button { slot, .. }) => Some(*slot),
+            Some(SavedPause::FileExists { destination, .. }) => Some(*destination),
             _ => None,
         };
         if let Some(NumberTarget::Array { slot, index }) = pending_target
