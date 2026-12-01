@@ -85,6 +85,10 @@ struct Snapshot {
     script: [u8; 32],
     pc: usize,
     calls: Vec<usize>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    subroutines: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    call_arguments: BTreeMap<usize, Vec<String>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     loops: Vec<ForLoop>,
     numbers: BTreeMap<u16, i32>,
@@ -105,6 +109,10 @@ struct Snapshot {
     archive_enabled: bool,
     globals_enabled: bool,
     right_menu_enabled: bool,
+    #[serde(default)]
+    keep_text_during_effects: bool,
+    #[serde(default)]
+    keep_text_during_buttons: bool,
     right_menu: Vec<MenuItem>,
     looping_audio: LoopingAudio,
     pause: Option<SavedPause>,
@@ -215,6 +223,8 @@ impl Vm<'_> {
             script: self.program.digest,
             pc: self.pc,
             calls: self.calls.clone(),
+            subroutines: self.subroutines.clone(),
+            call_arguments: self.call_arguments.clone(),
             loops: self.loops.clone(),
             numbers,
             strings,
@@ -232,6 +242,8 @@ impl Vm<'_> {
             archive_enabled: self.archive_enabled,
             globals_enabled: self.globals_enabled,
             right_menu_enabled: self.right_menu_enabled,
+            keep_text_during_effects: self.keep_text_during_effects,
+            keep_text_during_buttons: self.keep_text_during_buttons,
             right_menu: self.right_menu.clone(),
             looping_audio: self.looping_audio.clone(),
             pause: self
@@ -257,6 +269,13 @@ impl Vm<'_> {
         let eof = self.program.ops.len();
         if state.pc > eof || state.calls.iter().any(|&target| target > eof) {
             return Err(SaveError::InvalidState("instruction address out of range"));
+        }
+        if state
+            .call_arguments
+            .keys()
+            .any(|&depth| depth == 0 || depth > state.calls.len())
+        {
+            return Err(SaveError::InvalidState("invalid user command continuation"));
         }
         if state.loops.iter().any(|frame| {
             frame.body == 0 || frame.body > eof || frame.call_depth > state.calls.len()
@@ -293,6 +312,8 @@ impl Vm<'_> {
         }
         self.pc = state.pc;
         self.calls = state.calls;
+        self.subroutines = state.subroutines;
+        self.call_arguments = state.call_arguments;
         self.loops = state.loops;
         self.numbers = state.numbers;
         self.strings = state.strings;
@@ -310,6 +331,8 @@ impl Vm<'_> {
         self.archive_enabled = state.archive_enabled;
         self.globals_enabled = state.globals_enabled;
         self.right_menu_enabled = state.right_menu_enabled;
+        self.keep_text_during_effects = state.keep_text_during_effects;
+        self.keep_text_during_buttons = state.keep_text_during_buttons;
         self.right_menu = state.right_menu;
         self.lookback_flush_pending = true;
         self.audio = state.looping_audio.restart();

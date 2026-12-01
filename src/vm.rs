@@ -7,7 +7,7 @@ use animation::Animation;
 
 pub use save::SaveError;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
@@ -289,6 +289,8 @@ pub struct Vm<'a> {
     program: &'a Program,
     pc: usize,
     calls: Vec<usize>,
+    subroutines: BTreeSet<String>,
+    call_arguments: BTreeMap<usize, Vec<String>>,
     loops: Vec<ForLoop>,
     numbers: BTreeMap<u16, i32>,
     strings: BTreeMap<u16, String>,
@@ -306,6 +308,8 @@ pub struct Vm<'a> {
     archive_enabled: bool,
     globals_enabled: bool,
     right_menu_enabled: bool,
+    keep_text_during_effects: bool,
+    keep_text_during_buttons: bool,
     right_menu: Vec<MenuItem>,
     lookback_flush_pending: bool,
     audio: Vec<AudioEvent>,
@@ -328,6 +332,8 @@ impl<'a> Vm<'a> {
                 .copied()
                 .unwrap_or(0),
             calls: Vec::new(),
+            subroutines: BTreeSet::new(),
+            call_arguments: BTreeMap::new(),
             loops: Vec::new(),
             numbers: BTreeMap::new(),
             strings: BTreeMap::new(),
@@ -345,6 +351,8 @@ impl<'a> Vm<'a> {
             archive_enabled: false,
             globals_enabled: false,
             right_menu_enabled: true,
+            keep_text_during_effects: false,
+            keep_text_during_buttons: false,
             right_menu: Vec::new(),
             lookback_flush_pending: false,
             audio: Vec::new(),
@@ -631,6 +639,8 @@ impl<'a> Vm<'a> {
         }
         self.pc = start;
         self.calls.clear();
+        self.call_arguments.clear();
+        self.keep_text_during_effects = false;
         self.loops.clear();
         self.scene = Scene {
             window_effect: self.scene.window_effect.take(),
@@ -651,6 +661,15 @@ impl<'a> Vm<'a> {
     }
 
     fn execute(&mut self, name: &str, raw: &str, line: usize, now_ms: u64) -> Exec {
+        if self.subroutines.contains(name) {
+            let target = self.label(&format!("*{name}"))?;
+            let args = arguments(raw)?.into_iter().map(str::to_owned).collect();
+            self.calls.push(self.pc);
+            self.call_arguments.insert(self.calls.len(), args);
+            self.pc = target;
+            return Ok(());
+        }
+        let name = name.strip_prefix('_').unwrap_or(name);
         if name.eq_ignore_ascii_case("if") || name.eq_ignore_ascii_case("notif") {
             return self.conditional(name, raw, line, now_ms);
         }
@@ -724,6 +743,15 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.pause = Some(Pause::End);
             }
+            "defsub" => {
+                count(&args, 1, 1)?;
+                let name = args[0].strip_prefix('*').unwrap_or(args[0]);
+                if !valid_alias(name) || name.starts_with('_') {
+                    return Err(format!("invalid subroutine name {name:?}"));
+                }
+                self.subroutines.insert(name.to_ascii_lowercase());
+            }
+            "getparam" | "getparam2" => self.get_parameters(&args, name == "getparam2")?,
             "reset" => {
                 count(&args, 0, 0)?;
                 self.reset()?;
@@ -741,6 +769,7 @@ impl<'a> Vm<'a> {
                 if self.current_loop().is_some() {
                     return Err("return inside an unfinished for loop".into());
                 }
+                self.call_arguments.remove(&self.calls.len());
                 let saved = self.calls.pop().ok_or("return without gosub")?;
                 self.pc = match args.first() {
                     Some(label) => self.label(label)?,
@@ -870,9 +899,16 @@ impl<'a> Vm<'a> {
                     }
                 }
             }
+            "btnnowindowerase" => {
+                count(&args, 0, 0)?;
+                self.keep_text_during_buttons = true;
+            }
             "btnwait" | "btnwait2" => {
                 count(&args, 1, 1)?;
                 let slot = self.slot(args[0], '%')?;
+                if !self.keep_text_during_buttons {
+                    self.scene.text_window_visible = false;
+                }
                 self.scene.sprite_buttons.clear();
                 for &button in &self.sprite_buttons {
                     if let Some(sprite) = self.staged_sprites.get_mut(&button.sprite_slot) {
@@ -890,6 +926,10 @@ impl<'a> Vm<'a> {
                 });
             }
             "setwindow" => self.set_window(&args)?,
+            "erasetextwindow" => {
+                count(&args, 1, 1)?;
+                self.keep_text_during_effects = self.number_expr(args[0])? == 0;
+            }
             "windoweffect" => {
                 count(&args, 1, 3)?;
                 self.scene.window_effect = self.effect(&args)?;
@@ -917,6 +957,9 @@ impl<'a> Vm<'a> {
                 let effect = self.effect(&args[1..])?;
                 self.staged_background = self.background(args[0])?;
                 self.staged_standing.clear();
+                if !self.keep_text_during_effects {
+                    self.scene.text_window_visible = false;
+                }
                 self.publish(effect, now_ms);
             }
             "ld" => {
@@ -925,6 +968,9 @@ impl<'a> Vm<'a> {
                 let image = self.string_expr(args[1])?;
                 let effect = self.effect(&args[2..])?;
                 self.staged_standing.insert(position, image);
+                if !self.keep_text_during_effects {
+                    self.scene.text_window_visible = false;
+                }
                 self.publish(effect, now_ms);
             }
             "cl" => {
@@ -934,6 +980,9 @@ impl<'a> Vm<'a> {
                     self.staged_standing.clear();
                 } else {
                     self.staged_standing.remove(&standing_position(args[0])?);
+                }
+                if !self.keep_text_during_effects {
+                    self.scene.text_window_visible = false;
                 }
                 self.publish(effect, now_ms);
             }
@@ -994,6 +1043,9 @@ impl<'a> Vm<'a> {
             "print" => {
                 count(&args, 1, 3)?;
                 let effect = self.effect(&args)?;
+                if !self.keep_text_during_effects {
+                    self.scene.text_window_visible = false;
+                }
                 self.publish(effect, now_ms);
             }
             "quakex" | "quakey" | "quake" => {
@@ -1056,6 +1108,58 @@ impl<'a> Vm<'a> {
                 });
             }
             _ => return Err(format!("unsupported command {name:?}")),
+        }
+        Ok(())
+    }
+
+    fn get_parameters(&mut self, destinations: &[&str], fill_defaults: bool) -> Exec {
+        if self.current_loop().is_some() {
+            return Err("getparam inside a for loop".into());
+        }
+        let depth = self.calls.len();
+        let arguments = self
+            .call_arguments
+            .remove(&depth)
+            .ok_or("getparam outside a user command")?;
+        if arguments.len() > destinations.len() {
+            return Err("more call arguments than getparam destinations".into());
+        }
+        for (index, &destination) in destinations.iter().enumerate() {
+            let argument = arguments.get(index).map(String::as_str);
+            if argument.is_none() && !fill_defaults {
+                break;
+            }
+            if let Some(target) = destination
+                .strip_prefix('i')
+                .or_else(|| destination.strip_prefix('s'))
+            {
+                let sigil = if destination.starts_with('i') {
+                    '%'
+                } else {
+                    '$'
+                };
+                let value = argument
+                    .map(|argument| self.slot(argument, sigil))
+                    .transpose()?
+                    .unwrap_or(0);
+                let slot = self.slot(target, '%')?;
+                self.numbers.insert(slot, i32::from(value));
+            } else if destination.starts_with('$') {
+                let slot = self.slot(destination, '$')?;
+                let value = match argument {
+                    Some(label) if label.starts_with('*') => label.to_owned(),
+                    Some(argument) => self.string_expr(argument)?,
+                    None => String::new(),
+                };
+                self.strings.insert(slot, value);
+            } else {
+                let slot = self.slot(destination, '%')?;
+                let value = argument
+                    .map(|argument| self.number_expr(argument))
+                    .transpose()?
+                    .unwrap_or(0);
+                self.numbers.insert(slot, value);
+            }
         }
         Ok(())
     }
@@ -1162,10 +1266,12 @@ impl<'a> Vm<'a> {
             return Err("condition requires an inline command".into());
         }
         if satisfied == (name == "if") {
-            if matches!(cmd.to_ascii_lowercase().as_str(), "if" | "notif") {
+            let command = cmd.to_ascii_lowercase();
+            let builtin = command.strip_prefix('_').unwrap_or(&command);
+            if matches!(builtin, "if" | "notif") && !self.subroutines.contains(&command) {
                 return Err("nested inline condition is unsupported".into());
             }
-            self.execute(&cmd.to_ascii_lowercase(), args, line, now_ms)
+            self.execute(&command, args, line, now_ms)
         } else {
             while self
                 .program
@@ -1217,6 +1323,13 @@ impl<'a> Vm<'a> {
     }
 
     fn label(&self, name: &str) -> Exec<usize> {
+        let label_value;
+        let name = if name.starts_with(['$', '"']) {
+            label_value = self.string_expr(name)?;
+            label_value.as_str()
+        } else {
+            name
+        };
         let name = name.strip_prefix('*').ok_or("expected *label")?;
         self.program
             .labels
@@ -1229,7 +1342,12 @@ impl<'a> Vm<'a> {
         let ident = value
             .strip_prefix(sigil)
             .ok_or_else(|| format!("expected {sigil} variable"))?;
-        let value = self.constant(ident)?;
+        let base = ident.trim_start_matches('%');
+        let mut value = self.constant(base)?;
+        for _ in base.len()..ident.len() {
+            let slot = u16::try_from(value).map_err(|_| "variable slot out of range")?;
+            value = self.number(slot);
+        }
         u16::try_from(value).map_err(|_| "variable slot out of range".into())
     }
 
@@ -1505,11 +1623,11 @@ fn string_end(input: &str) -> Exec<usize> {
             .map(|i| i + 2)
             .ok_or_else(|| "unterminated string".into());
     }
-    let len = input
-        .bytes()
-        .enumerate()
-        .take_while(|&(i, b)| ident_byte(b) || (i == 0 && b == b'$'))
-        .count();
+    let rest = input
+        .strip_prefix('$')
+        .map_or(input, |name| name.trim_start_matches('%'));
+    let prefix = input.len() - rest.len();
+    let len = prefix + rest.bytes().take_while(|&byte| ident_byte(byte)).count();
     if len == 0 {
         Err("expected string".into())
     } else {
@@ -1604,7 +1722,12 @@ impl<'a, 'b, 'c> NumberParser<'a, 'b, 'c> {
     fn atom(&mut self) -> Exec<i32> {
         let start = self.offset;
         let var = self.peek() == Some(b'%');
-        self.offset += usize::from(var);
+        if var {
+            self.offset += self.input[self.offset..]
+                .bytes()
+                .take_while(|&byte| byte == b'%')
+                .count();
+        }
         self.offset += self.input[self.offset..]
             .bytes()
             .take_while(|b| ident_byte(*b))
