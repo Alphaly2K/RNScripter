@@ -142,21 +142,18 @@ impl Menu {
         menu
     }
 
-    pub fn history(pages: &std::collections::VecDeque<String>, index: usize) -> Self {
+    pub fn history<'a>(pages: impl Iterator<Item = &'a str>, index: usize) -> Self {
+        let mut pages = pages.skip(index);
+        let page = pages.next();
         let mut items = Vec::new();
-        if index > 0 {
-            items.push(("Earlier".into(), Action::History(index - 1)));
+        if pages.next().is_some() {
+            items.push(("Earlier".into(), Action::History(index + 1)));
         }
-        if index + 1 < pages.len() {
-            items.push(("Later".into(), Action::History(index + 1)));
+        if index > 0 {
+            items.push(("Later".into(), Action::History(index - 1)));
         }
         let mut panel = Self::new(items, "Back");
-        panel.body = Some(
-            pages
-                .get(index)
-                .cloned()
-                .unwrap_or_else(|| "No dialogue yet".into()),
-        );
+        panel.body = Some(page.map_or("No dialogue yet", str::trim_end).to_owned());
         panel
     }
 

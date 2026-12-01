@@ -53,6 +53,10 @@ impl DialogueLog {
         self.pages.clear();
     }
 
+    pub fn pages(&self) -> impl Iterator<Item = &str> {
+        self.pages.iter().rev().map(|page| page.text.as_str())
+    }
+
     fn previous(&self, index: usize) -> Option<&DialoguePage> {
         self.pages.iter().rev().nth(index.checked_sub(1)?)
     }

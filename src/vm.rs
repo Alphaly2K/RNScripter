@@ -841,6 +841,15 @@ impl<'a> Vm<'a> {
         &self.scene
     }
 
+    /// Dialogue pages in newest-first order, including the visible part of the current page.
+    pub fn lookback_pages(&self) -> impl Iterator<Item = &str> {
+        let current = self.scene.visible_text();
+        (!current.trim().is_empty())
+            .then_some(current)
+            .into_iter()
+            .chain(self.dialogue_log.pages())
+    }
+
     pub fn title(&self) -> Option<&str> {
         self.title.as_deref()
     }

@@ -12,7 +12,7 @@ mod menu;
 mod saves;
 mod transition;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::env;
 use std::hash::{BuildHasher, RandomState};
 use std::path::PathBuf;
@@ -96,7 +96,6 @@ fn run() -> HostResult<()> {
     let mut menu_sound = None;
     let mut wave_volume = 100u8;
     let mut font_families = None;
-    let mut history = VecDeque::new();
     let mut hide_text = false;
     let mut skipping = false;
     let mut advance_at = 0;
@@ -255,18 +254,6 @@ fn run() -> HostResult<()> {
             }
             if skipping {
                 advance_at = now.saturating_add(SKIP_INTERVAL_MS);
-            }
-            if vm.take_lookback_flush() {
-                history.clear();
-            }
-            if matches!(current, State::Advance) || vm.is_text_button_wait() {
-                let text = vm.scene().visible_text().trim_end();
-                if !text.is_empty() && history.back().is_none_or(|page| page != text) {
-                    if history.len() == 64 {
-                        history.pop_front();
-                    }
-                    history.push_back(text.into());
-                }
             }
             let scene = vm.scene();
             if let State::Timer(until) = current
@@ -688,7 +675,7 @@ fn run() -> HostResult<()> {
                         SystemRequest::Reset => menu = Some(Menu::confirm(Confirmation::Reset)),
                         SystemRequest::WindowErase => hide_text = true,
                         SystemRequest::Lookback => {
-                            menu = Some(Menu::history(&history, history.len().saturating_sub(1)));
+                            menu = Some(Menu::history(vm.lookback_pages(), 0));
                         }
                         SystemRequest::Skip => {
                             skipping = true;
@@ -771,7 +758,7 @@ fn run() -> HostResult<()> {
                         eprintln!("{error}");
                     }
                 }
-                Action::History(index) => menu = Some(Menu::history(&history, index)),
+                Action::History(index) => menu = Some(Menu::history(vm.lookback_pages(), index)),
                 Action::SlotPage { saving, page } => {
                     menu = Some(Menu::slots(&saves, saving, vm.save_menu(), page));
                 }
@@ -781,7 +768,6 @@ fn run() -> HostResult<()> {
                     skipping = false;
                     vm.set_auto_mode(false, now);
                     if report(vm.reset_game().map_err(Into::into), canvas.window()) {
-                        history.clear();
                         current = State::Budget;
                         menu = None;
                     }
@@ -807,7 +793,6 @@ fn run() -> HostResult<()> {
                     if report(result, canvas.window()) {
                         current = State::Budget;
                         menu = None;
-                        history.clear();
                         skipping = false;
                         hide_text = false;
                     } else if matches!(action, Action::ScriptLoad(_)) {

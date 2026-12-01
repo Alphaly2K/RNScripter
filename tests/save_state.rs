@@ -308,11 +308,19 @@ end
     assert_eq!(restored.string(4), "その次\n同じ頁");
     assert_eq!(restored.string(5), "その次同じ頁");
     assert_eq!(
+        restored
+            .lookback_pages()
+            .map(str::trim_end)
+            .collect::<Vec<_>>(),
+        ["現在", "その次\n同じ頁"]
+    );
+    assert_eq!(
         restored.run(10, Some(Input::Advance), 100).unwrap(),
         Yield::End
     );
     assert_eq!(restored.string(6), "");
     assert_eq!(restored.string(7), "");
+    assert!(restored.lookback_pages().next().is_none());
 }
 
 #[test]
