@@ -56,6 +56,54 @@ pub struct DialogueGlyph<'a> {
     pub advance: i32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct LineBreakRules {
+    pub enabled: bool,
+    custom: Option<[String; 2]>,
+}
+
+impl Default for LineBreakRules {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            custom: None,
+        }
+    }
+}
+
+impl LineBreakRules {
+    const DEFAULT: [&str; 2] = ["」』）］｝、。，．・？！ヽヾゝゞ々ー", "「『（［｛"];
+
+    pub fn set(&mut self, rules: [String; 2], append: bool) {
+        if append {
+            let current = self
+                .custom
+                .get_or_insert_with(|| Self::DEFAULT.map(str::to_owned));
+            for (target, chars) in current.iter_mut().zip(rules) {
+                target.push_str(&chars);
+            }
+        } else {
+            self.custom = Some(rules);
+        }
+    }
+
+    fn keeps_together(&self, previous: char, following: char) -> bool {
+        let [start, end] = self
+            .custom
+            .as_ref()
+            .map_or(Self::DEFAULT, |rules| rules.each_ref().map(String::as_str));
+        self.enabled && following != '\n' && (end.contains(previous) || start.contains(following))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TextRun<'a> {
+    index: usize,
+    base: &'a str,
+    advance: i64,
+    ruby: Option<(&'a RubySpan, [i32; 2])>,
+}
+
 fn character_cells(ch: char) -> i64 {
     if ch.is_ascii() || ('\u{ff61}'..='\u{ff9f}').contains(&ch) {
         1
@@ -79,6 +127,7 @@ impl Scene {
             self.text_cursor,
             self.text_direction,
             &self.ruby_spans,
+            &self.line_break_rules,
             |index, mut glyph| {
                 glyph.link = self.text_buttons.link_at(index);
                 visit(glyph)
@@ -97,9 +146,14 @@ impl TextWindow {
         direction: TextDirection,
         mut visit: impl FnMut(char, [i32; 2]) -> Result<(), E>,
     ) -> Result<[i32; 2], E> {
-        self.position_annotated_text(text, initial_cursor, direction, &[], |_, glyph| {
-            visit(glyph.character, glyph.origin)
-        })
+        self.position_annotated_text(
+            text,
+            initial_cursor,
+            direction,
+            &[],
+            &LineBreakRules::default(),
+            |_, glyph| visit(glyph.character, glyph.origin),
+        )
     }
 
     fn position_annotated_text<E>(
@@ -108,6 +162,7 @@ impl TextWindow {
         initial_cursor: [i32; 2],
         direction: TextDirection,
         annotations: &[RubySpan],
+        rules: &LineBreakRules,
         mut visit: impl FnMut(usize, DialogueGlyph<'_>) -> Result<(), E>,
     ) -> Result<[i32; 2], E> {
         let inline = direction.inline_axis();
@@ -138,55 +193,93 @@ impl TextWindow {
             })
         };
         let pixels = |advance: i64| (advance / 2).clamp(1, i64::from(i32::MAX)) as i32;
-        let mut chars = text.char_indices().peekable();
-        let mut annotations = annotations.iter().peekable();
-        while let Some((index, ch)) = chars.next() {
-            if ch == '\n' {
+        let mut spans = annotations.iter().peekable();
+        let mut skip_until = 0;
+        let mut runs = text.char_indices().filter_map(move |(index, ch)| {
+            if index < skip_until {
+                return None;
+            }
+            let span = spans.next_if(|span| span.start == index);
+            if let Some((span, base)) = span.and_then(|span| {
+                text.get(span.start..span.end)
+                    .filter(|base| !base.is_empty())
+                    .map(|base| (span, base))
+            }) {
+                skip_until = span.end;
+                let size = [0, 1].map(|axis| {
+                    let size = span.style.size[axis];
+                    if size == -1 {
+                        self.font_size[axis] / 2
+                    } else {
+                        size
+                    }
+                    .clamp(1, 256)
+                });
+                return Some(TextRun {
+                    index,
+                    base,
+                    advance: width(base, pitch[inline])
+                        .max(width(&span.reading, i64::from(size[inline]))),
+                    ruby: Some((span, size)),
+                });
+            }
+            Some(TextRun {
+                index,
+                base: &text[index..index + ch.len_utf8()],
+                advance: pitch[inline] * character_cells(ch),
+                ruby: None,
+            })
+        });
+        let mut protected_until = 0;
+        while let Some(TextRun {
+            index,
+            base,
+            advance: run_width,
+            ruby,
+        }) = runs.next()
+        {
+            if base == "\n" {
                 next_line(&mut cursor);
                 continue;
             }
-            let annotation = annotations
-                .next_if(|span| span.start == index)
-                .and_then(|span| {
-                    text.get(span.start..span.end)
-                        .filter(|base| !base.is_empty())
-                        .map(|base| (span, base))
-                });
-            let Some((span, base)) = annotation else {
-                let advance = pitch[inline] * character_cells(ch);
-                if cursor[inline].saturating_add(advance) > limit {
+            if index >= protected_until {
+                let mut group_width = run_width;
+                if rules.enabled {
+                    let mut last = base.chars().next_back().expect("nonempty text run");
+                    for next in runs.clone() {
+                        let first = next.base.chars().next().expect("nonempty text run");
+                        let total = group_width.saturating_add(next.advance);
+                        if total > limit || !rules.keeps_together(last, first) {
+                            break;
+                        }
+                        group_width = total;
+                        last = next.base.chars().next_back().expect("nonempty text run");
+                        protected_until = next.index + next.base.len();
+                    }
+                }
+                if cursor[inline] != 0 && cursor[inline].saturating_add(group_width) > limit {
                     next_line(&mut cursor);
                 }
+            }
+            let Some((span, ruby_size)) = ruby else {
+                let character = base.chars().next().expect("nonempty text run");
                 visit(
                     index,
                     DialogueGlyph {
-                        character: ch,
+                        character,
                         origin: position(cursor),
                         size: self.font_size,
                         font: None,
                         link: None,
-                        advance: pixels(advance),
+                        advance: pixels(run_width),
                     },
                 )?;
-                cursor[inline] = cursor[inline].saturating_add(advance);
+                cursor[inline] = cursor[inline].saturating_add(run_width);
                 continue;
             };
-            let ruby_size = [0, 1].map(|axis| {
-                let size = span.style.size[axis];
-                if size == -1 {
-                    self.font_size[axis] / 2
-                } else {
-                    size
-                }
-                .clamp(1, 256)
-            });
             let body_width = width(base, pitch[inline]);
             let ruby_pitch = i64::from(ruby_size[inline]);
             let ruby_width = width(&span.reading, ruby_pitch);
-            let run_width = body_width.max(ruby_width);
-            if cursor[inline] != 0 && cursor[inline].saturating_add(run_width) > limit {
-                next_line(&mut cursor);
-            }
             let mut body = cursor;
             body[inline] = body[inline].saturating_add((run_width - body_width) / 2);
             for ch in base.chars() {
@@ -230,7 +323,6 @@ impl TextWindow {
                 ruby[inline] = ruby[inline].saturating_add(advance);
             }
             cursor[inline] = cursor[inline].saturating_add(run_width);
-            while chars.next_if(|(index, _)| *index < span.end).is_some() {}
         }
         if cursor[inline] >= limit {
             next_line(&mut cursor);

@@ -248,3 +248,63 @@ end
     assert_eq!(cells(&restored), [2, 2, 1]);
     assert_eq!(restored.next_animation_update(), Some(late + 20));
 }
+
+#[test]
+fn japanese_line_break_rules_keep_punctuation_with_its_text() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,2,3,16,20,4,0,0,0,0,#ffffff,0,0,199,199
+甲乙、@/
+getcursorpos %0,%1
+textclear
+kinsoku off
+甲乙、@/
+getcursorpos %2,%3
+setwindow 10,20,3,2,16,20,4,0,0,0,0,#ffffff,0,0,199,199
+tateyoko 1
+setkinsoku "！","（"
+addkinsoku "。",""
+kinsoku on
+甲乙。@/
+getcursorpos %4,%5
+end
+"#,
+    )
+    .unwrap();
+    let positions = |vm: &Vm<'_>| {
+        let mut positions = Vec::new();
+        vm.scene()
+            .position_dialogue(|glyph| {
+                positions.push((glyph.character, glyph.origin));
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+        positions
+    };
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(
+        positions(&vm),
+        [('甲', [10, 20]), ('乙', [10, 40]), ('、', [30, 40])]
+    );
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!([vm.number(0), vm.number(1)], [10, 60]);
+    assert_eq!(
+        positions(&vm),
+        [('甲', [10, 20]), ('乙', [30, 20]), ('、', [10, 40])]
+    );
+    assert_eq!(
+        vm.run(2, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!([vm.number(2), vm.number(3)], [30, 40]);
+    assert_eq!(
+        positions(&vm),
+        [('甲', [50, 20]), ('乙', [30, 20]), ('。', [30, 40])]
+    );
+    assert_eq!(vm.run(3, Some(Input::Advance), 100).unwrap(), Yield::End);
+    assert_eq!([vm.number(4), vm.number(5)], [10, 20]);
+}

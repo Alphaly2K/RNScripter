@@ -18,7 +18,7 @@ pub use save::SaveError;
 pub use text_buttons::DialogueLink;
 use text_buttons::TextButtons;
 pub use text_layout::{DialogueGlyph, TextDirection};
-use text_layout::{RubySpan, RubyStyle};
+use text_layout::{LineBreakRules, RubySpan, RubyStyle};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -185,6 +185,8 @@ pub struct Scene {
     ruby_spans: Vec<RubySpan>,
     #[serde(default)]
     text_buttons: TextButtons,
+    #[serde(default)]
+    line_break_rules: LineBreakRules,
     pub effect: Option<Effect>,
     pub shake: Option<Shake>,
     pub button_atlas: Option<String>,
@@ -217,6 +219,7 @@ impl Default for Scene {
             ruby_style: None,
             ruby_spans: Vec::new(),
             text_buttons: TextButtons::default(),
+            line_break_rules: LineBreakRules::default(),
             effect: None,
             shake: None,
             button_atlas: None,
@@ -965,7 +968,9 @@ impl<'a> Vm<'a> {
         self.call_arguments.clear();
         self.keep_text_during_effects = false;
         self.loops.clear();
+        self.scene.line_break_rules.enabled = true;
         self.scene = Scene {
+            line_break_rules: std::mem::take(&mut self.scene.line_break_rules),
             window_effect: self.scene.window_effect.take(),
             standing_layer: self.scene.standing_layer,
             window_behind_sprites: self.scene.window_behind_sprites,
@@ -1483,6 +1488,19 @@ impl<'a> Vm<'a> {
             "rubyoff" => {
                 count(&args, 0, 0)?;
                 self.scene.ruby_style = None;
+            }
+            "kinsoku" => {
+                count(&args, 1, 1)?;
+                self.scene.line_break_rules.enabled = match args[0] {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err("kinsoku expects on or off".into()),
+                };
+            }
+            "setkinsoku" | "addkinsoku" => {
+                count(&args, 2, 2)?;
+                let rules = [self.string_expr(args[0])?, self.string_expr(args[1])?];
+                self.scene.line_break_rules.set(rules, name == "addkinsoku");
             }
             "tateyoko" => {
                 count(&args, 1, 1)?;
