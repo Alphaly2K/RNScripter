@@ -3,7 +3,7 @@
 use std::io::Cursor;
 
 use image::{ImageReader, Limits};
-use rnscripter::host_effects::{shake_offset, transition_progress};
+use rnscripter::host_effects::{reveal_rects, scroll_offsets, shake_offset, transition_progress};
 use rnscripter::{Effect, Shake};
 use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::rect::Rect;
@@ -288,35 +288,8 @@ fn reveal(
     kind: u16,
     progress: f32,
 ) -> HostResult<()> {
-    let horizontal = matches!(kind, 2 | 3 | 6 | 7);
-    let reverse = matches!(kind, 3 | 4 | 6 | 8);
-    let axis = if horizontal {
-        area.width()
-    } else {
-        area.height()
-    };
-    let strip = if kind <= 5 { 16 } else { 24 };
-    for index in 0..axis.div_ceil(strip) {
-        let start = index * strip;
-        let span = (axis - start).min(strip);
-        let advance = if kind <= 5 {
-            progress * span as f32
-        } else {
-            (progress * (axis + strip) as f32 - start as f32).clamp(0.0, span as f32)
-        } as u32;
-        if advance == 0 {
-            continue;
-        }
-        let offset = if reverse {
-            axis - start - advance
-        } else {
-            start
-        } as i32;
-        let region = if horizontal {
-            Rect::new(offset, 0, advance, area.height())
-        } else {
-            Rect::new(0, offset, area.width(), advance)
-        };
+    for [x, y, width, height] in reveal_rects(kind, progress, [area.width(), area.height()]) {
+        let region = Rect::new(x as i32, y as i32, width, height);
         canvas.copy(to, region, region)?;
     }
     Ok(())
@@ -330,14 +303,10 @@ fn scroll(
     kind: u16,
     progress: f32,
 ) -> HostResult<()> {
-    let (w, h) = (area.width() as i32, area.height() as i32);
-    let x = (w as f32 * progress) as i32;
-    let y = (h as f32 * progress) as i32;
-    let (old_x, old_y, new_x, new_y) = match kind {
-        11 => (-x, 0, w - x, 0),
-        12 => (x, 0, x - w, 0),
-        13 => (0, -y, 0, h - y),
-        _ => (0, y, 0, y - h),
+    let Some([[old_x, old_y], [new_x, new_y]]) =
+        scroll_offsets(kind, progress, [area.width(), area.height()])
+    else {
+        return Ok(());
     };
     copy_shifted(canvas, from, area, old_x, old_y)?;
     copy_shifted(canvas, to, area, new_x, new_y)

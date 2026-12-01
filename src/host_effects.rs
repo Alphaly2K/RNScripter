@@ -43,6 +43,64 @@ pub fn shake_offset(shake: Shake, until_ms: u64, now_ms: u64, size: [u32; 2]) ->
     }
 }
 
+/// Iterate over the visible parts of the destination for effect kinds 2 through 9.
+/// Each rectangle uses `[x, y, width, height]` in stage pixels and samples the same
+/// region of the destination frame. Other effect kinds produce no rectangles.
+pub fn reveal_rects(
+    kind: u16,
+    progress: f32,
+    [width, height]: [u32; 2],
+) -> impl Iterator<Item = [u32; 4]> {
+    let horizontal = matches!(kind, 2 | 3 | 6 | 7);
+    let reverse = matches!(kind, 3 | 4 | 6 | 8);
+    let axis = if horizontal { width } else { height };
+    let strip = if kind <= 5 { 16 } else { 24 };
+    let count = if matches!(kind, 2..=9) && width != 0 && height != 0 {
+        axis.div_ceil(strip)
+    } else {
+        0
+    };
+    let progress = progress.clamp(0.0, 1.0);
+    (0..count).filter_map(move |index| {
+        let start = index * strip;
+        let span = (axis - start).min(strip);
+        let advance = if kind <= 5 {
+            progress * span as f32
+        } else {
+            (progress * axis.saturating_add(strip) as f32 - start as f32).clamp(0.0, span as f32)
+        } as u32;
+        if advance == 0 {
+            return None;
+        }
+        let offset = if reverse {
+            axis - start - advance
+        } else {
+            start
+        };
+        Some(if horizontal {
+            [offset, 0, advance, height]
+        } else {
+            [0, offset, width, advance]
+        })
+    })
+}
+
+/// Return the signed stage offsets of the old and new frames, in that order.
+/// Offsets are available for scroll effect kinds 11 through 14.
+pub fn scroll_offsets(kind: u16, progress: f32, size: [u32; 2]) -> Option<[[i32; 2]; 2]> {
+    let [w, h] = size.map(|edge| edge.min(i32::MAX as u32) as i32);
+    let progress = progress.clamp(0.0, 1.0);
+    let x = (w as f32 * progress) as i32;
+    let y = (h as f32 * progress) as i32;
+    match kind {
+        11 => Some([[-x, 0], [w - x, 0]]),
+        12 => Some([[x, 0], [x - w, 0]]),
+        13 => Some([[0, -y], [0, h - y]]),
+        14 => Some([[0, y], [0, y - h]]),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
