@@ -110,6 +110,15 @@ impl ButtonKeys {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ButtonPose {
+    Off,
+    Hover,
+    Pressed,
+}
+
+pub(super) type ButtonPoses = [Option<Vec<SpriteControl>>; 3];
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) enum SpriteControl {
     Hide(u16, u16),
@@ -196,33 +205,85 @@ impl Vm<'_> {
         if !matches!(self.pause, Some(Pause::Button { .. })) {
             return false;
         }
-        let active = |id| {
-            self.scene.text_buttons.accepts(id)
-                || self.scene.choice_buttons.contains_key(&id)
-                || self.scene.buttons.iter().any(|button| button.id == id)
-                || self
-                    .scene
-                    .sprite_buttons
-                    .iter()
-                    .any(|button| button.id == id)
-        };
-        let button_id = button_id.filter(|&id| active(id));
+        let button_id = button_id.filter(|&id| self.has_button(id));
         if self.hovered_button == button_id {
             return false;
         }
+        self.pressed_button = None;
         if let Some(previous) = self.hovered_button {
-            self.pose_button_sprite(previous, 0);
+            self.apply_button_pose(previous, ButtonPose::Off);
         }
         self.hovered_button = button_id;
         self.scene.text_buttons.highlight(button_id);
         self.apply_button_default();
         if let Some(id) = button_id {
-            self.pose_button_sprite(id, 1);
-            if let Some(controls) = self.button_controls.get(&id).cloned() {
-                self.apply_sprite_controls(controls, true);
+            self.apply_button_pose(id, ButtonPose::Hover);
+        }
+        true
+    }
+
+    /// Publish the pressed state for a left button hit or clear an unconsumed press.
+    /// On activation, submit `Input::ButtonHit` and let the wait consume the press.
+    pub fn set_button_pressed(&mut self, button_id: Option<i32>) -> bool {
+        if !matches!(self.pause, Some(Pause::Button { .. })) {
+            return false;
+        }
+        let button_id =
+            button_id.filter(|id| self.button_poses.contains_key(id) && self.has_button(*id));
+        if self.pressed_button == button_id {
+            return false;
+        }
+        if let Some(id) = button_id {
+            self.set_button_hover(Some(id));
+            self.pressed_button = Some(id);
+            self.apply_button_pose(id, ButtonPose::Pressed);
+        } else if let Some(previous) = self.pressed_button.take() {
+            if self.hovered_button == Some(previous) {
+                self.apply_button_pose(previous, ButtonPose::Hover);
             }
         }
         true
+    }
+
+    pub(super) fn has_button(&self, id: i32) -> bool {
+        self.scene.text_buttons.accepts(id)
+            || self.scene.choice_buttons.contains_key(&id)
+            || self.scene.buttons.iter().any(|button| button.id == id)
+            || self
+                .scene
+                .sprite_buttons
+                .iter()
+                .any(|button| button.id == id)
+    }
+
+    pub(super) fn apply_button_pose(&mut self, id: i32, pose: ButtonPose) {
+        if let Some(poses) = self.button_poses.get(&id) {
+            if let Some(controls) = &poses[pose as usize] {
+                self.apply_sprite_controls(controls.clone(), true);
+            } else if let ButtonPose::Pressed = pose {
+                if let Some(button) = self
+                    .scene
+                    .sprite_buttons
+                    .iter()
+                    .find(|button| button.id == id)
+                {
+                    self.change_sprite(button.sprite_slot, true, |sprite| {
+                        if sprite.cell_count().is_ok_and(|cells| cells >= 3) {
+                            set_cell(sprite, 2);
+                        }
+                    });
+                }
+            } else {
+                self.pose_button_sprite(id, pose as i32);
+            }
+        } else {
+            self.pose_button_sprite(id, pose as i32);
+            if let ButtonPose::Hover = pose
+                && let Some(controls) = self.button_controls.get(&id).cloned()
+            {
+                self.apply_sprite_controls(controls, true);
+            }
+        }
     }
 
     fn pose_button_sprite(&mut self, id: i32, cell: i32) {
@@ -244,12 +305,21 @@ impl Vm<'_> {
             .scene
             .sprite_buttons
             .iter()
-            .any(|button| self.button_controls.contains_key(&button.id))
+            .any(|button| button.id != 0 && self.button_controls.contains_key(&button.id))
             || self
                 .scene
                 .text_buttons
                 .any_enabled(|id| self.button_controls.contains_key(&id));
         if has_controls && let Some(controls) = self.button_controls.get(&0).cloned() {
+            self.apply_sprite_controls(controls, true);
+        }
+        let hovering_sprite = self.hovered_button.is_some_and(|id| {
+            self.scene
+                .sprite_buttons
+                .iter()
+                .any(|button| button.id == id)
+        });
+        if !hovering_sprite && let Some(controls) = self.button_default_controls.clone() {
             self.apply_sprite_controls(controls, true);
         }
     }

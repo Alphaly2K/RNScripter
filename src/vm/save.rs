@@ -246,6 +246,12 @@ pub(super) struct Snapshot {
     custom_choices: Vec<CustomChoice>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     button_controls: BTreeMap<i32, Vec<SpriteControl>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    button_poses: BTreeMap<i32, ButtonPoses>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    button_default_controls: Option<Vec<SpriteControl>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pressed_button: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hovered_button: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -866,6 +872,9 @@ impl Vm<'_> {
             choice_buttons: self.choice_buttons.clone(),
             custom_choices: self.custom_choices.clone(),
             button_controls: self.button_controls.clone(),
+            button_poses: self.button_poses.clone(),
+            button_default_controls: self.button_default_controls.clone(),
+            pressed_button: self.pressed_button,
             hovered_button: self.hovered_button,
             button_timeout_ms: self.button_timeout_ms,
             button_timeout_waits_for_voice: self.button_timeout_waits_for_voice,
@@ -1184,6 +1193,9 @@ impl Vm<'_> {
         self.choice_buttons = state.choice_buttons;
         self.custom_choices = state.custom_choices;
         self.button_controls = state.button_controls;
+        self.button_poses = state.button_poses;
+        self.button_default_controls = state.button_default_controls;
+        self.pressed_button = state.pressed_button;
         self.hovered_button = state.hovered_button;
         self.button_timeout_ms = state.button_timeout_ms;
         self.button_timeout_waits_for_voice = state.button_timeout_waits_for_voice;
@@ -1228,6 +1240,13 @@ impl Vm<'_> {
         self.return_value = state.return_value;
         self.random_state = state.random_state;
         self.pause = state.pause.map(|pause| pause.restore(now_ms));
+        if self.pressed_button.is_some() {
+            let audio_count = self.audio.len();
+            let looping_audio = self.looping_audio.clone();
+            self.set_button_pressed(None);
+            self.audio.truncate(audio_count);
+            self.looping_audio = looping_audio;
+        }
         if self.scene.translation_spans.is_empty() {
             self.scene.translation_spans =
                 translation::legacy_spans(&self.scene.text, self.scene.text_buttons.ranges_from(0));

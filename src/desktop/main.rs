@@ -412,6 +412,7 @@ fn run() -> HostResult<()> {
                 )
             {
                 wait_presses.clear();
+                dirty |= vm.set_button_pressed(None);
             }
             if let Some(open) = &mut menu {
                 match event {
@@ -542,13 +543,24 @@ fn run() -> HostResult<()> {
                 } else {
                     wait_presses.remove(&control)
                 };
+                let left_hit = if matches!(control, WaitControl::Mouse(MouseButton::Left)) {
+                    let [x, y] = last_pointer_position;
+                    pointer = Some((x, y));
+                    draw.hit_button(vm.scene(), x, y)?.map(ButtonHit::id)
+                } else {
+                    None
+                };
+                if matches!(control, WaitControl::Mouse(MouseButton::Left)) {
+                    if pressed {
+                        dirty |= vm.set_button_pressed(left_hit);
+                    } else if !activate || left_hit.is_none() {
+                        dirty |= vm.set_button_pressed(None);
+                    }
+                }
                 if activate {
                     input = match control {
                         WaitControl::Mouse(MouseButton::Left) => {
-                            let [x, y] = last_pointer_position;
-                            Some(Input::Button(
-                                draw.hit_button(vm.scene(), x, y)?.map_or(0, ButtonHit::id),
-                            ))
+                            Some(left_hit.map_or(Input::Button(0), Input::ButtonHit))
                         }
                         WaitControl::Mouse(MouseButton::Right)
                         | WaitControl::Key(Keycode::Escape, None) => Some(Input::Button(-1)),
@@ -571,7 +583,7 @@ fn run() -> HostResult<()> {
                                 None
                             };
                             button
-                                .map(|hit| Input::Button(hit.id()))
+                                .map(|hit| Input::ButtonHit(hit.id()))
                                 .or_else(|| vm.is_text_button_wait().then_some(Input::Advance))
                         }
                         _ => None,
@@ -595,9 +607,9 @@ fn run() -> HostResult<()> {
                     if input.is_none()
                         && let Some(range) = vm.hover_activation_range()
                     {
-                        let id = draw.hit_button(vm.scene(), x, y)?.map_or(0, ButtonHit::id);
-                        if range.contains(&id) {
-                            input = Some(Input::Button(id));
+                        let hit = draw.hit_button(vm.scene(), x, y)?.map(ButtonHit::id);
+                        if let Some(id) = hit.filter(|id| range.contains(id)) {
+                            input = Some(Input::ButtonHit(id));
                         }
                     }
                     if let Some(choice) = choices.as_ref().and_then(|layout| layout.hit(x, y)) {

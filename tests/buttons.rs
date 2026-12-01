@@ -1020,6 +1020,108 @@ end
 }
 
 #[test]
+fn bsp_distinguishes_sprite_zero_and_applies_custom_actions_once() {
+    let program = Program::parse(
+        r#"*start
+lsp 0,":c/3;button.bmp",0,0
+lsp 1,":c/3;button.bmp",32,0
+lsp 2,":c/3;button.bmp",64,0
+bsp 0
+bsp 1,"P2,1","","P2,2S0,(press.wav)"
+bdef "C2"
+bexec $0,%0
+bexec $1,%1
+bexec $2,%2
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.scene().sprite_buttons[0].id, 0);
+    assert!(!vm.scene().sprites[&2].visible);
+    assert!(vm.set_button_hover(Some(0)));
+    assert_eq!(vm.scene().sprites[&0].cell, 1);
+    assert!(vm.set_button_pressed(Some(0)));
+    assert_eq!(vm.scene().sprites[&0].cell, 2);
+    let held = vm.save_state().unwrap();
+    vm.restore_state(&held, 100).unwrap();
+    assert_eq!(vm.scene().sprites[&0].cell, 1);
+    assert_eq!(
+        vm.run(100, Some(Input::ButtonHit(0)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(vm.string(0), "S0");
+    assert_eq!(vm.number(0), 0);
+    assert!(vm.set_button_hover(Some(1)));
+    assert_eq!(vm.scene().sprites[&1].cell, 0);
+    assert!(vm.set_button_pressed(Some(1)));
+    assert_eq!(vm.scene().sprites[&2].cell, 2);
+    assert!(!vm.set_button_pressed(Some(1)));
+    assert_eq!(
+        vm.run(101, Some(Input::ButtonHit(1)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(vm.string(1), "S1");
+    assert_eq!(vm.number(1), 1);
+    let press_sounds = vm.take_audio().into_iter().filter(
+        |event| matches!(event, rnscripter::AudioEvent::Wave { path, .. } if path == "press.wav"),
+    );
+    assert_eq!(press_sounds.count(), 1);
+    assert!(vm.set_button_hover(Some(1)));
+    assert!(vm.set_button_hover(Some(0)));
+    assert_eq!(vm.scene().sprites[&2].cell, 1);
+    assert!(vm.scene().sprites[&2].visible);
+    assert!(vm.set_button_hover(None));
+    assert!(!vm.scene().sprites[&2].visible);
+    assert_eq!(
+        vm.run(102, Some(Input::Button(0)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(vm.string(2), "LCLICK");
+    assert_eq!(vm.number(2), -1);
+}
+
+#[test]
+fn bclear_keeps_the_atlas_and_clears_button_wait_settings() {
+    let program = Program::parse(
+        r#"*start
+btndef "atlas.bmp"
+btn 3,0,0,20,20,0,0
+lsp 0,"button.bmp",0,0
+bsp 0
+bdef "C0"
+bdown
+getenter
+btime 5
+bclear
+bexec $0,%0
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.scene().button_atlas.as_deref(), Some("atlas.bmp"));
+    assert!(vm.scene().buttons.is_empty());
+    assert!(vm.scene().sprite_buttons.is_empty());
+    assert!(vm.scene().sprites[&0].visible);
+    assert!(!vm.button_activates_on_press());
+    assert_eq!(vm.input_wait_deadline(), None);
+    assert_eq!(
+        vm.run(10, Some(Input::ButtonHit(0)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(
+        vm.run(10, Some(Input::ButtonKey(ButtonKey::Enter)), 100)
+            .unwrap(),
+        Yield::End
+    );
+    assert_eq!(vm.string(0), "RETURN");
+    assert_eq!(vm.number(0), -1);
+}
+
+#[test]
 fn fast_forward_only_completes_the_bexec_wait_automatically() {
     let program = Program::parse("*start\nbexec $0,%0\nbtnwait %1\nend\n").unwrap();
     for already_skipping in [false, true] {

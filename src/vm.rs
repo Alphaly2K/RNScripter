@@ -17,7 +17,7 @@ mod translation;
 use animation::{Animation, StandingAnimation};
 use arrays::{NumberTarget, NumericArray};
 pub use buttons::ButtonKey;
-use buttons::{ButtonKeys, SpriteControl};
+use buttons::{ButtonKeys, ButtonPose, ButtonPoses, SpriteControl};
 use click_text::{ClickText, DeferredClickText};
 use click_trap::ClickTrap;
 use csv::CsvFile;
@@ -464,6 +464,8 @@ pub enum Input {
     Choose(usize),
     /// Script button ID, zero for a click outside, or negative one for cancel.
     Button(i32),
+    /// A hit on a registered button, including sprite button zero.
+    ButtonHit(i32),
     /// A key captured for this wait by a script input command.
     ButtonKey(ButtonKey),
     /// Middle mouse button during a button wait that captures it.
@@ -770,7 +772,10 @@ pub struct Vm<'a> {
     choice_buttons: BTreeMap<i32, TextChoiceButton>,
     custom_choices: Vec<CustomChoice>,
     button_controls: BTreeMap<i32, Vec<SpriteControl>>,
+    button_poses: BTreeMap<i32, ButtonPoses>,
+    button_default_controls: Option<Vec<SpriteControl>>,
     hovered_button: Option<i32>,
+    pressed_button: Option<i32>,
     button_timeout_ms: Option<u32>,
     button_timeout_waits_for_voice: bool,
     button_hover_range: Option<[i32; 2]>,
@@ -911,7 +916,10 @@ impl<'a> Vm<'a> {
             choice_buttons: BTreeMap::new(),
             custom_choices: Vec::new(),
             button_controls: BTreeMap::new(),
+            button_poses: BTreeMap::new(),
+            button_default_controls: None,
             hovered_button: None,
+            pressed_button: None,
             button_timeout_ms: None,
             button_timeout_waits_for_voice: false,
             button_hover_range: None,
@@ -1917,8 +1925,8 @@ impl<'a> Vm<'a> {
                 let skipping = bexec
                     && input == Some(Input::Advance)
                     && (self.fast_forwarding || silent_advance);
-                let (id, event) = if skipping {
-                    (-1, "SKIP".to_owned())
+                let (id, event, selected) = if skipping {
+                    (-1, "SKIP".to_owned(), false)
                 } else if deadline_reached {
                     let id = if *timeout_advances_text {
                         0
@@ -1927,39 +1935,48 @@ impl<'a> Vm<'a> {
                     } else {
                         -2
                     };
-                    (id, "TIMEOUT".to_owned())
+                    (id, "TIMEOUT".to_owned(), false)
                 } else {
                     match input {
-                        Some(Input::Button(id @ 1..)) => (id, format!("S{id}")),
-                        Some(Input::Button(0)) => (if bexec { -1 } else { 0 }, "LCLICK".to_owned()),
-                        Some(Input::Button(-1)) => (-1, "RCLICK".to_owned()),
+                        Some(Input::Button(id @ 1..) | Input::ButtonHit(id @ 0..)) => {
+                            (id, format!("S{id}"), true)
+                        }
+                        Some(Input::Button(0)) => {
+                            (if bexec { -1 } else { 0 }, "LCLICK".to_owned(), false)
+                        }
+                        Some(Input::Button(-1)) => (-1, "RCLICK".to_owned(), false),
                         Some(Input::MiddleClick) if self.captures_middle_click() => {
-                            (-70, "MCLICK".to_owned())
+                            (-70, "MCLICK".to_owned(), false)
                         }
                         Some(Input::ButtonKey(key)) if self.captures_button_key(key) => {
                             if let Some(id) = self.button_key_code(key) {
-                                (id, key.event_name())
+                                (id, key.event_name(), false)
                             } else if key == ButtonKey::Enter
                                 || (key == ButtonKey::Space && self.button_keys.space_click)
                             {
                                 if let Some(id) = self.hovered_button {
-                                    (id, format!("S{id}"))
+                                    (id, format!("S{id}"), true)
                                 } else {
-                                    (if bexec { -1 } else { 0 }, ButtonKey::Enter.event_name())
+                                    (
+                                        if bexec { -1 } else { 0 },
+                                        ButtonKey::Enter.event_name(),
+                                        false,
+                                    )
                                 }
                             } else {
                                 (
                                     if key == ButtonKey::Ctrl { 0 } else { -1 },
                                     key.event_name(),
+                                    false,
                                 )
                             }
                         }
-                        Some(Input::Advance) if *text_wait => (0, "RETURN".to_owned()),
+                        Some(Input::Advance) if *text_wait => (0, "RETURN".to_owned(), false),
                         Some(Input::Wheel { up }) if bexec || self.button_wheel_enabled => {
                             if up {
-                                (-2, "WHEELUP".to_owned())
+                                (-2, "WHEELUP".to_owned(), false)
                             } else {
-                                (-3, "WHEELDOWN".to_owned())
+                                (-3, "WHEELDOWN".to_owned(), false)
                             }
                         }
                         _ => return,
@@ -1971,17 +1988,7 @@ impl<'a> Vm<'a> {
                     .iter()
                     .find(|button| button.id == id)
                     .copied();
-                let sprite_exists = self
-                    .scene
-                    .sprite_buttons
-                    .iter()
-                    .any(|button| button.id == id);
-                if id > 0
-                    && atlas.is_none()
-                    && !sprite_exists
-                    && !self.scene.choice_buttons.contains_key(&id)
-                    && !self.scene.text_buttons.accepts(id)
-                {
+                if selected && !self.has_button(id) {
                     return;
                 }
                 self.last_button_wait_ms = elapsed_ms(now_ms, *started_ms);
@@ -1990,23 +1997,27 @@ impl<'a> Vm<'a> {
                 self.button_keys = ButtonKeys::default();
                 if *text_wait {
                     self.dialogue_characters = 0;
-                    if !deadline_reached && !silent_advance && id == 0 {
+                    if !deadline_reached && !silent_advance && !selected && id == 0 {
                         click_sound = Some(usize::from(self.text_hook_is_page()));
                     }
                 }
-                if id > 0 {
+                if selected {
                     self.set_button_hover(Some(id));
+                    self.set_button_pressed(Some(id));
                     if !preserve {
                         self.buttons.clear();
                         self.sprite_buttons.clear();
                         self.choice_buttons.clear();
                         self.button_controls.clear();
+                        self.button_poses.clear();
+                        self.button_default_controls = None;
                         self.scene.selected_button = atlas;
                     }
-                } else if id != -1 {
+                } else if id != -1 || self.pressed_button.is_some() {
                     self.set_button_hover(None);
                 }
                 self.hovered_button = None;
+                self.pressed_button = None;
                 self.scene.text_buttons.enable(false);
                 self.scene.buttons.clear();
                 self.scene.sprite_buttons.clear();
@@ -2168,7 +2179,10 @@ impl<'a> Vm<'a> {
         self.choice_buttons.clear();
         self.custom_choices.clear();
         self.button_controls.clear();
+        self.button_poses.clear();
+        self.button_default_controls = None;
         self.hovered_button = None;
+        self.pressed_button = None;
         self.button_timeout_ms = None;
         self.button_timeout_waits_for_voice = false;
         self.button_hover_range = None;
@@ -3033,9 +3047,10 @@ impl<'a> Vm<'a> {
                 self.write_number(column, x);
                 self.write_number(row, y);
             }
-            "btndef" => {
-                count(&args, 1, 1)?;
-                if !args[0].eq_ignore_ascii_case("clear") {
+            "btndef" | "bclear" => {
+                let expected = usize::from(name == "btndef");
+                count(&args, expected, expected)?;
+                if name == "btndef" && !args[0].eq_ignore_ascii_case("clear") {
                     let path = self.string_expr(args[0])?;
                     self.queue_image_read(&path);
                     self.scene.button_atlas = (!path.is_empty()).then_some(path);
@@ -3044,7 +3059,10 @@ impl<'a> Vm<'a> {
                 self.sprite_buttons.clear();
                 self.choice_buttons.clear();
                 self.button_controls.clear();
+                self.button_poses.clear();
+                self.button_default_controls = None;
                 self.hovered_button = None;
+                self.pressed_button = None;
                 self.button_timeout_ms = None;
                 self.button_timeout_waits_for_voice = false;
                 self.button_hover_range = None;
@@ -3093,6 +3111,30 @@ impl<'a> Vm<'a> {
                         hit_origin: Some([sprite.x, sprite.y]),
                     });
                 }
+            }
+            "bsp" => {
+                count(&args, 1, 4)?;
+                let id = self.number_expr(args[0])?;
+                let Ok(sprite_slot) = u16::try_from(id) else {
+                    return Ok(());
+                };
+                if let Some(sprite) = self.staged_sprites.get(&sprite_slot) {
+                    let mut poses = [None, None, None];
+                    for (pose, arg) in poses.iter_mut().zip(args.iter().skip(1)) {
+                        *pose = Some(SpriteControl::parse(&self.string_expr(arg)?)?);
+                    }
+                    self.button_poses.insert(id, poses);
+                    self.sprite_buttons.push(SpriteButton {
+                        id,
+                        sprite_slot,
+                        hit_origin: Some([sprite.x, sprite.y]),
+                    });
+                }
+            }
+            "bdef" => {
+                count(&args, 1, 1)?;
+                self.button_default_controls =
+                    Some(SpriteControl::parse(&self.string_expr(args[0])?)?);
             }
             "exbtn_d" => {
                 count(&args, 1, 1)?;
@@ -3207,8 +3249,10 @@ impl<'a> Vm<'a> {
                 self.scene.sprite_buttons.clear();
                 for &button in &self.sprite_buttons {
                     if let Some(sprite) = self.staged_sprites.get_mut(&button.sprite_slot) {
-                        sprite.visible = true;
-                        sprite.cell = 0;
+                        if !self.button_poses.contains_key(&button.id) {
+                            sprite.visible = true;
+                            sprite.cell = 0;
+                        }
                         self.scene.sprite_buttons.push(button);
                     }
                 }
@@ -3220,6 +3264,18 @@ impl<'a> Vm<'a> {
                 self.scene
                     .text_buttons
                     .begin_wait(self.scene.text_window_visible);
+                self.pressed_button = None;
+                for id in self
+                    .scene
+                    .sprite_buttons
+                    .iter()
+                    .map(|button| button.id)
+                    .collect::<Vec<_>>()
+                {
+                    if self.button_poses.contains_key(&id) {
+                        self.apply_button_pose(id, ButtonPose::Off);
+                    }
+                }
                 self.apply_button_default();
                 let text_wait = name == "textbtnwait";
                 let automatic = (text_wait && self.button_timeout_ms.is_none())
