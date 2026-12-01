@@ -627,6 +627,7 @@ pub struct Vm<'a> {
     volumes: [u8; 3],
     looping_audio: save::LoopingAudio,
     last_now_ms: u64,
+    pointer_position: [i32; 2],
     script_timer_origin_ms: Option<i128>,
     last_button_wait_ms: u64,
     pause: Option<Pause>,
@@ -725,6 +726,7 @@ impl<'a> Vm<'a> {
             volumes: [100; 3],
             looping_audio: save::LoopingAudio::default(),
             last_now_ms: 0,
+            pointer_position: [0, 0],
             script_timer_origin_ms: None,
             last_button_wait_ms: 0,
             pause: None,
@@ -1062,6 +1064,11 @@ impl<'a> Vm<'a> {
         }
         expanded.push_str(remaining);
         Ok(expanded)
+    }
+
+    /// Supply the most recent pointer position in script coordinates.
+    pub fn set_pointer_position(&mut self, position: [i32; 2]) {
+        self.pointer_position = position;
     }
 
     /// Advance image cells without consuming input or resuming script execution.
@@ -1967,6 +1974,14 @@ impl<'a> Vm<'a> {
                 self.choice_buttons.clear();
                 self.scene.choice_buttons.clear();
                 self.clear_text();
+            }
+            "getmousepos" => {
+                count(&args, 2, 2)?;
+                let x_out = self.number_target(args[0])?;
+                let y_out = self.number_target(args[1])?;
+                let [x, y] = self.pointer_position;
+                self.write_number(x_out, x);
+                self.write_number(y_out, y);
             }
             "getcursorpos" => {
                 count(&args, 2, 2)?;

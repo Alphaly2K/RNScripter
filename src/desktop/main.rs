@@ -103,6 +103,7 @@ fn run() -> HostResult<()> {
     let mut current = State::Budget;
     let mut selected = 0;
     let mut pointer = None;
+    let mut last_pointer_position = [0, 0];
     let mut dirty = true;
     let mut set_title = false;
     let mut playback = if options.mute {
@@ -143,6 +144,7 @@ fn run() -> HostResult<()> {
             } else {
                 None
             };
+            vm.set_pointer_position(last_pointer_position);
             current = match vm.run(now, input.take(), 8192)? {
                 Yield::End => State::End,
                 Yield::Advance => State::Advance,
@@ -332,6 +334,9 @@ fn run() -> HostResult<()> {
         for event in initial.into_iter().chain(events.poll_iter()) {
             if matches!(event, Event::Quit { .. }) {
                 return Ok(());
+            }
+            if let Event::MouseMotion { x, y, .. } | Event::MouseButtonDown { x, y, .. } = event {
+                last_pointer_position = [x, y];
             }
             if let Some(open) = &mut menu {
                 match event {
