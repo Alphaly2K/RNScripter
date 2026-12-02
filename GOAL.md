@@ -29,6 +29,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `lrclick` distinguishes left and right clicks through `getret`. Saves retain the pending wait. The desktop check verified both clicks with a right-click menu configured.
 - `getmouseover` applies to one button wait and survives a save during that wait. Native verification moved across an excluded button before activating a matching button.
 - During `saveoff`, direct slot writes use the saved checkpoint with the current slot caption. `saveon` returns direct saves to live progress. Native verification checked both slot writes.
+- Completing a button wait starts a fresh character count for automatic dialogue timing. Consecutive `btnwait2` calls accept the same buttons after a saved wait is restored.
 - Button waits activate on release by default. `btndown` and `bdown` switch a wait to press activation. Native SDL verification covered both modes and prevented a release from one wait from activating the next.
 - `btntime2` and `btime` with voice timing complete when the active voice ends. The existing timer applies if no voice plays. Native audio checks covered voice clips shorter and longer than the timer.
 - A BGM path can specify a repeat point in seconds. Timing is preserved in saves. Native checks verified WAV sample alignment and MIDI loop positions on macOS.

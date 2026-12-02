@@ -2479,11 +2479,9 @@ impl<'a> Vm<'a> {
                 self.button_hover_range = None;
                 self.button_on_press = false;
                 self.button_keys = ButtonKeys::default();
-                if *text_wait {
-                    self.dialogue_characters = 0;
-                    if !deadline_reached && !silent_advance && !selected && id == 0 {
-                        click_sound = Some(usize::from(self.text_hook_is_page()));
-                    }
+                self.dialogue_characters = 0;
+                if *text_wait && !deadline_reached && !silent_advance && !selected && id == 0 {
+                    click_sound = Some(usize::from(self.text_hook_is_page()));
                 }
                 if selected {
                     self.set_button_hover(Some(id));

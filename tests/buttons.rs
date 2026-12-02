@@ -319,6 +319,43 @@ end
 }
 
 #[test]
+fn repeated_button_waits_reset_the_character_count_for_automatic_dialogue() {
+    let program = Program::parse(
+        r#"*start
+btnnowindowerase
+automode_time -30
+menu_automode
+puttext "Before"
+btn 7,0,0,24,24,0,0
+btnwait2 %0
+btnwait2 %1
+puttext "New"
+textbtnwait %2
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(
+        vm.run(10, Some(Input::Button(7)), 100).unwrap(),
+        Yield::Button
+    );
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 100)
+        .unwrap();
+    assert_eq!(
+        restored.run(110, Some(Input::Button(7)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!([restored.number(0), restored.number(1)], [7, 7]);
+    assert_eq!(restored.input_wait_deadline(), Some(200));
+    assert_eq!(restored.run(200, None, 100).unwrap(), Yield::End);
+}
+
+#[test]
 fn custom_choices_keep_script_positions_and_targets_across_save() {
     let program = Program::parse(
         r##"*start
