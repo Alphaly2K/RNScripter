@@ -305,7 +305,7 @@ fn run() -> HostResult<()> {
             }
             if let Some(dimensions) = capture_screenshot {
                 let rgba = transitions.screenshot(&mut canvas, |target| {
-                    draw.scene(target, vm.scene(), hide_text)
+                    draw.scene(target, vm.scene(), hide_text, now)
                 })?;
                 screenshot.capture(dimensions, [width, height], &rgba)?;
                 input = Some(Input::Advance);
@@ -356,6 +356,7 @@ fn run() -> HostResult<()> {
             eprintln!("{error}");
         }
         dirty |= vm.update_animations(now);
+        dirty |= draw.next_layer_update().is_some_and(|until| now >= until);
         let hover_position = match (&current, pointer) {
             (State::Button, Some(position)) if menu.is_none() => Some(position),
             _ => None,
@@ -391,7 +392,7 @@ fn run() -> HostResult<()> {
         });
         if (dirty || transitions.is_active()) && !matches!(input, Some(Input::ImageAccessed(_))) {
             transitions.render(&mut canvas, now, dirty, |canvas| {
-                draw.scene(canvas, scene, hide_text)?;
+                draw.scene(canvas, scene, hide_text, now)?;
                 if let (State::Choice(options), Some(layout)) = (&current, &choices) {
                     draw.choices(
                         canvas,
@@ -432,6 +433,9 @@ fn run() -> HostResult<()> {
         };
         let until_animation = vm
             .next_animation_update()
+            .into_iter()
+            .chain(draw.next_layer_update())
+            .min()
             .map_or(u64::MAX, |next| next.saturating_sub(now).max(1));
         let until_input = vm
             .input_wait_deadline()

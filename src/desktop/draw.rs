@@ -9,9 +9,10 @@ use fontdb::{Database, Family, Query};
 use fontdue::{Font, FontSettings, Metrics};
 use image::{GrayImage, RgbaImage};
 use rnscripter::{
-    Background, Button, ImageSpec, ImageTransparency as Transparency, MenuWindowStyle, Scene,
-    SceneFilter, ScreenBlit, Sprite, SpriteButton, StandingPosition, TextDirection, TextImageSpec,
-    TextWindow, decode_image, host_effects::filter_rgb,
+    Background, Button, ImageSpec, ImageTransparency as Transparency, LayerEffect, MenuWindowStyle,
+    Scene, SceneFilter, ScreenBlit, Sprite, SpriteButton, StandingPosition, TextDirection,
+    TextImageSpec, TextWindow, decode_image,
+    host_effects::{filter_rgb, old_movie_frame, old_movie_grain},
 };
 use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::rect::Rect;
@@ -62,6 +63,7 @@ pub struct Draw<'a> {
     shadow_offset: [i32; 2],
     script_font_ids: HashMap<String, Option<usize>>,
     filtered_frame: Option<Texture<'a>>,
+    next_layer_update: Option<u64>,
     blit_sources: HashMap<ImageKey, RgbaImage>,
     size: (u32, u32),
 }
@@ -126,6 +128,7 @@ impl<'a> Draw<'a> {
             shadow_offset: [1, 2],
             script_font_ids: HashMap::new(),
             filtered_frame: None,
+            next_layer_update: None,
             blit_sources: HashMap::new(),
             size,
         })
@@ -160,8 +163,10 @@ impl<'a> Draw<'a> {
         canvas: &mut Canvas<Window>,
         scene: &Scene,
         hide_text: bool,
+        now_ms: u64,
     ) -> HostResult<()> {
         self.sync_text_style(scene);
+        self.next_layer_update = None;
         let (width, height) = self.size;
         let clear = match &scene.background {
             Background::Color([r, g, b]) => Color::RGB(*r, *g, *b),
@@ -189,7 +194,7 @@ impl<'a> Draw<'a> {
             .rev()
             .filter(|(_, sprite)| !scene.sprites_hidden && sprite.visible)
         {
-            self.sprite(canvas, sprite)?;
+            self.scene_sprite(canvas, scene, sprite, now_ms)?;
         }
         for (position, path) in scene.standing_back_to_front() {
             let (texture, source) = self.image(
@@ -216,7 +221,7 @@ impl<'a> Draw<'a> {
         let draw_dialogue = scene.text_window_visible && !hide_text;
         if scene.window_behind_sprites {
             self.apply_scene_filter(canvas, scene.filter)?;
-            self.extended_sprites(canvas, scene)?;
+            self.extended_sprites(canvas, scene, now_ms)?;
             if draw_dialogue {
                 self.text_window(canvas, scene)?;
             }
@@ -226,10 +231,10 @@ impl<'a> Draw<'a> {
             .rev()
             .filter(|(_, sprite)| !scene.sprites_hidden && sprite.visible)
         {
-            self.sprite(canvas, sprite)?;
+            self.scene_sprite(canvas, scene, sprite, now_ms)?;
         }
         if !scene.window_behind_sprites {
-            self.extended_sprites(canvas, scene)?;
+            self.extended_sprites(canvas, scene, now_ms)?;
             self.apply_scene_filter(canvas, scene.filter)?;
         }
         for bar in scene.bars.values() {
@@ -369,37 +374,163 @@ impl<'a> Draw<'a> {
             let rgb = filter_rgb(filter, [pixel[0], pixel[1], pixel[2]]);
             pixel[..3].copy_from_slice(&rgb);
         }
-        if self.filtered_frame.is_none() {
-            self.filtered_frame = Some(self.creator.create_texture_streaming(
-                PixelFormatEnum::RGBA32,
-                width,
-                height,
-            )?);
-        }
-        let frame = self
-            .filtered_frame
-            .as_mut()
-            .expect("filter texture created");
+        let frame = self.filter_texture()?;
         frame.update(None, &pixels, width as usize * 4)?;
         canvas.copy(frame, None, area)?;
         Ok(())
     }
 
-    fn extended_sprites(&mut self, canvas: &mut Canvas<Window>, scene: &Scene) -> HostResult<()> {
+    fn filter_texture(&mut self) -> HostResult<&mut Texture<'a>> {
+        if self.filtered_frame.is_none() {
+            self.filtered_frame = Some(self.creator.create_texture_streaming(
+                PixelFormatEnum::RGBA32,
+                self.size.0,
+                self.size.1,
+            )?);
+        }
+        Ok(self
+            .filtered_frame
+            .as_mut()
+            .expect("filter texture created"))
+    }
+
+    pub fn next_layer_update(&self) -> Option<u64> {
+        self.next_layer_update
+    }
+
+    fn extended_sprites(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        scene: &Scene,
+        now_ms: u64,
+    ) -> HostResult<()> {
         for sprite in scene
             .extended_sprites
             .values()
             .rev()
             .filter(|sprite| !scene.extended_sprites_hidden && sprite.visible)
         {
-            self.sprite(canvas, sprite)?;
+            self.scene_sprite(canvas, scene, sprite, now_ms)?;
         }
         Ok(())
     }
 
-    fn sprite(&mut self, canvas: &mut Canvas<Window>, sprite: &Sprite) -> HostResult<()> {
-        if sprite.layer_id().is_some() {
+    fn old_movie(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        scene: &Scene,
+        layer_id: u16,
+        now_ms: u64,
+    ) -> HostResult<()> {
+        let Some(&LayerEffect::OldMovie {
+            interval_ms,
+            settings: Some(settings),
+        }) = scene.layers.get(&layer_id)
+        else {
             return Ok(());
+        };
+        let (width, height) = self.size;
+        let dust_sheet = settings
+            .dust_sprite
+            .and_then(|slot| scene.sprites.get(&slot))
+            .filter(|sprite| sprite.layer_id().is_none() && sprite.multiline_text.is_none())
+            .and_then(|sprite| {
+                ImageSpec::parse(&sprite.image, Transparency::KeyTopLeft)
+                    .ok()
+                    .map(|image| (sprite.image.as_str(), image.cells))
+            });
+        if settings.blur == 0
+            && settings.noise == 0
+            && settings.glow == 0
+            && settings.scratches == 0
+            && (settings.dust == 0 || dust_sheet.is_none())
+        {
+            return Ok(());
+        }
+        let frame = old_movie_frame(
+            interval_ms,
+            settings,
+            layer_id,
+            now_ms,
+            [width, height],
+            dust_sheet.map_or(0, |(_, cells)| cells),
+        );
+        self.next_layer_update = Some(
+            self.next_layer_update
+                .map_or(frame.next_update_ms, |current| {
+                    current.min(frame.next_update_ms)
+                }),
+        );
+        if frame.blur_offset != [0, 0]
+            || frame.noise != 0
+            || frame.glow != 0
+            || !frame.scratches.is_empty()
+        {
+            let area = Rect::new(0, 0, width, height);
+            let source = canvas.read_pixels(area, PixelFormatEnum::RGBA32)?;
+            let texture = self.filter_texture()?;
+            let stride = width as usize * 4;
+            let lines = u64::from(height.saturating_sub(1).max(1));
+            let [dx, dy] = frame.blur_offset;
+            texture.with_lock(None, |target, pitch| {
+                for (y, row) in target
+                    .chunks_exact_mut(pitch)
+                    .take(height as usize)
+                    .enumerate()
+                {
+                    let shifted_y = (y as u32).saturating_add_signed(dy).min(height - 1) as usize;
+                    for (x, pixel) in row[..stride].chunks_exact_mut(4).enumerate() {
+                        let original = y * stride + x * 4;
+                        let shifted_x =
+                            (x as u32).saturating_add_signed(dx).min(width - 1) as usize;
+                        let shifted = shifted_y * stride + shifted_x * 4;
+                        let delta = frame.glow
+                            + old_movie_grain(frame.seed, x as u32, y as u32, frame.noise);
+                        for channel in 0..3 {
+                            let average = (i16::from(source[original + channel])
+                                + i16::from(source[shifted + channel]))
+                                / 2;
+                            pixel[channel] = (average + delta).clamp(0, 255) as u8;
+                        }
+                        pixel[3] = source[original + 3];
+                    }
+                    for scratch in &frame.scratches {
+                        let y = y as u64;
+                        let x = (u64::from(scratch.top_x) * (lines - y)
+                            + u64::from(scratch.bottom_x) * y
+                            + lines / 2)
+                            / lines;
+                        for channel in &mut row[x as usize * 4..x as usize * 4 + 3] {
+                            *channel = (i16::from(*channel) + scratch.delta).clamp(0, 255) as u8;
+                        }
+                    }
+                }
+            })?;
+            canvas.copy(texture, None, area)?;
+        }
+        if let Some((image, _)) = dust_sheet {
+            for dust in frame.dust {
+                let (texture, source) = self.image(image, Transparency::KeyTopLeft, dust.cell)?;
+                let [x, y] = dust.position;
+                canvas.copy(
+                    texture,
+                    source,
+                    Rect::new(x, y, source.width(), source.height()),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn scene_sprite(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        scene: &Scene,
+        sprite: &Sprite,
+        now_ms: u64,
+    ) -> HostResult<()> {
+        if let Some(layer_id) = sprite.layer_id() {
+            return self.old_movie(canvas, scene, layer_id, now_ms);
         }
         let (texture, source, [r, g, b]) = self.sprite_image(sprite)?;
         texture.set_alpha_mod(sprite.opacity);
