@@ -825,14 +825,16 @@ impl Vm<'_> {
         if self.fault.is_some() {
             return Err(SaveError::Faulted);
         }
-        if let Some(checkpoint) = &self.save_checkpoint {
+        let mut state = if let Some(checkpoint) = &self.save_checkpoint {
             let mut state = checkpoint.as_ref().clone();
             state.slot_caption = self.pending_save_caption();
             state.restore_save_point = state.manual_save_points;
-            encode(MAGIC, &state)
+            state
         } else {
-            self.save_state_at(now_ms)
-        }
+            self.snapshot_at(now_ms, true)?
+        };
+        state.scene.screen_blits.clear();
+        encode(MAGIC, &state)
     }
 
     fn pending_save_caption(&self) -> Option<String> {
@@ -852,6 +854,7 @@ impl Vm<'_> {
         pc: usize,
     ) -> Result<(), SaveError> {
         let mut checkpoint = self.snapshot_at(now_ms, false)?;
+        checkpoint.scene.screen_blits.clear();
         checkpoint.pc = pc;
         checkpoint.saving_allowed = true;
         self.save_checkpoint = Some(Box::new(checkpoint));

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::ops::Bound::{Excluded, Unbounded};
 use std::path::Path;
@@ -10,8 +10,8 @@ use fontdue::{Font, FontSettings, Metrics};
 use image::{GrayImage, RgbaImage};
 use rnscripter::{
     Background, Button, ImageSpec, ImageTransparency as Transparency, MenuWindowStyle, Scene,
-    SceneFilter, Sprite, SpriteButton, StandingPosition, TextDirection, TextImageSpec, TextWindow,
-    decode_image, host_effects::filter_rgb,
+    SceneFilter, ScreenBlit, Sprite, SpriteButton, StandingPosition, TextDirection, TextImageSpec,
+    TextWindow, decode_image, host_effects::filter_rgb,
 };
 use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::rect::Rect;
@@ -62,6 +62,7 @@ pub struct Draw<'a> {
     shadow_offset: [i32; 2],
     script_font_ids: HashMap<String, Option<usize>>,
     filtered_frame: Option<Texture<'a>>,
+    blit_sources: HashMap<ImageKey, RgbaImage>,
     size: (u32, u32),
 }
 
@@ -125,12 +126,14 @@ impl<'a> Draw<'a> {
             shadow_offset: [1, 2],
             script_font_ids: HashMap::new(),
             filtered_frame: None,
+            blit_sources: HashMap::new(),
             size,
         })
     }
 
     pub fn clear_asset_cache(&mut self) {
         self.images.clear();
+        self.blit_sources.clear();
         self.alpha_masks.clear();
         self.glyphs.clear();
         self.script_fonts.clear();
@@ -261,6 +264,93 @@ impl<'a> Draw<'a> {
                 result?;
             }
         }
+        self.screen_blits(canvas, &scene.screen_blits)?;
+        Ok(())
+    }
+
+    fn screen_blits(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        blits: &[ScreenBlit],
+    ) -> HostResult<()> {
+        let size = self.size;
+        let mut covered = HashSet::new();
+        let mut visible = Vec::new();
+        // A scrolling strip can replace the same destination many times before a scene update.
+        for blit in blits.iter().rev() {
+            let Some(area) = blit_rect(blit.destination, size) else {
+                continue;
+            };
+            if covered.contains(&area) {
+                continue;
+            }
+            let [_, _, dw, dh] = blit.destination;
+            let [_, _, sw, sh] = blit.source;
+            if dw == sw && dh == sh && dw > 0 && dh > 0 {
+                let (texture, _) = self.image(&blit.image, Transparency::Copy, 0)?;
+                let atlas = texture.query();
+                if let Some((source, destination)) =
+                    clip_atlas_copy(blit, area, (atlas.width, atlas.height))
+                {
+                    if destination == area {
+                        covered.insert(area);
+                    }
+                    visible.push((blit, Some(source), destination));
+                }
+            } else {
+                covered.insert(area);
+                visible.push((blit, None, area));
+            }
+        }
+        for (blit, source, destination) in visible.into_iter().rev() {
+            if let Some(source) = source {
+                let (texture, _) = self.image(&blit.image, Transparency::Copy, 0)?;
+                let blend = texture.blend_mode();
+                texture.set_blend_mode(BlendMode::None);
+                let result = canvas.copy(texture, source, destination);
+                texture.set_blend_mode(blend);
+                result?;
+            } else {
+                self.scaled_blit(canvas, blit, destination)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn scaled_blit(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        blit: &ScreenBlit,
+        destination: Rect,
+    ) -> HostResult<()> {
+        let spec = ImageSpec::parse(&blit.image, Transparency::Copy)?;
+        let key = image_key(spec);
+        let atlas = match self.blit_sources.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let bytes = self.assets.read(spec.path)?;
+                entry.insert(decode_image(&bytes, spec)?)
+            }
+        };
+        let [dx, dy, dw, dh] = blit.destination.map(i64::from);
+        let [sx, sy, sw, sh] = blit.source.map(i64::from);
+        let pixels = RgbaImage::from_fn(destination.width(), destination.height(), |x, y| {
+            let x = sx + sw * (i64::from(destination.x()) + i64::from(x) - dx) / dw;
+            let y = sy + sh * (i64::from(destination.y()) + i64::from(y) - dy) / dh;
+            let pixel = u32::try_from(x)
+                .ok()
+                .zip(u32::try_from(y).ok())
+                .and_then(|(x, y)| atlas.get_pixel_checked(x, y));
+            pixel.copied().unwrap_or(image::Rgba([0, 0, 0, 255]))
+        });
+        let mut texture = make_texture(
+            self.creator,
+            destination.width(),
+            destination.height(),
+            &pixels,
+        )?;
+        texture.set_blend_mode(BlendMode::None);
+        canvas.copy(&texture, None, destination)?;
         Ok(())
     }
 
@@ -999,6 +1089,46 @@ impl<'a> Draw<'a> {
         let x = u32::from(cell.min(spec.cells - 1)) * cell_width;
         Ok((texture, Rect::new(x as i32, 0, cell_width, query.height)))
     }
+}
+
+fn blit_rect([x, y, width, height]: [i32; 4], size: (u32, u32)) -> Option<Rect> {
+    let [x, y, width, height] = [x, y, width, height].map(i64::from);
+    let left = x.min(x + width).max(0);
+    let top = y.min(y + height).max(0);
+    let right = x.max(x + width).min(i64::from(size.0));
+    let bottom = y.max(y + height).min(i64::from(size.1));
+    rect_from_edges(left, top, right, bottom)
+}
+
+fn clip_atlas_copy(blit: &ScreenBlit, area: Rect, size: (u32, u32)) -> Option<(Rect, Rect)> {
+    let [dx, dy, _, _] = blit.destination.map(i64::from);
+    let [sx, sy, _, _] = blit.source.map(i64::from);
+    let offset = [sx - dx, sy - dy];
+    let left = i64::from(area.x()).max(-offset[0]);
+    let top = i64::from(area.y()).max(-offset[1]);
+    let right = (i64::from(area.x()) + i64::from(area.width())).min(i64::from(size.0) - offset[0]);
+    let bottom =
+        (i64::from(area.y()) + i64::from(area.height())).min(i64::from(size.1) - offset[1]);
+    Some((
+        rect_from_edges(
+            left + offset[0],
+            top + offset[1],
+            right + offset[0],
+            bottom + offset[1],
+        )?,
+        rect_from_edges(left, top, right, bottom)?,
+    ))
+}
+
+fn rect_from_edges(left: i64, top: i64, right: i64, bottom: i64) -> Option<Rect> {
+    (right > left && bottom > top).then(|| {
+        Rect::new(
+            left as i32,
+            top as i32,
+            (right - left) as u32,
+            (bottom - top) as u32,
+        )
+    })
 }
 
 fn image_key(spec: ImageSpec<'_>) -> ImageKey {

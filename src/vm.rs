@@ -237,6 +237,16 @@ impl SceneFilter {
     }
 }
 
+/// A direct copy from the button atlas into the displayed frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenBlit {
+    pub image: String,
+    /// `[x, y, width, height]` in script coordinates. Signed sizes can reverse an axis.
+    pub destination: [i32; 4],
+    /// `[x, y, width, height]` in atlas pixels.
+    pub source: [i32; 4],
+}
+
 /// The published frame in script coordinates. Paint sprites from largest slot to smallest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scene {
@@ -302,6 +312,9 @@ pub struct Scene {
     pub effect: Option<Effect>,
     pub shake: Option<Shake>,
     pub button_atlas: Option<String>,
+    /// Paint these direct screen copies after the script scene, in the listed order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub screen_blits: Vec<ScreenBlit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     choice_colors: Option<[[u8; 3]; 2]>,
     /// Hit test sprite and atlas buttons by their source pixel opacity.
@@ -428,6 +441,7 @@ impl Default for Scene {
             effect: None,
             shake: None,
             button_atlas: None,
+            screen_blits: Vec::new(),
             choice_colors: None,
             transparent_button_hits: false,
             buttons: Vec::new(),
@@ -3450,6 +3464,33 @@ impl<'a> Vm<'a> {
                 self.write_number(column, x);
                 self.write_number(row, y);
             }
+            "blt" => {
+                count(&args, 8, 8)?;
+                let rect = |offset| -> Exec<[i32; 4]> {
+                    Ok([
+                        self.number_expr(args[offset])?,
+                        self.number_expr(args[offset + 1])?,
+                        self.number_expr(args[offset + 2])?,
+                        self.number_expr(args[offset + 3])?,
+                    ])
+                };
+                let destination = rect(0)?;
+                let source = rect(4)?;
+                if let Some(image) = &self.scene.button_atlas
+                    && !destination[2..].contains(&0)
+                    && !source[2..].contains(&0)
+                {
+                    self.scene.screen_blits.push(ScreenBlit {
+                        image: image.clone(),
+                        destination,
+                        source,
+                    });
+                }
+            }
+            "ofscopy" | "ofscpy" => {
+                count(&args, 0, 0)?;
+                // The host keeps the presented frame as the source of the next effect.
+            }
             "btndef" | "bclear" => {
                 let expected = usize::from(name == "btndef");
                 count(&args, expected, expected)?;
@@ -4869,6 +4910,7 @@ impl<'a> Vm<'a> {
         let Some(effect) = effect else { return };
         self.scene.background.clone_from(&self.staged_background);
         self.scene.filter = self.staged_filter;
+        self.scene.screen_blits.clear();
         self.scene.sprites.clone_from(&self.staged_sprites);
         self.scene
             .extended_sprites

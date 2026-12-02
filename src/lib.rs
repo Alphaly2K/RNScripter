@@ -29,7 +29,8 @@ pub use script_bundle::{ScriptBundleError, read_script_bundle};
 pub use vm::{
     AudioBus, AudioEvent, Background, Bar, Button, ButtonKey, DialogueGlyph, DialogueLink, Effect,
     Input, MenuBarAction, MenuBarEntry, MenuItem, MenuSelectColors, MenuSound, MenuWindowStyle,
-    MultilineTextStyle, NegativeFilter, SaveError, SaveMenu, Scene, SceneFilter, Shake, ShakeAxis,
-    Sprite, SpriteButton, SpriteTransform, StandingPosition, SystemRequest, TextChoiceButton,
-    TextDirection, TextSpeed, TextSpriteFont, TextSpriteMetrics, TextWindow, Vm, VmError, Yield,
+    MultilineTextStyle, NegativeFilter, SaveError, SaveMenu, Scene, SceneFilter, ScreenBlit, Shake,
+    ShakeAxis, Sprite, SpriteButton, SpriteTransform, StandingPosition, SystemRequest,
+    TextChoiceButton, TextDirection, TextSpeed, TextSpriteFont, TextSpriteMetrics, TextWindow, Vm,
+    VmError, Yield,
 };

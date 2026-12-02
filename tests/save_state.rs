@@ -1183,6 +1183,46 @@ end
 }
 
 #[test]
+fn atlas_blits_survive_a_timed_save_and_end_at_the_next_graphics_update() {
+    let program = Program::parse(
+        r#"*start
+btndef "credits.jpg"
+blt 140,0,360,480,0,5,360,480
+wait 10
+blt 140,0,360,480,0,6,360,480
+ofscpy
+print 0
+click
+print 1
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 10 });
+    let frame = &vm.scene().screen_blits[0];
+    assert_eq!(frame.image, "credits.jpg");
+    assert_eq!(frame.destination, [140, 0, 360, 480]);
+    assert_eq!(frame.source, [0, 5, 360, 480]);
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_game_at(5).unwrap(), 50)
+        .unwrap();
+    assert!(restored.scene().screen_blits.is_empty());
+    restored
+        .restore_state(&vm.save_state_at(5).unwrap(), 50)
+        .unwrap();
+    assert_eq!(restored.scene().screen_blits, vm.scene().screen_blits);
+    assert_eq!(restored.run(55, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(restored.scene().screen_blits.last().unwrap().source[1], 6);
+    assert_eq!(
+        restored.run(56, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert!(restored.scene().screen_blits.is_empty());
+}
+
+#[test]
 fn scene_filters_publish_with_graphics_and_restore_pending_changes() {
     use rnscripter::{NegativeFilter, SceneFilter, host_effects::filter_rgb};
 
