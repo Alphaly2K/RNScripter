@@ -741,6 +741,45 @@ return
 }
 
 #[test]
+fn scene_effect_waits_for_the_dialogue_window_to_close() {
+    let program = Program::parse(
+        r#"*define
+windoweffect 10,8
+game
+*start
+bg white,1
+texton
+if 1=1 bg black,10,40
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 8 });
+    assert!(vm.scene().text_window_visible);
+    assert_eq!(vm.run(8, None, 100).unwrap(), Yield::Timer { until_ms: 16 });
+    assert!(!vm.scene().text_window_visible);
+    assert_eq!(vm.scene().background, Background::Color([255; 3]));
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state_at(12).unwrap(), 100)
+        .unwrap();
+    assert_eq!(
+        restored.run(103, None, 100).unwrap(),
+        Yield::Timer { until_ms: 104 }
+    );
+    assert_eq!(restored.scene().background, Background::Color([255; 3]));
+    assert_eq!(
+        restored.run(104, None, 100).unwrap(),
+        Yield::Timer { until_ms: 144 }
+    );
+    assert_eq!(restored.scene().background, Background::Color([0; 3]));
+    assert_eq!(restored.run(144, None, 100).unwrap(), Yield::Advance);
+}
+
+#[test]
 fn window_effect_and_quake_expose_distinct_host_state() {
     let program = Program::parse(
         r#"*define

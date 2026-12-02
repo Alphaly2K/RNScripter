@@ -2836,6 +2836,13 @@ impl<'a> Vm<'a> {
         if name == "for" {
             return self.start_loop(raw);
         }
+        if matches!(name, "bg" | "ld" | "tal" | "cl" | "humanorder" | "print")
+            && !self.keep_text_during_effects
+            && self.set_text_window_visible(false, now_ms)
+        {
+            self.pc -= 1;
+            return Ok(());
+        }
         if let Some((clip, numbered_channel)) = name
             .strip_prefix("dv")
             .map(|clip| (clip, true))
@@ -4239,9 +4246,6 @@ impl<'a> Vm<'a> {
                     Some('r') => Some(StandingPosition::Right),
                     _ => None,
                 });
-                if !self.keep_text_during_effects {
-                    self.scene.text_window_visible = false;
-                }
                 self.publish(effect, now_ms);
             }
             "humanz" => {
@@ -4392,9 +4396,6 @@ impl<'a> Vm<'a> {
                 }
                 self.staged_background = background;
                 self.clear_staged_standing();
-                if !self.keep_text_during_effects {
-                    self.scene.text_window_visible = false;
-                }
                 self.publish(effect, now_ms);
             }
             "ld" => {
@@ -4418,9 +4419,6 @@ impl<'a> Vm<'a> {
                 self.queue_image_read(&image);
                 self.staged_standing.insert(position, image);
                 self.staged_standing_opacity.remove(&position);
-                if !self.keep_text_during_effects {
-                    self.scene.text_window_visible = false;
-                }
                 self.publish(effect, now_ms);
             }
             "tal" => {
@@ -4432,9 +4430,6 @@ impl<'a> Vm<'a> {
                     self.staged_standing_opacity.remove(&position);
                 } else if self.staged_standing.contains_key(&position) {
                     self.staged_standing_opacity.insert(position, opacity);
-                }
-                if !self.keep_text_during_effects {
-                    self.scene.text_window_visible = false;
                 }
                 self.publish(effect, now_ms);
             }
@@ -4449,9 +4444,6 @@ impl<'a> Vm<'a> {
                     self.staged_standing_animations.remove(&position);
                     self.staged_standing_baselines.remove(&position);
                     self.staged_standing_opacity.remove(&position);
-                }
-                if !self.keep_text_during_effects {
-                    self.scene.text_window_visible = false;
                 }
                 self.publish(effect, now_ms);
             }
@@ -4687,9 +4679,6 @@ impl<'a> Vm<'a> {
             "print" => {
                 count(&args, 1, 3)?;
                 let effect = self.effect(&args)?;
-                if !self.keep_text_during_effects {
-                    self.scene.text_window_visible = false;
-                }
                 self.publish(effect, now_ms);
             }
             "repaint" => {
