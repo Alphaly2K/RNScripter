@@ -1410,15 +1410,16 @@ end
 #[test]
 fn dialogue_colors_style_glyphs_and_survive_restore_and_page_breaks() {
     let program = Program::parse(
-        r#"*start
+        r##"*start
 setwindow 10,20,12,3,16,16,0,8,0,0,0,#ffffff,0,0,199,199
-#010203
+textcolor #010203
 赤#040506 青@
-#070809
+mov $0,"#aBcDeF"
+textcolor $0
 ' "After"\
 次@
 end
-"#,
+"##,
     )
     .unwrap();
     let glyphs = |vm: &Vm<'_>| {
@@ -1444,12 +1445,14 @@ end
         Yield::Advance
     );
     assert_eq!(restored.scene().visible_text(), "赤青\n\"After\"");
-    assert_eq!(glyphs(&restored).last(), Some(&('"', [7, 8, 9])));
+    let styled = glyphs(&restored);
+    assert_eq!(styled[..2], [('赤', [1, 2, 3]), ('青', [4, 5, 6])]);
+    assert_eq!(styled.last(), Some(&('"', [0xab, 0xcd, 0xef])));
     assert_eq!(
         restored.run(2, Some(Input::Advance), 100).unwrap(),
         Yield::Advance
     );
-    assert_eq!(glyphs(&restored), [('次', [7, 8, 9])]);
+    assert_eq!(glyphs(&restored), [('次', [0xab, 0xcd, 0xef])]);
 }
 
 #[test]

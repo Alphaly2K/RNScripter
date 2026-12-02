@@ -3442,6 +3442,18 @@ impl<'a> Vm<'a> {
                     self.default_text_speeds[index] = self.number_expr(argument)?.max(0) as u32;
                 }
             }
+            "textcolor" => {
+                count(&args, 1, 1)?;
+                let value = if args[0].starts_with('#') {
+                    Cow::Borrowed(args[0])
+                } else {
+                    Cow::Owned(self.string_expr(args[0])?)
+                };
+                let Some((color, "")) = dialogue_color_prefix(&value) else {
+                    return Err("textcolor expects a #RRGGBB color".into());
+                };
+                self.scene.set_dialogue_color(color);
+            }
             "textspeed" => {
                 count(&args, 1, 1)?;
                 self.text_delay_ms = Some(self.number_expr(args[0])?);
