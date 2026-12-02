@@ -1094,6 +1094,43 @@ end
 }
 
 #[test]
+fn space_returns_an_empty_click_in_a_standard_button_wait_after_restore() {
+    let program = Program::parse(
+        r#"*start
+mov %0,99
+btn 7,0,0,24,24,0,0
+btnwait2 %0
+checkkey %1,"SPACE"
+btnwait2 %2
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 100)
+        .unwrap();
+    assert!(restored.set_button_hover(Some(7)));
+    assert!(restored.captures_button_key(ButtonKey::Space));
+    assert!(restored.button_key_activates_on_press(ButtonKey::Space));
+    assert_eq!(
+        restored
+            .run(101, Some(Input::ButtonKey(ButtonKey::Space)), 100)
+            .unwrap(),
+        Yield::Button
+    );
+    assert_eq!([restored.number(0), restored.number(1)], [0, 1]);
+    assert!(restored.set_button_hover(Some(7)));
+    assert_eq!(
+        restored.run(102, Some(Input::Button(7)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(restored.number(2), 7);
+}
+
+#[test]
 fn spclclk_overrides_useescspc_for_one_wait() {
     let program = Program::parse(
         r#"*define

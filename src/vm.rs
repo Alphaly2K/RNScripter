@@ -2034,7 +2034,7 @@ impl<'a> Vm<'a> {
     pub fn captures_button_key(&self, key: ButtonKey) -> bool {
         matches!(self.pause, Some(Pause::Button { .. }))
             && (self.button_key_code(key).is_some()
-                || (key == ButtonKey::Space && self.button_keys.space_click)
+                || key == ButtonKey::Space
                 || (self.is_bexec_wait() && self.button_keys.accepts_bexec(key)))
     }
 
@@ -2044,8 +2044,8 @@ impl<'a> Vm<'a> {
             || match key {
                 ButtonKey::Ctrl => self.is_bexec_wait(),
                 ButtonKey::Space => {
-                    self.button_keys.space_click
-                        || (self.is_bexec_wait() && !self.button_escape_space_enabled)
+                    self.captures_button_key(key)
+                        && (self.button_keys.space_click || !self.button_escape_space_enabled)
                 }
                 _ => false,
             }
@@ -2449,11 +2449,12 @@ impl<'a> Vm<'a> {
                                     )
                                 }
                             } else {
-                                (
-                                    if key == ButtonKey::Ctrl { 0 } else { -1 },
-                                    key.event_name(),
-                                    false,
-                                )
+                                let id = match key {
+                                    ButtonKey::Ctrl => 0,
+                                    ButtonKey::Space if !bexec => 0,
+                                    _ => -1,
+                                };
+                                (id, key.event_name(), false)
                             }
                         }
                         Some(Input::Advance) if *text_wait => (0, "RETURN".to_owned(), false),
