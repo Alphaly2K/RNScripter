@@ -79,6 +79,13 @@ end
     vm.restore_state(&save, 5).unwrap();
     let menu = MenuModal::system(vm.right_menu().unwrap(), true);
     assert_eq!(menu.labels(), ["Save", "Load", "Resume"]);
+    assert_eq!(menu.source_label(0), Some("`Save"));
+    assert_eq!(menu.source_label(1), Some("`Load"));
+    let menu = MenuModal::system(vm.right_menu().unwrap(), false);
+    assert_eq!(menu.labels(), ["Load", "Resume"]);
+    assert_eq!(menu.source_label(0), Some("`Load"));
+    assert_eq!(menu.source_label(1), Some("Resume"));
+    assert_eq!(menu.source_label(2), None);
     let slots = MenuModal::slots(false, vm.save_menu(), 0, |_| false);
     assert_eq!(slots.title(), Some("Read progress"));
     assert_eq!(slots.labels()[0], "Slot 1  ·  Empty");

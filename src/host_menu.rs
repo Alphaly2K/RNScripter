@@ -2,7 +2,7 @@
 
 //! Host menu labels and actions for the script's system menu and save slots.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use crate::script::strip_display_marker;
 use crate::{MenuItem, MenuSound, SaveMenu, SystemRequest};
@@ -31,6 +31,7 @@ pub enum MenuAction {
 #[derive(Debug)]
 pub struct MenuModal {
     labels: Vec<String>,
+    source_labels: BTreeMap<usize, String>,
     actions: Vec<MenuAction>,
     title: Option<String>,
     body: Option<String>,
@@ -45,6 +46,7 @@ impl MenuModal {
             .unzip();
         Self {
             labels,
+            source_labels: BTreeMap::new(),
             actions,
             title: None,
             body: None,
@@ -69,14 +71,22 @@ impl MenuModal {
         let actions = rows.iter().copied().chain(
             items
                 .iter()
-                .map(|item| (strip_display_marker(&item.caption), item.action)),
+                .map(|item| (item.caption.as_str(), item.action)),
         );
-        Self::new(
+        let mut menu = Self::new(
             actions
                 .filter(|(_, request)| *request != Save || saving_allowed)
                 .map(|(label, request)| (label.into(), MenuAction::System(request))),
             "Resume",
-        )
+        );
+        for (index, label) in menu.labels.iter_mut().enumerate() {
+            let display = strip_display_marker(label);
+            if display.len() != label.len() {
+                let source = std::mem::replace(label, display.to_owned());
+                menu.source_labels.insert(index, source);
+            }
+        }
+        menu
     }
 
     /// Show a zero-based page of one-based slots, using the Host's slot inventory.
@@ -150,6 +160,7 @@ impl MenuModal {
         };
         Self {
             labels: vec![accept.into(), decline.into()],
+            source_labels: BTreeMap::new(),
             actions: vec![MenuAction::Answer(true), MenuAction::Answer(false)],
             title: (!title.is_empty()).then(|| title.to_owned()),
             body: Some(text.to_owned()),
@@ -197,6 +208,15 @@ impl MenuModal {
 
     pub fn labels(&self) -> &[String] {
         &self.labels
+    }
+
+    /// Return the original caption for a script system menu row.
+    /// Other rows use their display label. An invalid index returns `None`.
+    pub fn source_label(&self, index: usize) -> Option<&str> {
+        self.source_labels
+            .get(&index)
+            .or_else(|| self.labels.get(index))
+            .map(String::as_str)
     }
 
     pub fn title(&self) -> Option<&str> {
