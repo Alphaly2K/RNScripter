@@ -648,9 +648,14 @@ fn run() -> HostResult<()> {
                             }
                             Some(Input::ButtonKey(key))
                         }
-                        WaitControl::Key(_, None) => hit
-                            .map(Input::ButtonHit)
-                            .or_else(|| vm.is_text_button_wait().then_some(Input::Advance)),
+                        WaitControl::Key(key, None) => hit.map(Input::ButtonHit).or_else(|| {
+                            if vm.is_text_button_wait() {
+                                Some(Input::Advance)
+                            } else {
+                                matches!(key, Keycode::Return | Keycode::KpEnter)
+                                    .then_some(Input::Button(0))
+                            }
+                        }),
                         _ => None,
                     };
                 }
