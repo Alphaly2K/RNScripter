@@ -663,6 +663,10 @@ pub enum Input {
     Button(i32),
     /// A hit on a registered button, including sprite button zero.
     ButtonHit(i32),
+    /// A button wait completed by a left press or an uncaptured Enter press.
+    ButtonDown(Option<i32>),
+    /// A captured Enter press completed a button wait.
+    EnterDown,
     /// A key captured for this wait by a script input command.
     ButtonKey(ButtonKey),
     /// Middle mouse button during a button wait that captures it.
@@ -1060,6 +1064,7 @@ pub struct Vm<'a> {
     script_timer_origin_ms: Option<i128>,
     last_button_wait_ms: u64,
     last_button_event: Option<String>,
+    last_button_down: bool,
     pause: Option<Pause>,
     fault: Option<VmError>,
     allow_unknown_commands: bool,
@@ -1245,6 +1250,7 @@ impl<'a> Vm<'a> {
             script_timer_origin_ms: None,
             last_button_wait_ms: 0,
             last_button_event: None,
+            last_button_down: false,
             pause: None,
             fault: None,
             allow_unknown_commands: false,
@@ -2337,6 +2343,13 @@ impl<'a> Vm<'a> {
             }
             return;
         }
+        let (input, button_down) = match input {
+            Some(Input::ButtonDown(hit)) => {
+                (Some(hit.map_or(Input::Button(0), Input::ButtonHit)), true)
+            }
+            Some(Input::EnterDown) => (Some(Input::ButtonKey(ButtonKey::Enter)), true),
+            input => (input, false),
+        };
         let deadline_reached = self.input_wait_deadline().is_some_and(|at| now_ms >= at);
         let mut click_sound = None;
         match (&self.pause, input) {
@@ -2571,6 +2584,7 @@ impl<'a> Vm<'a> {
                     self.strings.insert(slot, event.clone());
                 }
                 self.last_button_event = Some(event);
+                self.last_button_down = button_down && !deadline_reached;
             }
             (
                 Some(Pause::Timer {
@@ -2766,6 +2780,7 @@ impl<'a> Vm<'a> {
         self.button_keys = ButtonKeys::default();
         self.last_button_wait_ms = 0;
         self.last_button_event = None;
+        self.last_button_down = false;
         self.return_value = 0;
         self.dialogue_log.clear();
         self.lookback_flush_pending = true;
@@ -2986,6 +3001,11 @@ impl<'a> Vm<'a> {
             }
             "csvclose" => {
                 self.csv_close(&args)?;
+            }
+            "isdown" => {
+                count(&args, 1, 1)?;
+                let destination = self.number_target(args[0])?;
+                self.write_number(destination, i32::from(self.last_button_down));
             }
             "checkkey" => {
                 count(&args, 2, 2)?;

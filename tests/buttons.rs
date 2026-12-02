@@ -1590,3 +1590,35 @@ end
     vm.reset_game().unwrap();
     assert!(!vm.scene().transparent_button_hits);
 }
+
+#[test]
+fn isdown_reports_the_input_that_completed_the_button_wait() {
+    let program = Program::parse(
+        "*start\nbtndown 1\nbtnwait2 %0\nmov %8,0\nisdown %1\n\
+         btnwait2 %2\nisdown %3\nbtndown 1\ngetenter\nbtnwait2 %4\nisdown %5\n\
+         btndown 1\nbtntime 20\nbtnwait2 %6\nisdown %7\nend\n",
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(
+        vm.run(0, Some(Input::ButtonDown(None)), 1).unwrap(),
+        Yield::Budget
+    );
+    let state = vm.save_state().unwrap();
+    let mut resumed = Vm::new(&program);
+    resumed.restore_state(&state, 10).unwrap();
+    assert_eq!(resumed.run(10, None, 100).unwrap(), Yield::Button);
+    assert_eq!(resumed.number(1), 1);
+    assert_eq!(resumed.run(10, Some(Input::Button(0)), 100).unwrap(), Yield::Button);
+    assert_eq!(resumed.number(3), 0);
+    assert_eq!(resumed.run(10, Some(Input::EnterDown), 100).unwrap(), Yield::Button);
+    assert_eq!(resumed.number(4), -19);
+    assert_eq!(resumed.number(5), 1);
+    assert_eq!(
+        resumed.run(30, Some(Input::ButtonDown(None)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(resumed.number(6), -2);
+    assert_eq!(resumed.number(7), 0);
+}

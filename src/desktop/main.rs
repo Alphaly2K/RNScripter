@@ -636,6 +636,9 @@ fn run() -> HostResult<()> {
                 }
                 if activate {
                     input = match control {
+                        WaitControl::Mouse(MouseButton::Left) if pressed => {
+                            Some(Input::ButtonDown(hit))
+                        }
                         WaitControl::Mouse(MouseButton::Left) => {
                             Some(hit.map_or(Input::Button(0), Input::ButtonHit))
                         }
@@ -646,7 +649,16 @@ fn run() -> HostResult<()> {
                             if matches!(key, ButtonKey::Enter | ButtonKey::Space) {
                                 dirty |= vm.set_button_hover(hit);
                             }
-                            Some(Input::ButtonKey(key))
+                            Some(if pressed && key == ButtonKey::Enter {
+                                Input::EnterDown
+                            } else {
+                                Input::ButtonKey(key)
+                            })
+                        }
+                        WaitControl::Key(Keycode::Return | Keycode::KpEnter, None)
+                            if pressed && (hit.is_some() || !vm.is_text_button_wait()) =>
+                        {
+                            Some(Input::ButtonDown(hit))
                         }
                         WaitControl::Key(key, None) => hit.map(Input::ButtonHit).or_else(|| {
                             if vm.is_text_button_wait() {

@@ -373,6 +373,8 @@ pub(super) struct Snapshot {
     last_button_wait_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_button_event: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    last_button_down: bool,
     #[serde(default)]
     return_value: i32,
     #[serde(default)]
@@ -1035,6 +1037,7 @@ impl Vm<'_> {
             script_elapsed_ms: self.script_elapsed_ms(now_ms),
             last_button_wait_ms: self.last_button_wait_ms,
             last_button_event: self.last_button_event.clone(),
+            last_button_down: self.last_button_down,
             return_value: self.return_value,
             random_state: self.random_state,
             pause: self
@@ -1403,6 +1406,7 @@ impl Vm<'_> {
             Some(i128::from(now_ms) - i128::from(state.script_elapsed_ms));
         self.last_button_wait_ms = state.last_button_wait_ms;
         self.last_button_event = state.last_button_event;
+        self.last_button_down = state.last_button_down;
         self.return_value = state.return_value;
         self.random_state = state.random_state;
         self.pause = state.pause.map(|pause| pause.restore(now_ms));
