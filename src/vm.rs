@@ -4908,7 +4908,7 @@ impl<'a> Vm<'a> {
             Number(i32),
         }
         let alias = command.to_ascii_lowercase();
-        let is_string = input.starts_with(['"', '$'])
+        let is_string = input.starts_with(['"', '$', '*'])
             || (self.string_aliases.contains_key(&alias)
                 && !self.number_aliases.contains_key(&alias));
         let (left, rhs) = if is_string {

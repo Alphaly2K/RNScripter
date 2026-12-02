@@ -1466,7 +1466,7 @@ mov %0,99
 if lchk *Han + "dle" goto route + $2
 end
 *route
-if $3="*tail" & lchk "*ROU" + $2 mov %1,2
+if *Ta + "il"=$3 & $3="*tail" & lchk "*ROU" + $2 mov %1,2
 end
 *handle
 click
