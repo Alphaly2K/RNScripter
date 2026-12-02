@@ -2837,7 +2837,9 @@ impl<'a> Vm<'a> {
             return self.start_loop(raw);
         }
         let erases_text_window = match name {
-            "bg" | "ld" | "tal" | "cl" | "humanorder" | "print" => true,
+            "bg" | "ld" | "tal" | "cl" | "humanorder" | "print" | "lsp" | "lsph" | "lsp2" | "lsph2"
+            | "csp" | "csp2" | "vsp" | "vsp2" | "msp" | "msp2" | "amsp" | "amsp2" | "strsp"
+            | "strsph" | "prnum" => true,
             "btnwait" | "btnwait2" => !self.keep_text_during_buttons,
             _ => false,
         };

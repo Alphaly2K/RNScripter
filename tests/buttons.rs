@@ -831,6 +831,7 @@ textgosub *wait
 textbtnstart 20
 game
 *start
+erasetextwindow 0
 <詳細>{$50,一行目\二行目,%51,7}です。\
 end
 *wait

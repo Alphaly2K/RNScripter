@@ -267,6 +267,7 @@ fn repaint_presents_staged_sprites_before_continuing_with_text_visible() {
     let program = Program::parse(
         r#"*start
 texton
+erasetextwindow 0
 lsp 2,"hero.bmp",12,34
 repaint
 mov %0,1
@@ -738,6 +739,38 @@ return
     assert_eq!(restored.run(1410, None, 100).unwrap(), Yield::Advance);
     assert_eq!(restored.scene().visible_text(), "甲乙");
     assert_eq!(restored.number(0), 2);
+}
+
+#[test]
+fn sprite_loading_waits_for_the_window_to_close() {
+    let program = Program::parse(
+        r#"*define
+filelog
+windoweffect 10,8
+game
+*start
+texton
+lsp 3,"sprite.bmp",12,24
+print 1
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 8 });
+    assert_eq!(vm.run(8, None, 100).unwrap(), Yield::Timer { until_ms: 16 });
+    assert!(!vm.scene().text_window_visible);
+    assert!(vm.scene().sprites.is_empty());
+    assert_eq!(
+        vm.run(16, None, 100).unwrap(),
+        Yield::ImageAccess("sprite.bmp")
+    );
+    assert_eq!(
+        vm.run(16, Some(Input::ImageAccessed(true)), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().sprites[&3].image, "sprite.bmp");
 }
 
 #[test]
