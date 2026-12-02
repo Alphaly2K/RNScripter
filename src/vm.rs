@@ -3241,12 +3241,18 @@ impl<'a> Vm<'a> {
                 let (label, args) = args.split_first().ok_or("gosub expects a label")?;
                 self.call_subroutine(self.label(label)?, args);
             }
-            "tablegoto" => {
+            "tablegoto" | "tablegosub" => {
                 count(&args, 1, usize::MAX)?;
+                let operands = &args[1..];
                 if let Ok(index) = usize::try_from(self.number_expr(args[0])?)
-                    && let Some(target) = args[1..].get(index)
+                    && let Some(target) = operands.get(index)
                 {
-                    self.pc = self.label(target)?;
+                    let target = self.label(target)?;
+                    if name == "tablegosub" {
+                        self.call_subroutine(target, &operands[index + 1..]);
+                    } else {
+                        self.pc = target;
+                    }
                 }
             }
             "jumpf" => {

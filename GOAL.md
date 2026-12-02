@@ -70,7 +70,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `return` with an optional string jumps when the string contains a label. An empty string resumes the caller, including deferred dialogue after restoring a save.
 - The `S` field of the extended `;$` script header sets the stage size and pointer bounds. The stage accepts dimensions from 1 through 4096. An invalid size uses the 640×480 default.
 - `labelexist` checks whether a label is defined in the assembled script. The numbered script fixture exercises both branches with and without an optional part.
-- `tablegoto` branches to a label by zero-based index and continues execution when the index is outside the table.
+- `tablegoto` branches to a label by zero-based index and continues execution when the index is outside the table. `tablegosub` calls the selected label and returns to the next command. Operands after the selected label are available to `getparam`.
 - `isskip` reports normal play, fast-forward, or auto mode as `0`, `1`, or `2`.
 - `trap`, `lr_trap`, and `r_trap` redirect one matching physical click during an eligible wait. `stop` defers the jump until `resume`. A trap belongs to the live session and is cleared by reset.
 - `cmp`, `if`, and `notif` compare strings in the script’s byte encoding. The branch checks cover Shift-JIS and UTF-8 ordering.

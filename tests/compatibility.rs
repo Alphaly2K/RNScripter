@@ -1770,6 +1770,33 @@ end
 }
 
 #[test]
+fn tablegosub_calls_the_selected_label_and_returns_to_the_next_command() {
+    let program = Program::parse(
+        r#"*start
+tablegosub -1,*missing:inc %0
+tablegosub 2,*missing,*missing:inc %0
+tablegosub 0,*plain,*unused:inc %0
+tablegosub %0-2,*missing,*with_args,42,"selected":inc %0
+end
+*plain
+mov %1,1
+return
+*unused
+mov %1,99
+return
+*with_args
+getparam %2,$3
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
+    assert_eq!([vm.number(0), vm.number(1), vm.number(2)], [4, 1, 42]);
+    assert_eq!(vm.string(3), "selected");
+}
+
+#[test]
 fn standard_choices_stop_automatic_playback_before_the_player_chooses() {
     for command in [
         r#"select "Continue",*branch"#,
