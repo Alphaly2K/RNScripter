@@ -1596,7 +1596,7 @@ fn isdown_reports_the_input_that_completed_the_button_wait() {
     let program = Program::parse(
         "*start\nbtndown 1\nbtnwait2 %0\nmov %8,0\nisdown %1\n\
          btnwait2 %2\nisdown %3\nbtndown 1\ngetenter\nbtnwait2 %4\nisdown %5\n\
-         btndown 1\nbtntime 20\nbtnwait2 %6\nisdown %7\nend\n",
+         btndown 1\nbtntime 20\nbtnwait2 %6\nisdown %7\nspclclk\nbtnwait2 %8\nisdown %9\nend\n",
     )
     .unwrap();
     let mut vm = Vm::new(&program);
@@ -1612,13 +1612,20 @@ fn isdown_reports_the_input_that_completed_the_button_wait() {
     assert_eq!(resumed.number(1), 1);
     assert_eq!(resumed.run(10, Some(Input::Button(0)), 100).unwrap(), Yield::Button);
     assert_eq!(resumed.number(3), 0);
-    assert_eq!(resumed.run(10, Some(Input::EnterDown), 100).unwrap(), Yield::Button);
+    assert_eq!(resumed.run(10, Some(Input::ButtonKeyDown(ButtonKey::Enter)), 100).unwrap(), Yield::Button);
     assert_eq!(resumed.number(4), -19);
-    assert_eq!(resumed.number(5), 1);
+    assert_eq!(resumed.number(5), 0);
     assert_eq!(
         resumed.run(30, Some(Input::ButtonDown(None)), 100).unwrap(),
-        Yield::End
+        Yield::Button
     );
     assert_eq!(resumed.number(6), -2);
     assert_eq!(resumed.number(7), 0);
+    assert_eq!(
+        resumed
+            .run(30, Some(Input::ButtonKeyDown(ButtonKey::Space)), 100)
+            .unwrap(),
+        Yield::End
+    );
+    assert_eq!(resumed.number(9), 1);
 }

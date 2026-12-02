@@ -73,7 +73,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `tablegoto` branches to a label by zero-based index and continues execution when the index is outside the table. `tablegosub` calls the selected label and returns to the next command. Operands after the selected label are available to `getparam`.
 - `tal` updates standing portrait opacity using the normal scene transition. Save slots keep both the current opacity and changes staged for the next print. Loading a replacement portrait restores full opacity.
 - `prnum` displays three columns of digits above the bars. `prnumclear` clears the number display slots. Save slots retain both the visible numbers and changes staged for the next print.
-- `isdown` reports whether a left press or Enter press completed the last button wait. Releases and timeouts clear the result. Save slots retain the result for scripts that resume before reading it.
+- `isdown` reports whether a press completed the last button wait as a click. Enter captured by `getenter` remains a key event, while Space enabled by `spclclk` acts as a click. Releases and timeouts clear the result. Save slots retain the result for scripts that resume before reading it.
 - `lookbackcolor` sets the text color in dialogue history. The default is yellow, and save slots retain a script override independently of the live dialogue color.
 - `isskip` reports normal play, fast-forward, or auto mode as `0`, `1`, or `2`.
 - `trap`, `lr_trap`, and `r_trap` redirect one matching physical click during an eligible wait. `stop` defers the jump until `resume`. A trap belongs to the live session and is cleared by reset.

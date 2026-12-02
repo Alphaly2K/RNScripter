@@ -649,8 +649,8 @@ fn run() -> HostResult<()> {
                             if matches!(key, ButtonKey::Enter | ButtonKey::Space) {
                                 dirty |= vm.set_button_hover(hit);
                             }
-                            Some(if pressed && key == ButtonKey::Enter {
-                                Input::EnterDown
+                            Some(if pressed {
+                                Input::ButtonKeyDown(key)
                             } else {
                                 Input::ButtonKey(key)
                             })

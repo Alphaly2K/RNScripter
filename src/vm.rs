@@ -667,8 +667,8 @@ pub enum Input {
     ButtonHit(i32),
     /// A button wait completed by a left press or an uncaptured Enter press.
     ButtonDown(Option<i32>),
-    /// A captured Enter press completed a button wait.
-    EnterDown,
+    /// A captured key press completed a button wait.
+    ButtonKeyDown(ButtonKey),
     /// A key captured for this wait by a script input command.
     ButtonKey(ButtonKey),
     /// Middle mouse button during a button wait that captures it.
@@ -2356,7 +2356,14 @@ impl<'a> Vm<'a> {
             Some(Input::ButtonDown(hit)) => {
                 (Some(hit.map_or(Input::Button(0), Input::ButtonHit)), true)
             }
-            Some(Input::EnterDown) => (Some(Input::ButtonKey(ButtonKey::Enter)), true),
+            Some(Input::ButtonKeyDown(key)) => {
+                let click = match key {
+                    ButtonKey::Enter => !self.button_keys.enter,
+                    ButtonKey::Space => self.button_keys.space_click,
+                    _ => false,
+                };
+                (Some(Input::ButtonKey(key)), click)
+            }
             input => (input, false),
         };
         let deadline_reached = self.input_wait_deadline().is_some_and(|at| now_ms >= at);
