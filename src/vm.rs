@@ -3824,7 +3824,7 @@ impl<'a> Vm<'a> {
                 }
                 self.buttons.push(Button { id, rect, source });
             }
-            "spbtn" | "cellcheckspbtn" | "exbtn" | "cellcheckexbtn" => {
+            "spbtn" | "existspbtn" | "cellcheckspbtn" | "exbtn" | "cellcheckexbtn" => {
                 let required = if name.ends_with("exbtn") { 3 } else { 2 };
                 count(&args, required, required)?;
                 let sprite_slot = self.number_expr(args[0])?;

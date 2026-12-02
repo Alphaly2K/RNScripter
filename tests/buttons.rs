@@ -80,7 +80,8 @@ lsph 4,":c/2;choice.bmp",30,40
 lsph 5,":c;single.bmp",90,40
 cellcheckspbtn 5,12
 cellcheckspbtn 4,9
-spbtn 5,10
+existspbtn 7,13
+existspbtn 5,10
 btnwait2 %0
 btnwait %0
 click
@@ -90,6 +91,7 @@ end
     )
     .unwrap();
     let mut vm = Vm::new(&program);
+    vm.set_allow_unknown_commands(true);
     assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
     assert!(vm.scene().sprites[&4].visible);
     assert_eq!(vm.scene().sprites[&4].cell, 0);
@@ -105,16 +107,18 @@ end
     restored
         .restore_state(&vm.save_state().unwrap(), 0)
         .unwrap();
-    assert_eq!(
-        restored.run(0, Some(Input::Button(12)), 100).unwrap(),
-        Yield::Button
-    );
+    for id in [12, 13] {
+        assert_eq!(
+            restored.run(0, Some(Input::Button(id)), 100).unwrap(),
+            Yield::Button
+        );
+    }
     assert_eq!(restored.number(0), 0);
     assert_eq!(
-        restored.run(0, Some(Input::Button(9)), 100).unwrap(),
+        restored.run(0, Some(Input::Button(10)), 100).unwrap(),
         Yield::Button
     );
-    assert_eq!(restored.number(0), 9);
+    assert_eq!(restored.number(0), 10);
     assert_eq!(restored.scene().sprites[&4].cell, 0);
     assert_eq!(
         restored.run(0, Some(Input::Button(9)), 100).unwrap(),
