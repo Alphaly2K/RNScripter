@@ -65,6 +65,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `transmode` sets the default transparency for sprites and standing portraits. Explicit image tags take precedence. Save slots retain the default, and native SDL readback verified color keys, copy, and legacy alpha masks.
 - `skip` jumps forward or backward by source lines. `skip 0` advances to the next line. Inline `if` and `notif` can nest, and a false condition skips the remaining commands on that line.
 - `jumpf` continues after the next `~` marker. `jumpb` returns to the last marker reached in normal execution, including after loading a save.
+- `gosub` passes arguments to `getparam` and `getparam2`. Pending arguments survive a save before the callee reads them.
 - `tablegoto` branches to a label by zero-based index and continues execution when the index is outside the table.
 - `isskip` reports normal play, fast-forward, or auto mode as `0`, `1`, or `2`.
 - `trap`, `lr_trap`, and `r_trap` redirect one matching physical click during an eligible wait. `stop` defers the jump until `resume`. A trap belongs to the live session and is cleared by reset.

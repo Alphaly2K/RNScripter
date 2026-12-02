@@ -2714,10 +2714,7 @@ impl<'a> Vm<'a> {
     fn execute(&mut self, name: &str, raw: &str, line: usize, now_ms: u64) -> Exec {
         if self.subroutines.contains(name) {
             let target = self.label(&format!("*{name}"))?;
-            let args = arguments(raw)?.into_iter().map(str::to_owned).collect();
-            self.calls.push(self.pc);
-            self.call_arguments.insert(self.calls.len(), args);
-            self.pc = target;
+            self.call_subroutine(target, &arguments(raw)?);
             return Ok(());
         }
         let name = name.strip_prefix('_').unwrap_or(name);
@@ -3177,13 +3174,13 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.reset()?;
             }
-            "goto" | "gosub" => {
+            "goto" => {
                 count(&args, 1, 1)?;
-                let target = self.label(args[0])?;
-                if name == "gosub" {
-                    self.calls.push(self.pc);
-                }
-                self.pc = target;
+                self.pc = self.label(args[0])?;
+            }
+            "gosub" => {
+                let (label, args) = args.split_first().ok_or("gosub expects a label")?;
+                self.call_subroutine(self.label(label)?, args);
             }
             "tablegoto" => {
                 count(&args, 1, usize::MAX)?;
@@ -4653,6 +4650,13 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
+    fn call_subroutine(&mut self, target: usize, args: &[&str]) {
+        self.calls.push(self.pc);
+        let arguments = args.iter().map(|&arg| arg.to_owned()).collect();
+        self.call_arguments.insert(self.calls.len(), arguments);
+        self.pc = target;
+    }
+
     fn get_parameters(&mut self, destinations: &[&str], fill_defaults: bool) -> Exec {
         if self.current_loop().is_some() {
             return Err("getparam inside a for loop".into());
@@ -4661,7 +4665,7 @@ impl<'a> Vm<'a> {
         let arguments = self
             .call_arguments
             .remove(&depth)
-            .ok_or("getparam outside a user command")?;
+            .ok_or("getparam outside a script subroutine")?;
         if arguments.len() > destinations.len() {
             return Err("more call arguments than getparam destinations".into());
         }

@@ -531,18 +531,24 @@ return
 }
 
 #[test]
-fn user_command_arguments_survive_a_save_before_getparam() {
-    let program = Program::parse(
-        r#"*define
-defsub *mul
-defsub append
-game
+fn subroutine_arguments_survive_a_save_before_getparam() {
+    for (definitions, multiply, append) in [
+        (
+            "defsub *mul\ndefsub append\n",
+            "mul %0,4",
+            r#"append $0," second""#,
+        ),
+        ("", "gosub *mul,%0,4", r#"gosub *append,$0," second""#),
+    ] {
+        let program = Program::parse(&format!(
+            r#"*define
+{definitions}game
 *start
 mov %0,3
 mov $0,"first"
 mov %52,99
-mul %0,4
-append $0," second"
+{multiply}
+{append}
 end
 *mul
 click
@@ -554,22 +560,23 @@ getparam2 s%50,$51,%52
 add $%50,$51
 return
 "#,
-    )
-    .unwrap();
-    let mut original = Vm::new(&program);
-    assert_eq!(original.run(0, None, 100).unwrap(), Yield::Advance);
-    assert_eq!(original.number(0), 3);
-    let mut restored = Vm::new(&program);
-    restored
-        .restore_state(&original.save_state().unwrap(), 100)
+        ))
         .unwrap();
-    assert_eq!(
-        restored.run(100, Some(Input::Advance), 100).unwrap(),
-        Yield::End
-    );
-    assert_eq!(restored.number(0), 12);
-    assert_eq!(restored.string(0), "first second");
-    assert_eq!(restored.number(52), 0);
+        let mut original = Vm::new(&program);
+        assert_eq!(original.run(0, None, 100).unwrap(), Yield::Advance);
+        assert_eq!(original.number(0), 3);
+        let mut restored = Vm::new(&program);
+        restored
+            .restore_state(&original.save_state().unwrap(), 100)
+            .unwrap();
+        assert_eq!(
+            restored.run(100, Some(Input::Advance), 100).unwrap(),
+            Yield::End
+        );
+        assert_eq!(restored.number(0), 12);
+        assert_eq!(restored.string(0), "first second");
+        assert_eq!(restored.number(52), 0);
+    }
 }
 
 #[test]
