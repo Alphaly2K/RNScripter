@@ -2,7 +2,7 @@
 
 //! Timing and stage offsets for effects presented by the Host.
 
-use crate::{NegativeFilter, SceneFilter, Shake, ShakeAxis};
+use crate::{NegativeFilter, OldMovieSettings, SceneFilter, Shake, ShakeAxis};
 
 /// Apply the scene filter to one pixel in the script's RGB color space.
 /// Monochrome uses the ONScripter-EN luma weights and integer tint scaling.
@@ -19,6 +19,123 @@ pub fn filter_rgb(filter: SceneFilter, mut rgb: [u8; 3]) -> [u8; 3] {
         rgb = rgb.map(|channel| 255 - channel);
     }
     rgb
+}
+
+/// One vertical scratch in stage coordinates, with a signed RGB channel delta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OldMovieScratch {
+    pub top_x: u32,
+    pub bottom_x: u32,
+    pub delta: i16,
+}
+
+/// One copy of the dust sprite at a stage position and sheet cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OldMovieDust {
+    pub position: [i32; 2],
+    pub cell: u16,
+}
+
+/// Parameters for one old movie update. Split out the compositing and asset
+/// lookup so different Host renderers can present the same frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OldMovieFrame {
+    pub blur_offset: [i32; 2],
+    pub noise: u8,
+    pub glow: i16,
+    pub seed: u32,
+    pub scratches: Vec<OldMovieScratch>,
+    pub dust: Vec<OldMovieDust>,
+    pub next_update_ms: u64,
+}
+
+/// First script time at which the currently visible layer can change.
+pub fn old_movie_next_update(interval_ms: u32, now_ms: u64) -> u64 {
+    let interval = u64::from(interval_ms.max(1));
+    now_ms.saturating_add(interval - now_ms % interval)
+}
+
+/// Sample the layer at a script time and stage size. Pass zero dust cells when
+/// the effect has no usable dust sprite sheet.
+pub fn old_movie_frame(
+    interval_ms: u32,
+    settings: OldMovieSettings,
+    layer_id: u16,
+    now_ms: u64,
+    [width, height]: [u32; 2],
+    dust_cells: u16,
+) -> OldMovieFrame {
+    let tick = now_ms / u64::from(interval_ms.max(1));
+    let layer_seed = mix(u32::from(layer_id));
+    let tick_seed = |tick| mix((tick as u32) ^ ((tick >> 32) as u32) ^ layer_seed);
+    let seed = tick_seed(tick);
+    let blur = i32::from(settings.blur);
+    let blur_offset = [
+        (seed % (2 * blur + 1) as u32) as i32 - blur,
+        (mix(seed) % (2 * blur + 1) as u32) as i32 - blur,
+    ];
+    let glow = (mix(seed ^ 0x61ca_4257) % (u32::from(settings.glow) + 1)) as i16;
+    let scratches = if width == 0 || height == 0 || settings.scratches == 0 {
+        Vec::new()
+    } else {
+        // Keep a scratch near its previous position for several updates.
+        (0..4)
+            .filter_map(|slot| {
+                let age = tick.saturating_add(u64::from(slot));
+                let random = mix(tick_seed(age / 3) ^ mix(slot + 1));
+                if random % 1600 >= u32::from(settings.scratches) {
+                    return None;
+                }
+                let top_x = mix(random) % width;
+                let drift = (mix(random ^ 0x3ed4_67cd) % 17) as i32 - 8;
+                Some(OldMovieScratch {
+                    top_x,
+                    bottom_x: top_x.saturating_add_signed(drift).min(width - 1),
+                    delta: if random & 1 == 0 { 32 } else { -32 },
+                })
+            })
+            .collect()
+    };
+    let dust = if width == 0 || height == 0 || dust_cells == 0 || settings.dust == 0 {
+        Vec::new()
+    } else {
+        (0..8)
+            .filter_map(|slot| {
+                let random = mix(seed ^ mix(slot + 0x42));
+                if random % 800 >= u32::from(settings.dust) {
+                    return None;
+                }
+                Some(OldMovieDust {
+                    position: [
+                        (mix(random) % width) as i32,
+                        (mix(random ^ 0x7cd4_a182) % height) as i32,
+                    ],
+                    cell: (mix(random ^ 0x62b5_1fcc) % u32::from(dust_cells)) as u16,
+                })
+            })
+            .collect()
+    };
+    OldMovieFrame {
+        blur_offset,
+        noise: settings.noise,
+        glow,
+        seed,
+        scratches,
+        dust,
+        next_update_ms: old_movie_next_update(interval_ms, now_ms),
+    }
+}
+
+/// Per-pixel grain in signed RGB units for an old movie update.
+pub fn old_movie_grain(seed: u32, x: u32, y: u32, noise: u8) -> i16 {
+    let pixel_seed = seed ^ x.wrapping_mul(0x9e37_79b9) ^ y.wrapping_mul(0x85eb_ca6b);
+    -((mix(pixel_seed) % (u32::from(noise) + 1)) as i16)
+}
+
+fn mix(mut value: u32) -> u32 {
+    value = (value ^ (value >> 16)).wrapping_mul(0x7feb_352d);
+    value = (value ^ (value >> 15)).wrapping_mul(0x846c_a68b);
+    value ^ (value >> 16)
 }
 
 fn elapsed_ms(duration_ms: u32, until_ms: u64, now_ms: u64) -> u64 {
@@ -47,10 +164,7 @@ pub fn shake_offset(shake: Shake, until_ms: u64, now_ms: u64, size: [u32; 2]) ->
         .min(size[0].max(size[1]))
         .min(i32::MAX as u32);
     let sample = |seed: u32| {
-        let mut value = tick.wrapping_add(seed);
-        value = (value ^ (value >> 16)).wrapping_mul(0x7feb_352d);
-        value = (value ^ (value >> 15)).wrapping_mul(0x846c_a68b);
-        let position = (value ^ (value >> 16)) % (2 * amplitude + 1);
+        let position = mix(tick.wrapping_add(seed)) % (2 * amplitude + 1);
         (i64::from(position) - i64::from(amplitude)) as i32
     };
     match shake.axis {
