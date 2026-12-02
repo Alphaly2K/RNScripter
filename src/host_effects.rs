@@ -157,8 +157,22 @@ pub fn shake_offset(shake: Shake, until_ms: u64, now_ms: u64, size: [u32; 2]) ->
     if now_ms >= until_ms || shake.duration_ms == 0 {
         return [0, 0];
     }
+    let elapsed = elapsed_ms(shake.duration_ms, until_ms, now_ms);
+    if shake.axis != ShakeAxis::Both {
+        let axis = usize::from(shake.axis == ShakeAxis::Vertical);
+        let cycles = u64::from(shake.amplitude);
+        let duration = u64::from(shake.duration_ms);
+        let phase = (elapsed * cycles % duration) as f64 / duration as f64;
+        let decay = (duration - elapsed) as f64 / duration as f64;
+        let distance = (std::f64::consts::TAU * phase).sin() * (12.0 * cycles as f64 * decay);
+        let limit = f64::from(size[axis].min(i32::MAX as u32));
+        let mut offset = [0, 0];
+        offset[axis] = distance.clamp(-limit, limit) as i32;
+        return offset;
+    }
+
     // Hold each sample for 16 ms so the displacement is independent of the frame rate.
-    let tick = (elapsed_ms(shake.duration_ms, until_ms, now_ms) / 16) as u32;
+    let tick = (elapsed / 16) as u32;
     let amplitude = shake
         .amplitude
         .min(size[0].max(size[1]))
@@ -167,11 +181,7 @@ pub fn shake_offset(shake: Shake, until_ms: u64, now_ms: u64, size: [u32; 2]) ->
         let position = mix(tick.wrapping_add(seed)) % (2 * amplitude + 1);
         (i64::from(position) - i64::from(amplitude)) as i32
     };
-    match shake.axis {
-        ShakeAxis::Horizontal => [sample(1), 0],
-        ShakeAxis::Vertical => [0, sample(2)],
-        ShakeAxis::Both => [sample(1), sample(2)],
-    }
+    [sample(1), sample(2)]
 }
 
 /// Iterate over the visible parts of the destination for effect kinds 2 through 9.
@@ -244,16 +254,48 @@ mod tests {
         assert_eq!(transition_progress(0, 1100, 1100), 1.0);
 
         let quake = Shake {
-            axis: ShakeAxis::Vertical,
+            axis: ShakeAxis::Both,
             amplitude: 7,
             duration_ms: 64,
         };
         let offset = |now_ms| shake_offset(quake, 1064, now_ms, [640, 480]);
         let first_sample = offset(1000);
-        assert_eq!(first_sample[0], 0);
-        assert_ne!(first_sample[1], 0);
+        assert_ne!(first_sample, [0, 0]);
         assert_eq!(offset(1015), first_sample);
         assert_ne!(offset(1016), first_sample);
         assert_eq!(offset(1064), [0, 0]);
+    }
+
+    #[test]
+    fn directional_quakes_follow_the_script_cycle_count_and_decay() {
+        use crate::{Program, Vm, Yield};
+
+        for (command, duration, samples) in [
+            (
+                "quakey 1,100",
+                100,
+                [(25, [0, 9]), (50, [0, 0]), (75, [0, -3])],
+            ),
+            (
+                "quakex 2,200",
+                200,
+                [(25, [21, 0]), (75, [-15, 0]), (125, [9, 0])],
+            ),
+        ] {
+            let program = Program::parse(&format!("*start\n{command}\nend\n")).unwrap();
+            let mut vm = Vm::new(&program);
+            let deadline = 1000 + duration;
+            assert_eq!(
+                vm.run(1000, None, 16).unwrap(),
+                Yield::Timer { until_ms: deadline }
+            );
+            let quake = vm.scene().shake.unwrap();
+            let offset = |elapsed: u64| shake_offset(quake, deadline, 1000 + elapsed, [640, 480]);
+            assert_eq!(offset(0), [0, 0]);
+            for (elapsed, expected) in samples {
+                assert_eq!(offset(elapsed), expected);
+            }
+            assert_eq!(offset(duration), [0, 0]);
+        }
     }
 }

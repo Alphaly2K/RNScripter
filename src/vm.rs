@@ -202,6 +202,7 @@ pub enum ShakeAxis {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shake {
     pub axis: ShakeAxis,
+    /// Cycle count for one-axis quakes, maximum pixel displacement for two-axis quakes.
     pub amplitude: u32,
     pub duration_ms: u32,
 }
