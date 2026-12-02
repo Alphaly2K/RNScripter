@@ -352,6 +352,8 @@ pub(super) struct Snapshot {
     menu_window_style: Option<MenuWindowStyle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     menu_select_colors: Option<MenuSelectColors>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lookback_color: Option<[u8; 3]>,
     #[serde(default)]
     menu_sounds: [String; 7],
     #[serde(default)]
@@ -1026,6 +1028,7 @@ impl Vm<'_> {
             menu_bar: self.menu_bar.clone(),
             menu_window_style: self.menu_window_style,
             menu_select_colors: self.menu_select_colors,
+            lookback_color: self.lookback_color,
             menu_sounds: self.menu_sounds.clone(),
             choice_sounds: self.choice_sounds.clone(),
             save_menu: self.save_menu.clone(),
@@ -1386,6 +1389,7 @@ impl Vm<'_> {
         self.menu_bar = state.menu_bar;
         self.menu_window_style = state.menu_window_style;
         self.menu_select_colors = state.menu_select_colors;
+        self.lookback_color = state.lookback_color;
         self.menu_sounds = state.menu_sounds;
         self.choice_sounds = state.choice_sounds;
         self.save_menu = state.save_menu;

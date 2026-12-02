@@ -2895,3 +2895,20 @@ end
     );
     assert!(resumed.scene().number_displays.is_empty());
 }
+
+#[test]
+fn lookback_keeps_its_own_text_color_after_load() {
+    let program = Program::parse(
+        "*define\nlookbackcolor #16de48\ngame\n*start\ntextcolor #3480cf\n`History@\nend\n",
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.lookback_color(), [255, 255, 0]);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    let save = vm.save_state().unwrap();
+
+    let mut restored = Vm::new(&program);
+    restored.restore_state(&save, 100).unwrap();
+    assert_eq!(restored.lookback_color(), [0x16, 0xde, 0x48]);
+    assert_eq!(restored.scene().dialogue_color(), [0x34, 0x80, 0xcf]);
+}

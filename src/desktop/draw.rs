@@ -833,7 +833,12 @@ impl<'a> Draw<'a> {
         Ok(())
     }
 
-    pub fn history(&mut self, canvas: &mut Canvas<Window>, page: &str) -> HostResult<()> {
+    pub fn menu_body(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        page: &str,
+        color: [u8; 3],
+    ) -> HostResult<()> {
         let (width, height) = self.size;
         let margin = (width / 16) as i32;
         let font = (height / 24).clamp(12, 22) as u16;
@@ -844,7 +849,7 @@ impl<'a> Draw<'a> {
             [margin, margin],
             TextStyle {
                 font,
-                color: [255; 3],
+                color,
                 line_height: i32::from(font) + 6,
                 max_width: width as i32 - 2 * margin,
                 shadow: true,

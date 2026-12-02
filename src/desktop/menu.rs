@@ -36,6 +36,7 @@ pub struct Menu {
     actions: Vec<Action>,
     pub selected: usize,
     pub body: Option<String>,
+    pub body_color: [u8; 3],
     pub bar_path: Option<Vec<usize>>,
     pub back_to_bar: Option<Vec<usize>>,
 }
@@ -51,6 +52,7 @@ impl Menu {
             actions,
             selected: 0,
             body: None,
+            body_color: [255; 3],
             bar_path: None,
             back_to_bar: None,
         }
@@ -87,6 +89,7 @@ impl Menu {
             actions,
             selected: modal.selected(),
             body: modal.body().or_else(|| modal.title()).map(str::to_owned),
+            body_color: [255; 3],
             bar_path: None,
             back_to_bar: None,
         }
@@ -158,8 +161,11 @@ impl Menu {
     pub fn history<'a>(
         pages: impl Iterator<Item = std::borrow::Cow<'a, str>>,
         index: usize,
+        color: [u8; 3],
     ) -> Self {
-        Self::from_modal(MenuModal::history(pages, index))
+        let mut menu = Self::from_modal(MenuModal::history(pages, index));
+        menu.body_color = color;
+        menu
     }
 
     pub fn slots(saves: &Saves, saving: bool, settings: &SaveMenu, page: usize) -> Self {

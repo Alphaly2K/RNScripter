@@ -402,6 +402,8 @@ pub struct Bar {
     pub color: [u8; 3],
 }
 
+const DEFAULT_LOOKBACK_COLOR: [u8; 3] = [255, 255, 0];
+
 fn default_dialogue_color() -> [u8; 3] {
     [255; 3]
 }
@@ -1048,6 +1050,7 @@ pub struct Vm<'a> {
     click_sounds: [String; 2],
     text_sprite_font: Option<TextSpriteFont>,
     lookback_flush_pending: bool,
+    lookback_color: Option<[u8; 3]>,
     stop_skip_pending: bool,
     fast_forwarding: bool,
     click_mode: ClickMode,
@@ -1234,6 +1237,7 @@ impl<'a> Vm<'a> {
             click_sounds: Default::default(),
             text_sprite_font: None,
             lookback_flush_pending: false,
+            lookback_color: None,
             stop_skip_pending: false,
             fast_forwarding: false,
             click_mode: ClickMode::Normal,
@@ -1294,6 +1298,11 @@ impl<'a> Vm<'a> {
             .then_some(current)
             .into_iter()
             .chain(self.dialogue_log.pages())
+    }
+
+    /// The color for dialogue displayed in the script's lookback menu.
+    pub fn lookback_color(&self) -> [u8; 3] {
+        self.lookback_color.unwrap_or(DEFAULT_LOOKBACK_COLOR)
     }
 
     pub fn title(&self) -> Option<&str> {
@@ -3236,6 +3245,10 @@ impl<'a> Vm<'a> {
                 let limit = usize::try_from(self.number_expr(args[0])?)
                     .map_err(|_| "maxkaisoupage requires a nonnegative page count")?;
                 self.dialogue_log.set_limit(limit);
+            }
+            "lookbackcolor" => {
+                count(&args, 1, 1)?;
+                self.lookback_color = Some(self.color_expr(args[0])?);
             }
             "lookbackflush" => {
                 count(&args, 0, 0)?;

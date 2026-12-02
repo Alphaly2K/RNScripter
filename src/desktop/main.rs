@@ -416,7 +416,7 @@ fn run() -> HostResult<()> {
                 canvas.set_draw_color(Color::RGBA(0, 0, 0, 168));
                 canvas.fill_rect(None)?;
                 if let Some(body) = &menu.body {
-                    draw.history(&mut canvas, body)?;
+                    draw.menu_body(&mut canvas, body, menu.body_color)?;
                 }
                 let colors = vm.menu_select_colors().filter(|_| menu.is_system());
                 draw.choices(&mut canvas, layout, &menu.labels, menu.selected, |index| {
@@ -881,7 +881,7 @@ fn run() -> HostResult<()> {
                             vm.set_window_erased(true);
                         }
                         SystemRequest::Lookback => {
-                            menu = Some(Menu::history(vm.lookback_pages(), 0));
+                            menu = Some(Menu::history(vm.lookback_pages(), 0, vm.lookback_color()));
                         }
                         SystemRequest::Skip => {
                             skipping = true;
@@ -970,7 +970,9 @@ fn run() -> HostResult<()> {
                         eprintln!("{error}");
                     }
                 }
-                Action::History(index) => menu = Some(Menu::history(vm.lookback_pages(), index)),
+                Action::History(index) => {
+                    menu = Some(Menu::history(vm.lookback_pages(), index, vm.lookback_color()));
+                }
                 Action::SlotPage { saving, page } => {
                     menu = Some(Menu::slots(&saves, saving, vm.save_menu(), page));
                 }
