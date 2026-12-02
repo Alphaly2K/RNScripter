@@ -2836,7 +2836,12 @@ impl<'a> Vm<'a> {
         if name == "for" {
             return self.start_loop(raw);
         }
-        if matches!(name, "bg" | "ld" | "tal" | "cl" | "humanorder" | "print")
+        let erases_text_window = match name {
+            "bg" | "ld" | "tal" | "cl" | "humanorder" | "print" => true,
+            "btnwait" | "btnwait2" => !self.keep_text_during_buttons,
+            _ => false,
+        };
+        if erases_text_window
             && !self.keep_text_during_effects
             && self.set_text_window_visible(false, now_ms)
         {
@@ -4152,9 +4157,6 @@ impl<'a> Vm<'a> {
                     (Some(self.number_target(args[0])?), None)
                 };
                 let ordinary_wait = matches!(name, "btnwait" | "btnwait2");
-                if ordinary_wait && !self.keep_text_during_buttons {
-                    self.scene.text_window_visible = false;
-                }
                 self.scene.sprite_buttons.clear();
                 for &button in &self.sprite_buttons {
                     if let Some(sprite) = self.staged_sprites.get_mut(&button.sprite_slot) {

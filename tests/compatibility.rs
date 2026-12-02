@@ -780,6 +780,36 @@ end
 }
 
 #[test]
+fn button_wait_starts_after_the_window_closes() {
+    for command in ["btnwait", "btnwait2"] {
+        let program = Program::parse(&format!(
+            "*define\nwindoweffect 10,8\ngame\n*start\ntexton\n\
+             btntime 30\n{command} %0\ngetbtntimer %1\nend\n"
+        ))
+        .unwrap();
+        let mut vm = Vm::new(&program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 8 });
+        assert_eq!(vm.run(8, None, 100).unwrap(), Yield::Timer { until_ms: 16 });
+        assert!(!vm.scene().text_window_visible);
+        assert_eq!(vm.run(16, None, 100).unwrap(), Yield::Button);
+        assert_eq!(vm.run(45, None, 100).unwrap(), Yield::Button);
+        assert_eq!(vm.run(46, None, 100).unwrap(), Yield::End);
+        assert_eq!(vm.number(1), 30);
+
+        for preserve in ["erasetextwindow 0", "btnnowindowerase"] {
+            let program = Program::parse(&format!(
+                "*define\nwindoweffect 10,8\ngame\n*start\ntexton\n{preserve}\n{command} %0\nend\n"
+            ))
+            .unwrap();
+            let mut vm = Vm::new(&program);
+            assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 8 });
+            assert_eq!(vm.run(8, None, 100).unwrap(), Yield::Button);
+            assert!(vm.scene().text_window_visible);
+        }
+    }
+}
+
+#[test]
 fn window_effect_and_quake_expose_distinct_host_state() {
     let program = Program::parse(
         r#"*define
