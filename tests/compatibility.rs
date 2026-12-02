@@ -226,6 +226,63 @@ fn publishing_an_effect_yields_a_frame_and_keeps_script_waits_distinct() {
 }
 
 #[test]
+fn effectblank_waits_after_presentation_and_rebases_across_saves() {
+    let program = Program::parse(
+        r#"*define
+effectblank 40
+game
+*start
+bg #112233,10,100
+mov %0,1
+bg #445566,1
+mov %0,2
+bg #778899,10,100
+mov %0,3
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(
+        vm.run(0, None, 100).unwrap(),
+        Yield::Timer { until_ms: 100 }
+    );
+    assert!(vm.scene().effect.is_some());
+
+    let mut restored = Vm::new(&program);
+    restored
+        .load_game_at(&vm.save_game_at(60).unwrap(), 1000)
+        .unwrap();
+    assert_eq!(
+        restored.run(1050, None, 100).unwrap(),
+        Yield::Timer { until_ms: 1080 }
+    );
+    assert_eq!(restored.scene().background, Background::Color([17, 34, 51]));
+    assert!(restored.scene().effect.is_none());
+    assert_eq!(restored.number(0), 0);
+
+    vm.load_game_at(&restored.save_game_at(1060).unwrap(), 2000)
+        .unwrap();
+    assert_eq!(
+        vm.run(2010, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 2020 }
+    );
+    assert_eq!(
+        vm.run(2020, None, 100).unwrap(),
+        Yield::Timer { until_ms: 2120 }
+    );
+    assert_eq!(vm.number(0), 2);
+    assert_eq!(
+        vm.run(2030, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 2070 }
+    );
+    assert_eq!(vm.scene().background, Background::Color([119, 136, 153]));
+    assert!(vm.scene().effect.is_none());
+    assert_eq!(vm.run(2070, None, 100).unwrap(), Yield::End);
+    assert_eq!(vm.number(0), 3);
+}
+
+#[test]
 fn effect_clicks_and_fast_forward_follow_the_script_settings() {
     let program = Program::parse(
         r#"*define

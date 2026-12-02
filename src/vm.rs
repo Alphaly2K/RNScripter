@@ -995,6 +995,7 @@ pub struct Vm<'a> {
     button_wheel_enabled: bool,
     button_escape_space_enabled: bool,
     effects: BTreeMap<u16, Effect>,
+    effect_blank_ms: u32,
     effect_skip_disabled: bool,
     effect_cut: bool,
     title: Option<String>,
@@ -1173,6 +1174,7 @@ impl<'a> Vm<'a> {
             button_wheel_enabled: false,
             button_escape_space_enabled: false,
             effects: BTreeMap::new(),
+            effect_blank_ms: 0,
             effect_skip_disabled: false,
             effect_cut: false,
             title: None,
@@ -2493,8 +2495,20 @@ impl<'a> Vm<'a> {
                 }),
                 _,
             ) if now_ms >= *until_ms || (*skippable && input == Some(Input::Advance)) => {
-                self.scene.shake = None;
-                self.scene.effect = None;
+                let completed_shake = self.scene.shake.take().is_some();
+                let completed_effect = self.scene.effect.take().is_some();
+                if completed_shake || completed_effect {
+                    let until_ms = (*until_ms)
+                        .min(now_ms)
+                        .saturating_add(u64::from(self.effect_blank_ms));
+                    if now_ms < until_ms {
+                        self.pause = Some(Pause::Timer {
+                            until_ms,
+                            skippable: false,
+                        });
+                        return;
+                    }
+                }
             }
             _ => return,
         }
@@ -4004,6 +4018,11 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.stop_skip_pending = true;
                 self.fast_forwarding = false;
+            }
+            "effectblank" => {
+                count(&args, 1, 1)?;
+                self.effect_blank_ms = u32::try_from(self.number_expr(args[0])?)
+                    .map_err(|_| "negative effect blank duration")?;
             }
             "effectskip" => {
                 count(&args, 1, 1)?;
