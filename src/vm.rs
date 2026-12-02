@@ -1788,7 +1788,7 @@ impl<'a> Vm<'a> {
             if !text.trim().is_empty() {
                 self.scene.translation_spans.push(TranslationSpan {
                     source: span,
-                    replacement: translate(self.translator.as_ref(), text),
+                    replacement: translation::translate_dialogue(self.translator.as_ref(), text),
                 });
             }
         }

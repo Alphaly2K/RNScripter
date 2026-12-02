@@ -59,6 +59,55 @@ end
 }
 
 #[test]
+fn dialogue_translation_keeps_indentation_and_spaces_around_clickable_links() {
+    let program = Program::parse(concat!(
+        "*start\n",
+        "setwindow 10,20,32,4,16,16,0,2,0,0,0,#ffffff,0,0,639,479\n",
+        "`\tIndented text\\\n",
+        "案内 <5入口> を選ぶ@/\n",
+        "gettextbtnstr $0,5\n",
+        "textbtnwait %0\n",
+        "end\n",
+    ))
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    vm.set_text_translator(|source| {
+        let translation = match source {
+            "\tIndented text" => "译文",
+            "案内 " => "Choose",
+            "入口" => "Entrance",
+            " を選ぶ" => "to continue",
+            _ => return None,
+        };
+        Some(translation.into())
+    });
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().presentation_text(), "\t译文");
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(
+        vm.scene().presentation_text(),
+        "Choose Entrance to continue"
+    );
+
+    vm.refresh_text_translations();
+    assert_eq!(
+        vm.scene().presentation_text(),
+        "Choose Entrance to continue"
+    );
+    assert_eq!(vm.lookback_pages().nth(1).as_deref(), Some("\t译文"));
+    assert_eq!(vm.run(2, Some(Input::Advance), 100).unwrap(), Yield::Button);
+    assert_eq!(vm.string(0), "入口");
+    assert_eq!(
+        vm.run(3, Some(Input::ButtonHit(5)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(vm.number(0), 5);
+}
+
+#[test]
 fn translated_ruby_keeps_the_original_reading_only_for_untranslated_text() {
     let program = Program::parse(
         r#"*start

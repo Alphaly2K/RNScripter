@@ -69,7 +69,7 @@ pub(super) fn refresh(
     translator: Option<&Translator<'_>>,
 ) {
     for span in spans {
-        span.replacement = translate(translator, &source[span.source.clone()]);
+        span.replacement = translate_dialogue(translator, &source[span.source.clone()]);
     }
 }
 
@@ -78,6 +78,28 @@ pub(super) fn translate(translator: Option<&Translator<'_>>, source: &str) -> Op
         return None;
     }
     translator?(source).filter(|text| !text.trim().is_empty() && text != source)
+}
+
+pub(super) fn translate_dialogue(
+    translator: Option<&Translator<'_>>,
+    source: &str,
+) -> Option<String> {
+    let replacement = translate(translator, source)?;
+    let prefix = if replacement.starts_with(char::is_whitespace) {
+        ""
+    } else {
+        &source[..source.len() - source.trim_start().len()]
+    };
+    let suffix = if replacement.ends_with(char::is_whitespace) {
+        ""
+    } else {
+        &source[source.trim_end().len()..]
+    };
+    if prefix.is_empty() && suffix.is_empty() {
+        Some(replacement)
+    } else {
+        Some([prefix, replacement.as_str(), suffix].concat())
+    }
 }
 
 pub(super) struct TranslatedText<'a> {
