@@ -11,7 +11,9 @@ pub fn read_script(path: &Path) -> io::Result<(ScriptFormat, Vec<u8>)> {
     let name = path.file_name().and_then(|name| name.to_str());
     let root = if directory {
         path
-    } else if name.is_some_and(is_numbered_script_entry) {
+    } else if name.is_some_and(|name| {
+        is_numbered_script_entry(name) || name.eq_ignore_ascii_case("nscript.dat")
+    }) {
         path.parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."))

@@ -63,8 +63,11 @@ pub fn is_numbered_script_entry(name: &str) -> bool {
 /// Numbered scripts include parts 1 through 99 with the selected suffix in numeric
 /// order, preferring the unpadded name and skipping missing parts. The bundle
 /// adds a newline between parts if needed and strips UTF-8 BOMs from appended parts.
+/// An `nscript.dat` entry includes `.np` patches in numeric order. Use two
+/// digits for indices 0 through 99 and no padding for 100 through 9999.
+/// The combined bytes retain the `NscriptDat` format.
 /// A named entry is passed directly to the reader and overrides auto selection.
-/// `nscript.dat` and other explicitly named scripts are read as single files.
+/// Other explicitly named scripts are read as single files.
 ///
 /// Name matching is ASCII case insensitive. If multiple names match, the exact
 /// lowercase name takes precedence. The reader receives the exact selected name.
@@ -73,26 +76,21 @@ pub fn read_script_bundle<'a, E>(
     entry: Option<&'a str>,
     mut read: impl FnMut(&'a str) -> Result<Vec<u8>, E>,
 ) -> Result<(ScriptFormat, Vec<u8>), ScriptBundleError<E>> {
+    let encrypted_entry = entry.filter(|name| name.eq_ignore_ascii_case("nscript.dat"));
     if let Some(name) = entry
         && !is_numbered_script_entry(name)
+        && encrypted_entry.is_none()
     {
-        let format = if name.eq_ignore_ascii_case("nscript.dat") {
-            ScriptFormat::NscriptDat
-        } else {
-            ScriptFormat::Plain
-        };
         return read(name)
-            .map(|bytes| (format, bytes))
+            .map(|bytes| (ScriptFormat::Plain, bytes))
             .map_err(ScriptBundleError::Read);
     }
 
     let mut scripts: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for name in files {
-        if numbered_script(name).is_some() || name.eq_ignore_ascii_case("nscript.dat") {
-            scripts
-                .entry(name.to_ascii_lowercase())
-                .or_default()
-                .push(name);
+        let key = name.to_ascii_lowercase();
+        if numbered_script(&key).is_some() || key == "nscript.dat" || key.ends_with(".np") {
+            scripts.entry(key).or_default().push(name);
         }
     }
     let find = |expected: &str| -> Result<Option<&'a str>, ScriptBundleError<E>> {
@@ -108,6 +106,7 @@ pub fn read_script_bundle<'a, E>(
         }
     };
     let first = match entry {
+        Some(_) if encrypted_entry.is_some() => None,
         Some(name) => Some(name),
         None => {
             let mut first = None;
@@ -124,10 +123,36 @@ pub fn read_script_bundle<'a, E>(
         }
     };
     let Some(first) = first else {
-        let name = find("nscript.dat")?.ok_or(ScriptBundleError::MissingEntry)?;
-        return read(name)
-            .map(|bytes| (ScriptFormat::NscriptDat, bytes))
-            .map_err(ScriptBundleError::Read);
+        let name = match encrypted_entry {
+            Some(name) => name,
+            None => find("nscript.dat")?.ok_or(ScriptBundleError::MissingEntry)?,
+        };
+        let mut bytes = read(name).map_err(ScriptBundleError::Read)?;
+        let mut patches: Vec<_> = scripts
+            .keys()
+            .filter_map(|name| {
+                let index = name.strip_suffix(".np")?;
+                if !(2..=4).contains(&index.len())
+                    || (index.len() > 2 && index.starts_with('0'))
+                    || !index.bytes().all(|byte| byte.is_ascii_digit())
+                {
+                    return None;
+                }
+                Some((index.parse::<u16>().ok()?, name))
+            })
+            .collect();
+        patches.sort_unstable();
+        if !patches.is_empty() {
+            // Insert LF in the encoded stream so a patch always starts on a new line.
+            const ENCODED_LF: u8 = b'\n' ^ 0x84;
+            bytes.push(ENCODED_LF);
+            for (_, filename) in patches {
+                let name = find(filename)?.expect("indexed patch filename");
+                bytes.extend(read(name).map_err(ScriptBundleError::Read)?);
+                bytes.push(ENCODED_LF);
+            }
+        }
+        return Ok((ScriptFormat::NscriptDat, bytes));
     };
     let (_, suffix, format) = numbered_script(first).expect("numbered script entry");
     let mut bytes = read(first).map_err(ScriptBundleError::Read)?;
