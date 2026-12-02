@@ -486,6 +486,36 @@ end
 }
 
 #[test]
+fn textbtnwait_keeps_registered_buttons_for_the_next_wait() {
+    let program = Program::parse(
+        r#"*define
+textgosub *wait
+game
+*start
+btndef "atlas.bmp"
+btn 7,0,0,10,10,0,0
+<4リンク>@
+end
+*wait
+textbtnwait %0
+textbtnwait %1
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.scene().buttons[0].id, 7);
+    assert_eq!(
+        vm.run(1, Some(Input::Button(4)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(vm.number(0), 4);
+    assert_eq!(vm.run(2, Some(Input::Button(7)), 100).unwrap(), Yield::End);
+    assert_eq!(vm.number(1), 7);
+}
+
+#[test]
 fn dialogue_buttons_keep_their_caption_and_color_across_hover_and_load() {
     let program = Program::parse(
         r#"*start

@@ -760,7 +760,8 @@ impl SavedPause {
             } => Pause::Button {
                 slot,
                 event_slot,
-                preserve,
+                // Older saves marked textbtnwait as clearing button definitions.
+                preserve: preserve || text_wait,
                 text_wait,
                 deadline_ms: remaining_ms.map(|remaining| now_ms.saturating_add(remaining)),
                 started_ms: i128::from(now_ms) - i128::from(elapsed_ms),

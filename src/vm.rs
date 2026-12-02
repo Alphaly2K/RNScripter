@@ -3979,7 +3979,7 @@ impl<'a> Vm<'a> {
                     event_slot,
                     wait_for_voice,
                     voice_started: wait_for_voice && self.voice_playing,
-                    preserve: !matches!(name, "btnwait" | "textbtnwait"),
+                    preserve: name != "btnwait",
                     text_wait,
                     started_ms: i128::from(now_ms),
                     timeout_advances_text: automatic.is_some(),
