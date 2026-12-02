@@ -2,12 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
+use rnscripter::Vm;
 pub use rnscripter::host_io::Saves;
 use sha2::{Digest, Sha256};
 
 use crate::assets::HostResult;
 
-pub fn open(game: &Path, override_dir: Option<PathBuf>) -> HostResult<Saves> {
+pub fn open(game: &Path, override_dir: Option<PathBuf>, vm: &Vm<'_>) -> HostResult<Saves> {
     let directory = match override_dir {
         Some(directory) => directory,
         None => {
@@ -17,5 +18,5 @@ pub fn open(game: &Path, override_dir: Option<PathBuf>) -> HostResult<Saves> {
             PathBuf::from(base).join(format!("{id:x}"))
         }
     };
-    Ok(Saves::new(directory))
+    Ok(Saves::new(directory, vm))
 }

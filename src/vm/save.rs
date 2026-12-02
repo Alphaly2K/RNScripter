@@ -8,6 +8,18 @@ const LABEL_LOG_MAGIC: &[u8] = b"RNL\0";
 const FILE_LOG_MAGIC: &[u8] = b"RNF\0";
 const VERSION: u8 = 1;
 
+#[derive(Deserialize)]
+struct SlotHeader {
+    script: [u8; 32],
+    #[serde(default)]
+    slot_caption: Option<String>,
+}
+
+#[cfg(feature = "desktop-io")]
+pub(crate) fn slot_script_digest(data: &[u8]) -> Result<[u8; 32], SaveError> {
+    Ok(decode::<SlotHeader>(MAGIC, data)?.script)
+}
+
 #[derive(Debug)]
 pub enum SaveError {
     Faulted,
@@ -840,6 +852,11 @@ impl SavedPause {
 }
 
 impl Vm<'_> {
+    #[cfg(feature = "desktop-io")]
+    pub(crate) fn script_digest(&self) -> [u8; 32] {
+        self.program.digest
+    }
+
     /// Serialize the state using the most recently supplied clock.
     pub fn save_state(&self) -> Result<Vec<u8>, SaveError> {
         self.save_state_at(self.last_now_ms)
@@ -1482,13 +1499,7 @@ impl Vm<'_> {
 
     /// Read a caption without restoring the saved game.
     pub fn saved_caption(&self, data: &[u8]) -> Result<Option<String>, SaveError> {
-        #[derive(Deserialize)]
-        struct Header {
-            script: [u8; 32],
-            #[serde(default)]
-            slot_caption: Option<String>,
-        }
-        let header: Header = decode(MAGIC, data)?;
+        let header: SlotHeader = decode(MAGIC, data)?;
         if header.script != self.program.digest {
             return Err(SaveError::WrongScript);
         }

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use std::{fs, io};
 
 use chrono::{Datelike, Local, TimeZone, Timelike};
+use sha2::{Sha256, digest::Output};
 
-use crate::Vm;
+use crate::vm::slot_script_digest;
+use crate::{SaveError, Vm};
 
 use super::{HostResult, write_atomic};
 
@@ -16,16 +18,22 @@ const FILE_LOG: &str = "files.rns";
 
 pub struct Saves {
     directory: PathBuf,
+    legacy_directory: PathBuf,
+    script: [u8; 32],
     last_globals: Vec<u8>,
     last_script_log_count: usize,
     last_image_count: usize,
 }
 
 impl Saves {
-    /// Use the Host's directory for this game's slots and persistent state.
-    pub fn new(directory: PathBuf) -> Self {
+    /// Use the Host's game directory for this VM's slots and persistent state.
+    pub fn new(legacy_directory: PathBuf, vm: &Vm<'_>) -> Self {
+        let script = vm.script_digest();
+        let key = Output::<Sha256>::from(script);
         Self {
-            directory,
+            directory: legacy_directory.join("scripts").join(format!("{key:x}")),
+            legacy_directory,
+            script,
             last_globals: Vec::new(),
             last_script_log_count: 0,
             last_image_count: 0,
@@ -37,11 +45,12 @@ impl Saves {
     }
 
     pub fn has_slot(&self, slot: usize) -> bool {
-        self.directory.join(Self::slot_name(slot)).is_file()
+        self.slot_metadata(slot)
+            .is_ok_and(|metadata| metadata.is_file())
     }
 
     pub fn slot_time(&self, slot: usize) -> Option<[u8; 4]> {
-        let metadata = fs::metadata(self.directory.join(Self::slot_name(slot))).ok()?;
+        let metadata = self.slot_metadata(slot).ok()?;
         if !metadata.is_file() {
             return None;
         }
@@ -66,7 +75,13 @@ impl Saves {
     }
 
     pub fn load_slot(&self, slot: usize) -> io::Result<Vec<u8>> {
-        self.read(&Self::slot_name(slot))
+        let name = Self::slot_name(slot);
+        match fs::read(self.directory.join(&name)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.read_legacy_slot(&self.legacy_directory.join(name))
+            }
+            result => result,
+        }
     }
 
     pub fn write_slot(&self, slot: usize, data: &[u8]) -> io::Result<()> {
@@ -74,11 +89,7 @@ impl Saves {
     }
 
     pub fn restore_globals(&mut self, vm: &mut Vm<'_>) -> HostResult<()> {
-        match self.read(GLOBALS) {
-            Ok(data) => vm.restore_globals(&data)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+        self.restore(GLOBALS, |data| vm.restore_globals(data))?;
         self.last_globals = vm.save_globals()?;
         Ok(())
     }
@@ -95,11 +106,7 @@ impl Saves {
     }
 
     pub fn restore_label_log(&mut self, vm: &mut Vm<'_>) -> HostResult<()> {
-        match self.read(LABEL_LOG) {
-            Ok(data) => vm.restore_label_log(&data)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+        self.restore(LABEL_LOG, |data| vm.restore_label_log(data))?;
         self.last_script_log_count = vm.script_log_entry_count();
         Ok(())
     }
@@ -114,11 +121,7 @@ impl Saves {
     }
 
     pub fn restore_file_log(&mut self, vm: &mut Vm<'_>) -> HostResult<()> {
-        match self.read(FILE_LOG) {
-            Ok(data) => vm.restore_file_log(&data)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+        self.restore(FILE_LOG, |data| vm.restore_file_log(data))?;
         self.last_image_count = vm.accessed_image_count();
         Ok(())
     }
@@ -132,8 +135,49 @@ impl Saves {
         Ok(())
     }
 
-    fn read(&self, name: &str) -> io::Result<Vec<u8>> {
-        fs::read(self.directory.join(name))
+    fn slot_metadata(&self, slot: usize) -> io::Result<fs::Metadata> {
+        let name = Self::slot_name(slot);
+        match fs::metadata(self.directory.join(&name)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let legacy = self.legacy_directory.join(name);
+                let metadata = fs::metadata(&legacy)?;
+                if metadata.is_file() {
+                    self.read_legacy_slot(&legacy)?;
+                }
+                Ok(metadata)
+            }
+            result => result,
+        }
+    }
+
+    fn read_legacy_slot(&self, path: &Path) -> io::Result<Vec<u8>> {
+        let data = fs::read(path)?;
+        let script = slot_script_digest(&data).map_err(io::Error::other)?;
+        if script != self.script {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(data)
+    }
+
+    fn restore(
+        &self,
+        name: &str,
+        apply: impl FnOnce(&[u8]) -> Result<(), SaveError>,
+    ) -> HostResult<()> {
+        match fs::read(self.directory.join(name)) {
+            Ok(data) => apply(&data).map_err(Into::into),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                match fs::read(self.legacy_directory.join(name)) {
+                    Ok(data) => match apply(&data) {
+                        Err(SaveError::WrongScript) => Ok(()),
+                        result => result.map_err(Into::into),
+                    },
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                    Err(error) => Err(error.into()),
+                }
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     fn write(&self, name: &str, data: &[u8]) -> io::Result<()> {

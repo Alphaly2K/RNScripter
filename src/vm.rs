@@ -30,6 +30,8 @@ pub use menu_bar::{
     TextSpeed,
 };
 pub use save::SaveError;
+#[cfg(feature = "desktop-io")]
+pub(crate) use save::slot_script_digest;
 use save::{LoadReturn, Snapshot};
 pub use text_buttons::DialogueLink;
 use text_buttons::TextButtons;

@@ -93,7 +93,7 @@ fn run() -> HostResult<()> {
     let mut transitions = Transitions::new(&creator, size)?;
     let mut draw = Draw::new(&creator, &assets, options.font.as_deref(), size)?;
     let mut events = sdl.event_pump()?;
-    let mut saves = saves::open(&options.root, options.save_dir)?;
+    let mut saves = saves::open(&options.root, options.save_dir, &vm)?;
     if let Err(error) = saves.restore_globals(&mut vm) {
         eprintln!("Could not load global variables: {error}");
     }
