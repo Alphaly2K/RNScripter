@@ -2393,7 +2393,6 @@ impl<'a> Vm<'a> {
                     event_slot,
                     preserve,
                     started_ms,
-                    timeout_advances_text,
                     text_wait,
                     ..
                 }),
@@ -2407,7 +2406,7 @@ impl<'a> Vm<'a> {
                 let (id, event, selected) = if skipping {
                     (if bexec { -1 } else { 0 }, "SKIP".to_owned(), false)
                 } else if deadline_reached {
-                    let id = if *timeout_advances_text {
+                    let id = if self.auto_mode || self.autoclick_ms.is_some() {
                         0
                     } else if self.button_wheel_enabled {
                         -5

@@ -289,6 +289,36 @@ fn usewheel_distinguishes_wheel_directions_from_button_timeout() {
 }
 
 #[test]
+fn active_automatic_playback_changes_the_button_timeout_result() {
+    let program = Program::parse(
+        r#"*define
+usewheel
+game
+*start
+btntime 100
+btnwait2 %0
+autoclick 1000
+btnwait2 %1
+autoclick 0
+menu_automode
+textbtnwait %2
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.run(100, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.number(0), -5);
+    assert_eq!(vm.input_wait_deadline(), Some(200));
+    assert_eq!(vm.run(200, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.number(1), 0);
+    assert_eq!(vm.input_wait_deadline(), Some(300));
+    assert_eq!(vm.run(300, None, 100).unwrap(), Yield::End);
+    assert_eq!(vm.number(2), 0);
+}
+
+#[test]
 fn custom_choices_keep_script_positions_and_targets_across_save() {
     let program = Program::parse(
         r##"*start
