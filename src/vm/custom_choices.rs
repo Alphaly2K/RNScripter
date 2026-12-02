@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{ChoiceSound, Exec, TextDirection, Vm, translate};
+use crate::script::strip_display_marker;
 
 /// A text button with a script-supplied position and ID.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,12 +30,8 @@ impl TextChoiceButton {
     pub fn presentation_caption(&self) -> &str {
         self.translation
             .as_deref()
-            .unwrap_or_else(|| choice_caption(&self.caption))
+            .unwrap_or_else(|| strip_display_marker(&self.caption))
     }
-}
-
-pub(super) fn choice_caption(source: &str) -> &str {
-    source.trim_start_matches('`')
 }
 
 #[derive(Clone, Serialize, Deserialize)]

@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::script::strip_display_marker;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ImageTransparency {
     Copy,
@@ -156,7 +158,7 @@ impl<'a> TextImageSpec<'a> {
             return Err("invalid text image color count".into());
         }
         Ok(Self {
-            text,
+            text: strip_display_marker(text),
             colors,
             font_size,
             spacing,

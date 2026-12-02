@@ -576,6 +576,10 @@ pub(crate) fn dialogue_wait_index(
     (None, escaped)
 }
 
+pub(crate) fn strip_display_marker(text: &str) -> &str {
+    text.trim_start_matches('`')
+}
+
 pub(crate) fn dialogue_assignment_prefix(text: &str) -> Option<(&str, &str)> {
     let body = text.strip_prefix('{')?;
     if !body.starts_with(['%', '$']) {

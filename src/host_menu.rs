@@ -4,6 +4,7 @@
 
 use std::borrow::Cow;
 
+use crate::script::strip_display_marker;
 use crate::{MenuItem, MenuSound, SaveMenu, SystemRequest};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +69,7 @@ impl MenuModal {
         let actions = rows.iter().copied().chain(
             items
                 .iter()
-                .map(|item| (item.caption.as_str(), item.action)),
+                .map(|item| (strip_display_marker(&item.caption), item.action)),
         );
         Self::new(
             actions
@@ -88,7 +89,7 @@ impl MenuModal {
         const PER_PAGE: usize = 9;
         let names = settings.names.as_ref();
         let default_label = if saving { "Save" } else { "Load" };
-        let slot_label = names.map_or(default_label, |names| names[2].as_str());
+        let slot_label = names.map_or(default_label, |names| strip_display_marker(&names[2]));
         let count = usize::from(settings.slots);
         let last_page = count.saturating_sub(1) / PER_PAGE;
         let page = page.min(last_page);
@@ -127,7 +128,8 @@ impl MenuModal {
             ));
         }
         let mut menu = Self::new(items, "Back");
-        menu.title = names.map(|names| names[usize::from(!saving)].clone());
+        menu.title =
+            names.map(|names| strip_display_marker(&names[usize::from(!saving)]).to_owned());
         menu
     }
 

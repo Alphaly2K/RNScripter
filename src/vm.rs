@@ -21,8 +21,8 @@ use buttons::{ButtonKeys, ButtonPose, ButtonPoses, SpriteControl};
 use click_text::{ClickText, DeferredClickText};
 use click_trap::ClickTrap;
 use csv::CsvFile;
+use custom_choices::CustomChoice;
 pub use custom_choices::TextChoiceButton;
-use custom_choices::{CustomChoice, choice_caption};
 use dialogue_log::DialogueLog;
 
 pub use menu_bar::{
@@ -47,7 +47,7 @@ use crate::image::{ImageSpec, ImageTransparency, TextImageSpec};
 use crate::script::{
     Op, Program, ScriptEncoding, TextWait, command, dialogue_assignment_prefix,
     dialogue_color_prefix, dialogue_tag_prefix, dialogue_timing_prefix, dialogue_variable_length,
-    explicit_wait_escape, ruby_prefix,
+    explicit_wait_escape, ruby_prefix, strip_display_marker,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1611,7 +1611,7 @@ impl<'a> Vm<'a> {
                 .iter()
                 .map(|source| {
                     translate(translator, source)
-                        .unwrap_or_else(|| choice_caption(source).to_owned())
+                        .unwrap_or_else(|| strip_display_marker(source).to_owned())
                 })
                 .collect(),
         )

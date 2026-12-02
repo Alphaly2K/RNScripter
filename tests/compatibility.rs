@@ -53,6 +53,38 @@ fn compatibility_skips_unknown_statements_and_validates_known_commands() {
 }
 
 #[test]
+fn legacy_ascii_markers_are_hidden_in_title_buttons_and_menus() {
+    use rnscripter::{TextImageSpec, host_menu::MenuModal};
+
+    let program = Program::parse(
+        r##"*define
+rmenu "`Save",save,"`Load",load
+savename "`Write progress","`Read progress","`Slot"
+game
+*start
+lsp 1,":s/22,22,0;#999999#ffffff`Begin",100,200
+print 1
+click
+end
+"##,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    let button = TextImageSpec::parse(&vm.scene().sprites[&1].image).unwrap();
+    assert_eq!(button.text, "Begin");
+    assert_eq!(button.colors, [[153; 3], [255; 3]]);
+
+    let save = vm.save_state().unwrap();
+    vm.restore_state(&save, 5).unwrap();
+    let menu = MenuModal::system(vm.right_menu().unwrap(), true);
+    assert_eq!(menu.labels(), ["Save", "Load", "Resume"]);
+    let slots = MenuModal::slots(false, vm.save_menu(), 0, |_| false);
+    assert_eq!(slots.title(), Some("Read progress"));
+    assert_eq!(slots.labels()[0], "Slot 1  ·  Empty");
+}
+
+#[test]
 fn crossing_matches_both_reference_routes() {
     let program = Program::parse(include_str!("../demos/crossing/0.txt")).unwrap();
     for (choice, background, dialogue) in [
