@@ -93,5 +93,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `getversion` reports script compatibility level `296`, matching the ONScripter Yuri reference. A regression script verifies that a startup version check reaches the title.
 - The public Chinese *Narcissu* script enters sound mode, requests each of its 12 tracks, and returns to the title in strict mode. `repaint` submits the updated scene immediately while keeping the current dialogue window state.
 - The NScripter menu customization sample exposes both click settings. Page mode runs dialogue to the next page while independent clicks and choices still accept player input.
+- The `v` and `dv` voice shortcuts retain zero-padded clip names and play once. `v` uses the legacy WAV channel and `dv` uses numbered voice channel 0.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

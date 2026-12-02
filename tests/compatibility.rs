@@ -547,6 +547,29 @@ fn fast_forward_bypasses_delay_but_respects_wait() {
 }
 
 #[test]
+fn voice_shorthand_preserves_filenames_and_selects_the_right_channel() {
+    use rnscripter::AudioEvent;
+
+    let program = Program::parse("*start\nv0007:if 1=1 dv0009\nend\n").unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
+    assert_eq!(
+        vm.take_audio(),
+        [
+            AudioEvent::LegacyWave {
+                path: "wav/0007.wav".into(),
+                repeat: false,
+            },
+            AudioEvent::Wave {
+                channel: 0,
+                path: "voice/0009.wav".into(),
+                repeat: false,
+            },
+        ]
+    );
+}
+
+#[test]
 fn wave_demo_keeps_script_wave_playback_during_fast_forward() {
     use rnscripter::AudioEvent;
 

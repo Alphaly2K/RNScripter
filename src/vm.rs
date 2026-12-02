@@ -2831,6 +2831,28 @@ impl<'a> Vm<'a> {
         if name == "for" {
             return self.start_loop(raw);
         }
+        if let Some((clip, numbered_channel)) = name
+            .strip_prefix("dv")
+            .map(|clip| (clip, true))
+            .or_else(|| name.strip_prefix('v').map(|clip| (clip, false)))
+            && clip.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        {
+            count(&arguments(raw)?, 0, 0)?;
+            let event = if numbered_channel {
+                AudioEvent::Wave {
+                    channel: 0,
+                    path: format!("voice/{clip}.wav"),
+                    repeat: false,
+                }
+            } else {
+                AudioEvent::LegacyWave {
+                    path: format!("wav/{clip}.wav"),
+                    repeat: false,
+                }
+            };
+            self.queue_audio(event);
+            return Ok(());
+        }
         let parse_arguments = || {
             if name == "puttext" && raw.starts_with('`') {
                 Ok(vec![raw])
