@@ -4913,7 +4913,14 @@ impl<'a> Vm<'a> {
         let (ordering, tail) = match left {
             Value::Text(left) => {
                 let (right, tail) = self.string_prefix(rhs)?;
-                (left.cmp(&right), tail)
+                let encoding = self.program.encoding;
+                let encoded = encoding.encode(&left).zip(encoding.encode(&right));
+                // A byte slice taken by `mid` can contain a replacement character.
+                let ordering = match encoded {
+                    Some((left, right)) => left.cmp(&right),
+                    None => left.cmp(&right),
+                };
+                (ordering, tail)
             }
             Value::Number(left) => {
                 let (right, end) = NumberParser::parse(self, rhs)?;

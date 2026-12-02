@@ -1202,6 +1202,10 @@ mov $5,"ｶ"
 cmp %5,$5,"躾"
 cmp %6,"躾",$5
 cmp %7,$5,"ｶ"
+if $5<"躾" mov %8,1
+notif "躾">$5 mov %9,1
+mid $6,$0,0,1
+if $6=$6 mov %10,1
 end
 "#,
         );
@@ -1226,6 +1230,12 @@ end
             [vm.number(5), vm.number(6), vm.number(7)],
             [ordering, -ordering, 0]
         );
+        assert_eq!(
+            [vm.number(8), vm.number(9)],
+            [i32::from(ordering < 0), i32::from(ordering > 0)],
+            "{encoding:?}"
+        );
+        assert_eq!(vm.number(10), 1);
     }
 }
 

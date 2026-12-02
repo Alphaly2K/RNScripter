@@ -69,7 +69,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `tablegoto` branches to a label by zero-based index and continues execution when the index is outside the table.
 - `isskip` reports normal play, fast-forward, or auto mode as `0`, `1`, or `2`.
 - `trap`, `lr_trap`, and `r_trap` redirect one matching physical click during an eligible wait. `stop` defers the jump until `resume`. A trap belongs to the live session and is cleared by reset.
-- `cmp` returns the ordering of the two strings in the script’s byte encoding.
+- `cmp`, `if`, and `notif` compare strings in the script’s byte encoding. The branch checks cover Shift-JIS and UTF-8 ordering.
 - `clickstr` pauses after configured punctuation and starts a new page near the end of the dialogue grid. Adjacent marks share one pause. Explicit waits take precedence, and `_` suppresses a configured mark’s pause. Saves preserve the unread dialogue through timed reveals and script callbacks.
 - `autosaveoff` retains a save point at the first dialogue of each page and ignores `saveon` and `saveoff`. `savepoint` explicitly updates the position written to subsequent slots.
 - `puttext` displays a script string in the dialogue window and can be used inside a condition. Saves retain the remaining text while a click or page break is pending.
