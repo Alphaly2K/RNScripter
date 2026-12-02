@@ -41,12 +41,12 @@ pub(super) struct CustomChoice {
 }
 
 impl Vm<'_> {
-    pub(super) fn begin_custom_choice(&mut self, args: &[&str]) -> Exec {
+    pub(super) fn begin_custom_choice(&mut self, args: &[&str], now_ms: u64) -> Exec {
         if args.is_empty() || !args.len().is_multiple_of(2) {
             return Err("csel expects text and label pairs".into());
         }
         let routine = self.label("*customsel")?;
-        self.custom_choices = args
+        let choices = args
             .as_chunks::<2>()
             .0
             .iter()
@@ -57,6 +57,13 @@ impl Vm<'_> {
                 })
             })
             .collect::<Exec<_>>()?;
+        if self.saving_allowed && self.save_checkpoint.is_none() {
+            self.capture_save_checkpoint(now_ms, self.pc - 1)
+                .map_err(|error| error.to_string())?;
+        }
+        self.saving_allowed = false;
+        self.page_save_point_pending = false;
+        self.custom_choices = choices;
         self.choice_buttons.clear();
         self.scene.choice_buttons.clear();
         self.scene.text_window_visible = true;

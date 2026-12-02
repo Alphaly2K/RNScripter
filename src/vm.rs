@@ -3648,7 +3648,7 @@ impl<'a> Vm<'a> {
                 });
             }
             "csel" => {
-                self.begin_custom_choice(&args)?;
+                self.begin_custom_choice(&args, now_ms)?;
             }
             "nextcsel" => {
                 count(&args, 1, 1)?;

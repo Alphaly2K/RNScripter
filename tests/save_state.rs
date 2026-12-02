@@ -2100,6 +2100,58 @@ return
 }
 
 #[test]
+fn loading_a_slot_saved_in_custom_selection_reopens_the_choice() {
+    let program = Program::parse(
+        r#"*start
+mov %7,1
+csel "Continue",*story
+*customsel
+inc %7
+cselbtn 0,7,10,10
+btnwait2 %0
+if %0=-1 savegame 4
+if %0=7 saveon:cselgoto 0
+goto *customsel
+*story
+mov %1,2
+savegame 5
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(
+        vm.run(1, Some(Input::Button(-1)), 100).unwrap(),
+        Yield::SaveSlot {
+            slot: 4,
+            write: true
+        }
+    );
+    let slot = vm.save_game_at(1).unwrap();
+
+    let mut reopened = Vm::new(&program);
+    reopened.load_game_at(&slot, 100).unwrap();
+    assert_eq!(reopened.number(7), 1);
+    assert_eq!(reopened.run(100, None, 100).unwrap(), Yield::Button);
+    assert!(!reopened.saving_allowed());
+    assert_eq!([reopened.number(0), reopened.number(7)], [0, 2]);
+    assert_eq!(
+        reopened.run(101, Some(Input::Button(7)), 100).unwrap(),
+        Yield::SaveSlot {
+            slot: 5,
+            write: true
+        }
+    );
+    assert!(reopened.saving_allowed());
+    reopened
+        .load_game_at(&reopened.save_game_at(101).unwrap(), 200)
+        .unwrap();
+    assert_eq!(reopened.run(200, None, 100).unwrap(), Yield::End);
+    assert_eq!(reopened.number(1), 2);
+}
+
+#[test]
 fn system_menu_can_save_the_dialogue_checkpoint_inside_a_text_hook() {
     use rnscripter::host_menu::{MenuAction, MenuModal};
 

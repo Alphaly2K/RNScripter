@@ -52,7 +52,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - Scripts can inspect the current dialogue with `gettext` and tell a page break from a click in `textgosub` with `ispage`. Both work from nested script calls after restoring a save.
 - `getcursorpos2` returns the position of the last dialogue glyph, excluding ruby readings. `setwindow3` changes the dialogue window and clears the current page while retaining earlier pages in lookback.
 - `effectskip` controls whether a click finishes a transition or quake. Fast-forward shortens these effects and `effectcut` bypasses them. The desktop stops composing an effect when its VM wait ends.
-- `nextcsel` lets the dialogue callback detect a custom choice at its return address. Inline text before a choice still counts as dialogue.
+- `nextcsel` lets the dialogue callback detect a custom choice at its return address. Inline text before a choice still counts as dialogue. `csel` suspends automatic saves. A slot written inside the choice resumes from its checkpoint until the script calls `saveon`.
 - `english` enables `>` dialogue lines in scripts that declare it in `*define`. ASCII text and the click and page marks work in UTF-8 and Shift-JIS scripts.
 - `setwindow2` changes the dialogue window surface while retaining current text, font metrics, and lookback. Returning from an image to a tint uses the previous image dimensions.
 - Button waits register text links while the dialogue window is visible. `textbtnoff` omits those links from the next wait, including after restoring a save made before the wait.
