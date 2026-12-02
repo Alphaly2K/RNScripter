@@ -549,6 +549,42 @@ end
 }
 
 #[test]
+fn automatic_dialogue_button_ids_restart_on_the_next_page_after_loading() {
+    let program = Program::parse(
+        r#"*define
+textgosub *wait
+textbtnstart 100
+game
+*start
+<用語>と<補足>。\
+<詳細>と<参照>。\
+end
+*wait
+gettextbtnstr $10,100
+gettextbtnstr $11,101
+textbtnwait %0
+texec
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!((vm.string(10), vm.string(11)), ("用語", "補足"));
+
+    let mut resumed = Vm::new(&program);
+    resumed
+        .load_game_at(&vm.save_game_at(10).unwrap(), 100)
+        .unwrap();
+    assert_eq!(resumed.run(100, None, 100).unwrap(), Yield::Button);
+    assert_eq!(
+        resumed.run(101, Some(Input::Button(0)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!((resumed.string(10), resumed.string(11)), ("詳細", "参照"));
+}
+
+#[test]
 fn dialogue_assignments_feed_multiline_hover_sprites_without_ending_the_page() {
     let program = Program::parse(
         r#"*define

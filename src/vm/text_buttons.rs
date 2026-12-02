@@ -25,6 +25,8 @@ pub(super) struct TextButtons {
     links: Vec<TextButton>,
     colors: [[u8; 3]; 2],
     next_id: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_id: Option<i32>,
     enabled: bool,
     #[serde(default)]
     skip_next_wait: bool,
@@ -37,6 +39,7 @@ impl Default for TextButtons {
             links: Vec::new(),
             colors: [[255, 255, 0], [0, 255, 255]],
             next_id: 1,
+            start_id: Some(1),
             enabled: false,
             skip_next_wait: false,
             highlight: None,
@@ -67,6 +70,10 @@ impl TextButtons {
     }
 
     pub(super) fn clear_page(&mut self) {
+        // Older snapshots only stored the current counter.
+        if let Some(start) = self.start_id {
+            self.next_id = start;
+        }
         self.links.clear();
         self.enable(false);
         self.highlight(None);
@@ -146,7 +153,10 @@ impl Vm<'_> {
     }
 
     pub(super) fn text_button_start(&mut self, id: i32) {
-        self.scene.text_buttons.next_id = id.max(1);
+        let id = id.max(1);
+        let buttons = &mut self.scene.text_buttons;
+        buttons.start_id = Some(id);
+        buttons.next_id = id;
     }
 
     pub(super) fn text_button_caption(&self, id: i32) -> &str {
