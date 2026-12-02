@@ -4476,6 +4476,15 @@ impl<'a> Vm<'a> {
                 }
                 self.publish(effect, now_ms);
             }
+            "repaint" => {
+                count(&args, 0, 0)?;
+                self.commit_scene();
+                // Let the host present this frame before the next script command.
+                self.pause = Some(Pause::Timer {
+                    until_ms: now_ms,
+                    skippable: false,
+                });
+            }
             "quakex" | "quakey" | "quake" => {
                 count(&args, 2, 2)?;
                 let amplitude = u32::try_from(self.number_expr(args[0])?)
@@ -5293,6 +5302,12 @@ impl<'a> Vm<'a> {
 
     fn publish(&mut self, effect: Option<Effect>, now_ms: u64) {
         let Some(effect) = effect else { return };
+        self.commit_scene();
+        self.scene.selected_button = None;
+        self.begin_effect(effect, now_ms);
+    }
+
+    fn commit_scene(&mut self) {
         self.scene.background.clone_from(&self.staged_background);
         self.scene.filter = self.staged_filter;
         self.scene.screen_blits.clear();
@@ -5309,8 +5324,6 @@ impl<'a> Vm<'a> {
             .standing_baselines
             .clone_from(&self.staged_standing_baselines);
         self.scene.standing_order = self.staged_standing_order;
-        self.scene.selected_button = None;
-        self.begin_effect(effect, now_ms);
     }
 
     fn effect_duration(&self, duration: u32) -> u32 {

@@ -226,6 +226,33 @@ fn publishing_an_effect_yields_a_frame_and_keeps_script_waits_distinct() {
 }
 
 #[test]
+fn repaint_presents_staged_sprites_before_continuing_with_text_visible() {
+    let program = Program::parse(
+        r#"*start
+texton
+lsp 2,"hero.bmp",12,34
+repaint
+mov %0,1
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+
+    assert_eq!(
+        vm.run(73, None, 100).unwrap(),
+        Yield::Timer { until_ms: 73 }
+    );
+    assert_eq!(vm.scene().sprites[&2].image, "hero.bmp");
+    assert!(vm.scene().text_window_visible);
+    assert!(vm.scene().effect.is_none());
+    assert_eq!(vm.number(0), 0);
+    assert_eq!(vm.run(73, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.number(0), 1);
+}
+
+#[test]
 fn effectblank_waits_after_presentation_and_rebases_across_saves() {
     let program = Program::parse(
         r#"*define
