@@ -3227,6 +3227,12 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.reset()?;
             }
+            "labelexist" => {
+                count(&args, 2, 2)?;
+                let destination = self.number_target(args[0])?;
+                let name = self.label_name(args[1])?;
+                self.write_number(destination, i32::from(self.program.labels.contains_key(&name)));
+            }
             "goto" => {
                 count(&args, 1, 1)?;
                 self.pc = self.label(args[0])?;

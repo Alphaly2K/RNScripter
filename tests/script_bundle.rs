@@ -88,3 +88,32 @@ fn utf8_entry_loads_only_its_own_numbered_script_family() {
         .unwrap_err();
     assert_eq!(error.message, "script contains invalid Utf8 bytes");
 }
+
+#[test]
+fn labelexist_lets_the_game_select_an_optional_script_part() {
+    let entry = br#"*define
+stralias route,"*EXTRA"
+mov %0,99
+labelexist %0,route
+game
+*start
+if %0=1 goto route
+if %0=0 mov %1,10
+end
+"#;
+    let extra = b"*extra\nmov %2,99\nlabelexist %2,*missing\nif %2=0 mov %1,20\nend\n";
+    for (names, expected) in [(&["0.txt"][..], 10), (&["0.txt", "2.txt"][..], 20)] {
+        let (format, script) = read_script_bundle(names.iter().copied(), None, |name| {
+            Ok::<_, std::convert::Infallible>(if name == "0.txt" {
+                entry.to_vec()
+            } else {
+                extra.to_vec()
+            })
+        })
+        .unwrap();
+        let program = Program::from_bytes_auto(&script, format).unwrap();
+        let mut vm = Vm::new(&program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
+        assert_eq!(vm.number(1), expected);
+    }
+}
