@@ -633,6 +633,9 @@ impl<'a> Draw<'a> {
         );
         canvas.set_draw_color(Color::RGBA(10, 16, 24, 212));
         canvas.fill_rect(panel)?;
+        if scene.dialogue_text_hidden() {
+            return Ok(());
+        }
         self.text(
             canvas,
             scene.presentation_text().as_ref(),

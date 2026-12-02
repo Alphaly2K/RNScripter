@@ -205,20 +205,25 @@ fn character_cells(ch: char) -> i64 {
 }
 
 impl Scene {
-    /// The part of the page that the player can currently read.
+    /// The portion of the current page revealed so far.
     pub fn visible_text(&self) -> &str {
         self.visible_text_end
             .and_then(|end| self.text.get(..end))
             .unwrap_or(&self.text)
     }
 
-    /// The visible dialogue with available Host translations applied.
+    /// The revealed dialogue with available Host translations applied.
     pub fn presentation_text(&self) -> Cow<'_, str> {
         TranslatedText::new(&self.text, &self.translation_spans).text(self.visible_text().len())
     }
 
-    /// Visit the positioned dialogue glyphs and return the next cursor. Returns
-    /// the logical cursor without emitting glyphs if there is no text window.
+    /// Whether the script hid the dialogue glyphs with `texthide`.
+    pub fn dialogue_text_hidden(&self) -> bool {
+        self.dialogue_text_hidden
+    }
+
+    /// Visit the positioned dialogue glyphs and return the next cursor. A hidden
+    /// text layer or absent text window emits no glyphs.
     pub fn position_dialogue<E>(
         &self,
         mut visit: impl FnMut(DialogueGlyph<'_>) -> Result<(), E>,
@@ -226,6 +231,13 @@ impl Scene {
         let text = TranslatedText::new(&self.text, &self.translation_spans);
         let Some(window) = &self.text_window else {
             return Ok(self.text_cursor);
+        };
+        let mut visit = |glyph: DialogueGlyph<'_>| {
+            if self.dialogue_text_hidden {
+                Ok(())
+            } else {
+                visit(glyph)
+            }
         };
         if !text.has_replacements() {
             return self

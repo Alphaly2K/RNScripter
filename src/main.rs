@@ -310,6 +310,9 @@ fn show_scene(vm: &mut Vm<'_>, trace: bool) {
     } else {
         vm.take_audio();
     }
+    if vm.scene().dialogue_text_hidden() {
+        return;
+    }
     let presentation = vm.scene().presentation_text();
     let text = presentation.trim_end();
     if !text.is_empty() {

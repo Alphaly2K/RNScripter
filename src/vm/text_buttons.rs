@@ -109,7 +109,10 @@ impl TextButtons {
 impl Scene {
     /// Whether the links emitted by `position_dialogue` can receive clicks.
     pub fn text_buttons_enabled(&self) -> bool {
-        self.text_window_visible && self.text_buttons.enabled && !self.text_buttons.links.is_empty()
+        self.text_window_visible
+            && !self.dialogue_text_hidden
+            && self.text_buttons.enabled
+            && !self.text_buttons.links.is_empty()
     }
 }
 

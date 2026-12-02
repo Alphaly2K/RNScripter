@@ -350,6 +350,8 @@ pub struct Scene {
     visible_text_end: Option<usize>,
     pub text_window: Option<TextWindow>,
     pub text_window_visible: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    dialogue_text_hidden: bool,
     pub window_effect: Option<Effect>,
     pub text_cursor: [i32; 2],
     #[serde(default)]
@@ -485,6 +487,7 @@ impl Default for Scene {
             visible_text_end: None,
             text_window: None,
             text_window_visible: false,
+            dialogue_text_hidden: false,
             window_effect: None,
             text_cursor: [0, 0],
             text_direction: TextDirection::Horizontal,
@@ -3964,9 +3967,9 @@ impl<'a> Vm<'a> {
                 self.scene.choice_buttons.clone_from(&self.choice_buttons);
                 self.scene.selected_button = None;
                 self.hovered_button = None;
-                self.scene
-                    .text_buttons
-                    .begin_wait(self.scene.text_window_visible);
+                let text_buttons_visible =
+                    self.scene.text_window_visible && !self.scene.dialogue_text_hidden;
+                self.scene.text_buttons.begin_wait(text_buttons_visible);
                 self.pressed_button = None;
                 for id in self
                     .scene
@@ -4091,7 +4094,7 @@ impl<'a> Vm<'a> {
             }
             "textshow" | "texthide" => {
                 count(&args, 0, 0)?;
-                self.scene.text_window_visible = name == "textshow";
+                self.scene.dialogue_text_hidden = name == "texthide";
             }
             "rubyon" => {
                 let mut style = RubyStyle::default();

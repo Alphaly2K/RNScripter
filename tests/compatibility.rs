@@ -602,6 +602,63 @@ end
 }
 
 #[test]
+fn texthide_and_textshow_toggle_dialogue_without_changing_its_window() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,12,3,16,16,0,0,0,0,0,#808080,0,0,159,79
+`Line@
+texthide
+gettext $0
+click
+textshow
+click
+textoff
+textshow
+click
+end
+"#,
+    )
+    .unwrap();
+    let glyphs = |vm: &Vm<'_>| {
+        let mut text = String::new();
+        vm.scene()
+            .position_dialogue(|glyph| {
+                text.push(glyph.character);
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+        text
+    };
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(glyphs(&vm), "Line");
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(vm.scene().text_window_visible);
+    assert!(glyphs(&vm).is_empty());
+    assert_eq!(vm.string(0), "Line");
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert!(restored.scene().text_window_visible);
+    assert!(glyphs(&restored).is_empty());
+    assert_eq!(
+        restored.run(11, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(glyphs(&restored), "Line");
+    assert_eq!(
+        restored.run(12, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(!restored.scene().text_window_visible);
+}
+
+#[test]
 fn windowchip_follows_text_window_transitions_after_restore() {
     let program = Program::parse(
         r#"*define
