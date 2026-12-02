@@ -193,23 +193,26 @@ pub fn reveal_rects(
     [width, height]: [u32; 2],
 ) -> impl Iterator<Item = [u32; 4]> {
     let horizontal = matches!(kind, 2 | 3 | 6 | 7);
-    let reverse = matches!(kind, 3 | 4 | 6 | 8);
+    let reverse = matches!(kind, 3 | 4 | 7 | 9);
     let axis = if horizontal { width } else { height };
-    let strip = if kind <= 5 { 16 } else { 24 };
+    let curtain = matches!(kind, 6..=9);
+    let strip = if curtain { 24 } else { 16 };
     let count = if matches!(kind, 2..=9) && width != 0 && height != 0 {
         axis.div_ceil(strip)
     } else {
         0
     };
     let progress = progress.clamp(0.0, 1.0);
+    let opening = (progress * (2 * strip) as f32) as u32;
     (0..count).filter_map(move |index| {
         let start = index * strip;
         let span = (axis - start).min(strip);
-        let advance = if kind <= 5 {
-            progress * span as f32
+        let advance = if curtain {
+            let lag = (u64::from(strip) * u64::from(start) / u64::from(axis)) as u32;
+            opening.saturating_sub(lag).min(span)
         } else {
-            (progress * axis.saturating_add(strip) as f32 - start as f32).clamp(0.0, span as f32)
-        } as u32;
+            (progress * span as f32) as u32
+        };
         if advance == 0 {
             return None;
         }
@@ -264,6 +267,25 @@ mod tests {
         assert_eq!(offset(1015), first_sample);
         assert_ne!(offset(1016), first_sample);
         assert_eq!(offset(1064), [0, 0]);
+    }
+
+    #[test]
+    fn curtain_strips_open_along_the_specified_edge() {
+        let size = [96, 72];
+        let expected = [
+            [[0, 0, 12, 72], [24, 0, 6, 72]],
+            [[84, 0, 12, 72], [66, 0, 6, 72]],
+            [[0, 0, 96, 12], [0, 24, 96, 4]],
+            [[0, 60, 96, 12], [0, 44, 96, 4]],
+        ];
+        for (kind, strips) in (6..=9).zip(expected) {
+            assert_eq!(reveal_rects(kind, 0.25, size).collect::<Vec<_>>(), strips);
+            assert_eq!(reveal_rects(kind, 0.0, size).next(), None);
+            let area: u32 = reveal_rects(kind, 1.0, size)
+                .map(|[_, _, w, h]| w * h)
+                .sum();
+            assert_eq!(area, size[0] * size[1]);
+        }
     }
 
     #[test]
