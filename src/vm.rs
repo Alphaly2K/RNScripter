@@ -692,6 +692,15 @@ pub enum Yield<'a> {
         path: &'a str,
         bytes: &'a [u8],
     },
+    /// Capture the current game frame at the requested size and resume with `Input::Advance`.
+    CaptureScreenshot {
+        width: u32,
+        height: u32,
+    },
+    /// Save the captured frame as a BMP and resume with `Input::Advance`.
+    SaveScreenshot(&'a str),
+    /// Discard the captured frame and resume with `Input::Advance`.
+    DeleteScreenshot,
     /// Display a modal message and resume when the host sends `Input::Advance`.
     Message {
         title: &'a str,
@@ -784,6 +793,12 @@ enum Pause {
         path: String,
         bytes: Vec<u8>,
     },
+    CaptureScreenshot {
+        width: u32,
+        height: u32,
+    },
+    SaveScreenshot(String),
+    DeleteScreenshot,
     FileExists {
         path: String,
         destination: NumberTarget,
@@ -1524,6 +1539,12 @@ impl<'a> Vm<'a> {
             }
             Some(Pause::ReadCsv(path)) => Yield::ReadCsv(path),
             Some(Pause::WriteCsv { path, bytes }) => Yield::WriteCsv { path, bytes },
+            Some(Pause::CaptureScreenshot { width, height }) => Yield::CaptureScreenshot {
+                width: *width,
+                height: *height,
+            },
+            Some(Pause::SaveScreenshot(path)) => Yield::SaveScreenshot(path),
+            Some(Pause::DeleteScreenshot) => Yield::DeleteScreenshot,
             Some(Pause::Message { title, text }) => Yield::Message { title, text },
             Some(Pause::Confirm {
                 title,
@@ -2243,6 +2264,9 @@ impl<'a> Vm<'a> {
                     Pause::System(_)
                     | Pause::Message { .. }
                     | Pause::WriteCsv { .. }
+                    | Pause::CaptureScreenshot { .. }
+                    | Pause::SaveScreenshot(_)
+                    | Pause::DeleteScreenshot
                     | Pause::SaveSlot { .. }
                     | Pause::MovePointer(_),
                 ),
@@ -3532,6 +3556,21 @@ impl<'a> Vm<'a> {
                     self.number_expr(args[0])?.clamp(0, width as i32 - 1),
                     self.number_expr(args[1])?.clamp(0, height as i32 - 1),
                 ]));
+            }
+            "getscreenshot" => {
+                count(&args, 2, 2)?;
+                self.pause = Some(Pause::CaptureScreenshot {
+                    width: screenshot_dimension(self.number_expr(args[0])?)?,
+                    height: screenshot_dimension(self.number_expr(args[1])?)?,
+                });
+            }
+            "savescreenshot" | "savescreenshot2" => {
+                count(&args, 1, 1)?;
+                self.pause = Some(Pause::SaveScreenshot(self.string_expr(args[0])?));
+            }
+            "deletescreenshot" => {
+                count(&args, 0, 0)?;
+                self.pause = Some(Pause::DeleteScreenshot);
             }
             "getmousepos" => {
                 count(&args, 2, 2)?;
@@ -5222,6 +5261,18 @@ fn standing_position(value: &str) -> Exec<StandingPosition> {
         "r" => Ok(StandingPosition::Right),
         _ => Err(format!("invalid standing picture position {value:?}")),
     }
+}
+
+pub const MAX_SCREENSHOT_DIMENSION: u32 = 4096;
+
+fn screenshot_dimension(value: i32) -> Exec<u32> {
+    let value = value.max(1) as u32;
+    if value > MAX_SCREENSHOT_DIMENSION {
+        return Err(format!(
+            "screenshot dimensions exceed {MAX_SCREENSHOT_DIMENSION} pixels"
+        ));
+    }
+    Ok(value)
 }
 
 fn count(args: &[&str], min: usize, max: usize) -> Exec {

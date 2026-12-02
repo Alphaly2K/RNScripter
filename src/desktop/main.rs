@@ -72,6 +72,7 @@ fn run() -> HostResult<()> {
     }
     let (width, height) = program.screen_size();
     let size = (width, height);
+    let mut screenshot = assets::Screenshot::new(width, height);
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
     let window = video
@@ -136,6 +137,7 @@ fn run() -> HostResult<()> {
         let mut action = None;
         let mut asset_request = None;
         let mut sprite_to_measure = None;
+        let mut capture_screenshot = None;
         if skipping
             && menu.is_none()
             && (matches!(current, State::Advance) || vm.is_text_button_wait() || vm.is_bexec_wait())
@@ -174,6 +176,22 @@ fn run() -> HostResult<()> {
                 | Yield::ReadCsv(_)
                 | Yield::WriteCsv { .. }) => {
                     asset_request = assets::AssetRequest::from_yield(request);
+                    State::Budget
+                }
+                Yield::CaptureScreenshot { width, height } => {
+                    capture_screenshot = Some([width, height]);
+                    State::Budget
+                }
+                Yield::SaveScreenshot(path) => {
+                    if let Err(error) = screenshot.save(&assets, path) {
+                        eprintln!("Could not save screenshot {path:?}: {error}");
+                    }
+                    input = Some(Input::Advance);
+                    State::Budget
+                }
+                Yield::DeleteScreenshot => {
+                    screenshot.clear();
+                    input = Some(Input::Advance);
                     State::Budget
                 }
                 Yield::SaveSlot { slot, write } => {
@@ -274,6 +292,13 @@ fn run() -> HostResult<()> {
             }
             if let Some(sprite) = sprite_to_measure {
                 input = Some(Input::SpriteSize(draw.sprite_size(vm.scene(), &sprite)?));
+            }
+            if let Some(dimensions) = capture_screenshot {
+                let rgba = transitions.screenshot(&mut canvas, |target| {
+                    draw.scene(target, vm.scene(), hide_text)
+                })?;
+                screenshot.capture(dimensions, [width, height], &rgba)?;
+                input = Some(Input::Advance);
             }
             if vm.take_stop_skip_request() {
                 skipping = false;

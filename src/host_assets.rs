@@ -24,6 +24,10 @@ pub use saves::Saves;
 
 pub type HostResult<T> = Result<T, Box<dyn std::error::Error>>;
 
+#[path = "host_screenshot.rs"]
+mod screenshot;
+pub use screenshot::Screenshot;
+
 pub enum AssetRequest {
     Exists(String),
     Image(String),
@@ -159,6 +163,51 @@ impl Assets {
         Ok(())
     }
 
+    fn write_screenshot(&self, path: &str, bytes: &[u8]) -> HostResult<()> {
+        let normalized = path.replace('\\', "/");
+        let relative = Path::new(&normalized);
+        let name = relative
+            .file_name()
+            .ok_or("screenshot path needs a filename")?;
+        if normalized.contains([':', '\0'])
+            || relative
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+        {
+            return Err("screenshot destination must be inside the game directory".into());
+        }
+        let mut directory = self.root.clone();
+        for part in relative
+            .parent()
+            .expect("relative filename has a parent")
+            .components()
+        {
+            let Component::Normal(part) = part else {
+                continue;
+            };
+            directory = match find_path(&directory, Path::new(part))? {
+                Some(existing) if existing.is_dir() => existing,
+                Some(_) => return Err("screenshot parent is not a directory".into()),
+                None => {
+                    let pending = directory.join(part);
+                    match fs::create_dir(&pending) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                    pending.canonicalize()?
+                }
+            };
+            if !directory.starts_with(&self.root) {
+                return Err("screenshot destination must be inside the game directory".into());
+            }
+        }
+        let target =
+            find_path(&directory, Path::new(name))?.unwrap_or_else(|| directory.join(name));
+        write_atomic(&target, bytes)?;
+        Ok(())
+    }
+
     fn exists(&self, path: &str) -> HostResult<bool> {
         if let Some(full) = find_file(&self.root, path)? {
             let metadata = fs::metadata(full)?;
@@ -243,9 +292,13 @@ fn read_sar(path: &Path) -> HostResult<Rc<SarArchive>> {
 
 fn find_file(root: &Path, name: &str) -> io::Result<Option<PathBuf>> {
     let normalized = name.replace('\\', "/");
+    Ok(find_path(root, Path::new(&normalized))?.filter(|path| path.is_file()))
+}
+
+fn find_path(root: &Path, path: &Path) -> io::Result<Option<PathBuf>> {
     let mut current = root.to_owned();
     let mut found = false;
-    for part in Path::new(&normalized).components() {
+    for part in path.components() {
         match part {
             Component::Normal(part) => {
                 let exact = current.join(part);
@@ -293,5 +346,5 @@ fn find_file(root: &Path, name: &str) -> io::Result<Option<PathBuf>> {
             }
         }
     }
-    Ok((found && current.is_file()).then_some(current))
+    Ok(found.then_some(current))
 }

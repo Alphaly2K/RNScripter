@@ -123,6 +123,22 @@ impl<'a> Transitions<'a> {
         self.active.is_some() || self.shake.is_some()
     }
 
+    pub fn screenshot(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        draw: impl FnOnce(&mut Canvas<Window>) -> HostResult<()>,
+    ) -> HostResult<Vec<u8>> {
+        let mut result = Ok(Vec::new());
+        let (width, height) = self.size;
+        // A script can publish a scene and capture it before the next present.
+        canvas.with_texture_canvas(&mut self.geometry, |target| {
+            result = draw(target).and_then(|()| {
+                Ok(target.read_pixels(Rect::new(0, 0, width, height), PixelFormatEnum::RGBA32)?)
+            });
+        })?;
+        result
+    }
+
     /// Draw the updated scene into a logical-size texture, then composite it into the window.
     pub fn render(
         &mut self,

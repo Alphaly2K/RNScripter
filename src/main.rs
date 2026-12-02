@@ -54,6 +54,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         None => Program::from_bytes_auto(&script, format),
     }?;
     let mut vm = Vm::with_seed(&program, RandomState::new().hash_one(()));
+    let (width, height) = program.screen_size();
+    let mut screenshot = host_assets::Screenshot::new(width, height);
     if let Some(path) = translation_patch {
         let patch = host_translation::read_patch(&path)?;
         vm.set_text_translator(move |source| patch.get(source).cloned());
@@ -114,6 +116,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                 let assets = assets.as_ref().map_err(ToString::to_string)?;
                 assets.sync_sar(vm.sar_paths())?;
                 input = assets.complete(request, &mut vm)?;
+                continue;
+            }
+            Yield::CaptureScreenshot { width, height } => {
+                screenshot.capture([width, height], [1, 1], &[0, 0, 0, 255])?;
+                input = Some(Input::Advance);
+                continue;
+            }
+            Yield::SaveScreenshot(path) => {
+                let assets = assets.get_or_init(|| host_assets::Assets::open(root));
+                let assets = assets.as_ref().map_err(ToString::to_string)?;
+                if let Err(error) = screenshot.save(assets, path) {
+                    eprintln!("Could not save screenshot {path:?}: {error}");
+                }
+                input = Some(Input::Advance);
+                continue;
+            }
+            Yield::DeleteScreenshot => {
+                screenshot.clear();
+                input = Some(Input::Advance);
                 continue;
             }
             Yield::SaveSlot { .. } => {

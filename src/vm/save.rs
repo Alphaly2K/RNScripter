@@ -442,6 +442,12 @@ enum SavedPause {
         path: String,
         bytes: Vec<u8>,
     },
+    CaptureScreenshot {
+        width: u32,
+        height: u32,
+    },
+    SaveScreenshot(String),
+    DeleteScreenshot,
     FileExists {
         path: String,
         destination: NumberTarget,
@@ -503,6 +509,12 @@ impl SavedPause {
         }
         if matches!(self, Self::WriteCsv { bytes, .. } if bytes.len() > csv::MAX_BYTES) {
             return Err(SaveError::InvalidState("CSV output exceeds its size limit"));
+        }
+        if matches!(self, Self::CaptureScreenshot { width, height }
+            if !(1..=super::MAX_SCREENSHOT_DIMENSION).contains(width)
+                || !(1..=super::MAX_SCREENSHOT_DIMENSION).contains(height))
+        {
+            return Err(SaveError::InvalidState("screenshot exceeds its size limit"));
         }
         let pending_targets = match self {
             SavedPause::Choice {
@@ -644,6 +656,12 @@ impl SavedPause {
                 path: path.clone(),
                 bytes: bytes.clone(),
             },
+            Pause::CaptureScreenshot { width, height } => Self::CaptureScreenshot {
+                width: *width,
+                height: *height,
+            },
+            Pause::SaveScreenshot(path) => Self::SaveScreenshot(path.clone()),
+            Pause::DeleteScreenshot => Self::DeleteScreenshot,
             Pause::FileExists { path, destination } => Self::FileExists {
                 path: path.clone(),
                 destination: *destination,
@@ -765,6 +783,9 @@ impl SavedPause {
             Self::System(request) => Pause::System(request),
             Self::ReadCsv(path) => Pause::ReadCsv(path),
             Self::WriteCsv { path, bytes } => Pause::WriteCsv { path, bytes },
+            Self::CaptureScreenshot { width, height } => Pause::CaptureScreenshot { width, height },
+            Self::SaveScreenshot(path) => Pause::SaveScreenshot(path),
+            Self::DeleteScreenshot => Pause::DeleteScreenshot,
             Self::FileExists { path, destination } => Pause::FileExists { path, destination },
             Self::CheckKey { name, destination } => Pause::CheckKey { name, destination },
             Self::SaveSlot { slot, write } => Pause::SaveSlot {
