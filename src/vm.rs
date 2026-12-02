@@ -1306,9 +1306,16 @@ impl<'a> Vm<'a> {
         self.right_menu_enabled.then_some(&self.right_menu)
     }
 
-    /// Whether the script currently permits in-game save slots.
+    /// Whether the Host can offer in-game save slots at the current pause.
+    /// A script's save menu can write an existing checkpoint while automatic saves are suspended.
     pub fn saving_allowed(&self) -> bool {
-        self.saving_allowed || (self.manual_save_points && self.save_checkpoint.is_some())
+        self.saving_allowed
+            || (self.save_checkpoint.is_some()
+                && (self.manual_save_points
+                    || matches!(
+                        self.pause,
+                        Some(Pause::System(SystemRequest::Menu | SystemRequest::Save))
+                    )))
     }
 
     /// Whether the current button wait also accepts ordinary dialogue advance.

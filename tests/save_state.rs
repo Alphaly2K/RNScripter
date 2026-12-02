@@ -1990,6 +1990,52 @@ return
 }
 
 #[test]
+fn system_menu_can_save_the_dialogue_checkpoint_inside_a_text_hook() {
+    use rnscripter::host_menu::{MenuAction, MenuModal};
+
+    let program = Program::parse(
+        r#"*define
+rmenu "Save",SAVE,"Load",LOAD
+textgosub *dialogue_input
+game
+*start
+`First page\
+`Second page\
+end
+*dialogue_input
+textbtnwait %0
+if %0==-1 systemcall rmenu:goto *dialogue_input
+texec
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert!(!vm.saving_allowed());
+    assert_eq!(
+        vm.run(1, Some(Input::Button(-1)), 100).unwrap(),
+        Yield::System(SystemRequest::Menu)
+    );
+    let menu = MenuModal::system(vm.right_menu().unwrap(), vm.saving_allowed());
+    assert_eq!(
+        menu.action(0),
+        Some(MenuAction::System(SystemRequest::Save))
+    );
+    let saved = vm.save_game_at(1).unwrap();
+
+    let mut reopened = Vm::new(&program);
+    reopened.load_game_at(&saved, 100).unwrap();
+    assert_eq!(reopened.run(100, None, 100).unwrap(), Yield::Button);
+    assert_eq!(reopened.scene().visible_text(), "First page");
+    assert_eq!(
+        reopened.run(101, Some(Input::Button(0)), 100).unwrap(),
+        Yield::Button
+    );
+    assert_eq!(reopened.scene().visible_text(), "Second page");
+}
+
+#[test]
 fn saveoff_pins_slot_progress_across_host_snapshots_until_saveon() {
     let program = Program::parse(
         r#"*start
