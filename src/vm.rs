@@ -5058,13 +5058,15 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
-    fn set_window_surface(&mut self, arg: &str) -> Exec {
-        let mut surface = self.background(arg)?;
-        if let Background::Image(path) = &surface
-            && path.starts_with('#')
-        {
-            surface = self.background(path)?;
+    fn parse_window_surface(&self, arg: &str) -> Exec<Background> {
+        match self.background(arg)? {
+            Background::Image(path) if path.starts_with('#') => self.background(&path),
+            surface => Ok(surface),
         }
+    }
+
+    fn set_window_surface(&mut self, arg: &str) -> Exec {
+        let surface = self.parse_window_surface(arg)?;
         if let Background::Image(path) = &surface {
             self.queue_image_read(path);
         }
@@ -5099,7 +5101,7 @@ impl<'a> Vm<'a> {
             *number = self.number_expr(expression)?;
         }
         let [x, y, cols, rows, fw, fh, sx, sy, delay, bold, shadow] = settings;
-        let surface = self.background(args[11])?;
+        let surface = self.parse_window_surface(args[11])?;
         let x0 = self.number_expr(args[12])?;
         let y0 = self.number_expr(args[13])?;
         let bounds = match (&surface, args.len()) {

@@ -388,25 +388,40 @@ end
 #[test]
 fn setwindow3_keeps_lookback_while_resetting_the_current_page() {
     let program = Program::parse(
-        r#"*start
-setwindow 10,20,12,3,16,16,0,0,0,0,0,#ffffff,0,0,319,79
-`In the first window@
-setwindow3 20,30,12,3,16,16,0,0,0,0,0,#ffffff,0,0,319,89
+        r##"*start
+mov $0,"#112233"
+setwindow 10,20,12,3,16,16,0,0,0,0,0,$0,0,0,319,79
+`Previous page\
+`Current page@
+mov $0,"#445566"
+setwindow3 20,30,12,3,16,16,0,0,0,0,0,$0,0,0,319,89
 click
 end
-"#,
+"##,
     )
     .unwrap();
     let mut vm = Vm::new(&program);
     assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
     assert!(vm.take_lookback_flush());
+    let window = vm.scene().text_window.as_ref().unwrap();
+    assert_eq!(window.surface, Background::Color([0x11, 0x22, 0x33]));
+    assert_eq!(window.bounds, [0, 0, 319, 79]);
     assert_eq!(
-        vm.run(0, Some(Input::Advance), 100).unwrap(),
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().text, "Current page");
+    assert_eq!(
+        vm.run(2, Some(Input::Advance), 100).unwrap(),
         Yield::Advance
     );
     assert!(!vm.take_lookback_flush());
     assert!(vm.scene().text.is_empty());
-    assert_eq!(vm.scene().text_window.as_ref().unwrap().origin, [20, 30]);
+    assert_eq!(vm.lookback_pages().collect::<Vec<_>>(), ["Previous page"]);
+    let window = vm.scene().text_window.as_ref().unwrap();
+    assert_eq!(window.origin, [20, 30]);
+    assert_eq!(window.surface, Background::Color([0x44, 0x55, 0x66]));
+    assert_eq!(window.bounds, [0, 0, 319, 89]);
 }
 
 #[test]
