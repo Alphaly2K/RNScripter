@@ -4218,13 +4218,15 @@ impl<'a> Vm<'a> {
             "bg" => {
                 count(&args, 2, 4)?;
                 let effect = self.effect(&args[1..])?;
-                let background = match self.background(args[0])? {
-                    Background::Image(path)
-                        if path.starts_with('#') || matches!(path.as_str(), "black" | "white") =>
-                    {
-                        self.background(&path)?
-                    }
-                    background => background,
+                let name = match args[0] {
+                    "black" | "white" => args[0].to_owned(),
+                    expression => self.string_expr(expression)?,
+                };
+                let background = if name.starts_with('#') || matches!(name.as_str(), "black" | "white")
+                {
+                    self.background(&name)?
+                } else {
+                    Background::Image(name)
                 };
                 if let Background::Image(path) = &background {
                     self.queue_image_read(path);

@@ -518,6 +518,8 @@ click
 mov $0,"#11"+"2233"
 bg $0,1
 click
+bg #123456+"",1
+click
 bg "white",1
 click
 bg filename+".bmp",1
@@ -537,13 +539,18 @@ end
         vm.run(2, Some(Input::Advance), 100).unwrap(),
         Yield::Advance
     );
-    assert_eq!(vm.scene().background, Background::Color([255; 3]));
+    assert_eq!(vm.scene().background, Background::Color([0x12, 0x34, 0x56]));
     assert_eq!(
         vm.run(3, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().background, Background::Color([255; 3]));
+    assert_eq!(
+        vm.run(4, Some(Input::Advance), 100).unwrap(),
         Yield::ImageAccess("cover.bmp")
     );
     assert_eq!(
-        vm.run(4, Some(Input::ImageAccessed(true)), 100).unwrap(),
+        vm.run(5, Some(Input::ImageAccessed(true)), 100).unwrap(),
         Yield::End
     );
     assert_eq!(vm.scene().background, Background::Image("cover.bmp".into()));
