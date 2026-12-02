@@ -44,6 +44,7 @@ struct Options {
     encoding: Option<ScriptEncoding>,
     software: bool,
     mute: bool,
+    strict_script: bool,
     save_dir: Option<PathBuf>,
     translation_patch: Option<PathBuf>,
 }
@@ -66,6 +67,7 @@ fn run() -> HostResult<()> {
         None => Program::from_bytes_auto(&script, format),
     }?;
     let mut vm = Vm::with_seed(&program, RandomState::new().hash_one(()));
+    vm.set_allow_unknown_commands(!options.strict_script);
     if let Some(path) = &options.translation_patch {
         let patch = host_translation::read_patch(path)?;
         vm.set_text_translator(move |source| patch.get(source).cloned());
@@ -165,7 +167,14 @@ fn run() -> HostResult<()> {
             vm.set_pointer_position(last_pointer_position);
             vm.set_fast_forwarding(skipping);
             vm.set_fullscreen(canvas.window().fullscreen_state() != FullscreenType::Off);
-            current = match vm.run(now, input.take(), 8192)? {
+            let state = match vm.run(now, input.take(), 8192) {
+                Ok(state) => state,
+                Err(error) => {
+                    log_script_warnings(&mut vm);
+                    return Err(error.into());
+                }
+            };
+            current = match state {
                 Yield::End => State::End,
                 Yield::Advance => State::Advance,
                 Yield::Button => State::Button,
@@ -284,6 +293,7 @@ fn run() -> HostResult<()> {
                     State::Choice(options.to_vec())
                 }
             };
+            log_script_warnings(&mut vm);
             if assets.sync_sar(vm.sar_paths())? {
                 draw.clear_asset_cache();
             }
@@ -1126,12 +1136,19 @@ impl State {
     }
 }
 
+fn log_script_warnings(vm: &mut Vm<'_>) {
+    for warning in vm.take_script_warnings() {
+        eprintln!("rnscripter-play: warning: {warning}");
+    }
+}
+
 fn options() -> HostResult<Option<Options>> {
     let mut font = None;
     let mut root = None;
     let mut encoding = None;
     let mut software = false;
     let mut mute = false;
+    let mut strict_script = false;
     let mut save_dir = None;
     let mut translation_patch = None;
     let mut args = env::args_os().skip(1);
@@ -1139,7 +1156,7 @@ fn options() -> HostResult<Option<Options>> {
         match arg.to_str() {
             Some("-h" | "--help") => {
                 println!(
-                    "Usage: rnscripter-play [--font FONT] [--shift-jis | --utf8 | --latin1] [--software] [--mute] [--save-dir DIRECTORY] [--translation-patch PATH] GAME_DIRECTORY"
+                    "Usage: rnscripter-play [--font FONT] [--shift-jis | --utf8 | --latin1] [--software] [--mute] [--strict-script] [--save-dir DIRECTORY] [--translation-patch PATH] GAME_DIRECTORY"
                 );
                 return Ok(None);
             }
@@ -1151,6 +1168,7 @@ fn options() -> HostResult<Option<Options>> {
             Some("--latin1") => encoding = Some(ScriptEncoding::Latin1),
             Some("--software") => software = true,
             Some("--mute") => mute = true,
+            Some("--strict-script") => strict_script = true,
             Some("--save-dir") => {
                 save_dir = Some(PathBuf::from(
                     args.next().ok_or("--save-dir requires a path")?,
@@ -1174,6 +1192,7 @@ fn options() -> HostResult<Option<Options>> {
         encoding,
         software,
         mute,
+        strict_script,
         save_dir,
         translation_patch,
     }))

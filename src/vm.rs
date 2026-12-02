@@ -1037,9 +1037,27 @@ pub struct Vm<'a> {
     last_button_event: Option<String>,
     pause: Option<Pause>,
     fault: Option<VmError>,
+    allow_unknown_commands: bool,
+    script_warnings: Vec<VmError>,
 }
 
 type Exec<T = ()> = Result<T, String>;
+
+const MAX_SCRIPT_WARNINGS: usize = 256;
+
+// Validate arguments after recognizing the command so unknown statements can be skipped.
+macro_rules! dispatch_commands {
+    ($name:ident, $args:ident = $arguments:expr, $unknown:block; $($pattern:pat => $body:block)*) => {
+        match $name {
+            $( $pattern => {
+                #[allow(unused_variables)]
+                let $args = $arguments?;
+                $body
+            } )*
+            _ => $unknown,
+        }
+    };
+}
 
 fn default_auto_mode_time() -> i32 {
     1000
@@ -1197,6 +1215,8 @@ impl<'a> Vm<'a> {
             last_button_event: None,
             pause: None,
             fault: None,
+            allow_unknown_commands: false,
+            script_warnings: Vec::new(),
         }
     }
 
@@ -1315,6 +1335,18 @@ impl<'a> Vm<'a> {
     /// Consume a script request to stop fast-forwarding dialogue.
     pub fn take_stop_skip_request(&mut self) -> bool {
         std::mem::take(&mut self.stop_skip_pending)
+    }
+
+    /// Continue past unknown script commands and queue a warning for each one.
+    /// Library callers use strict command validation by default.
+    pub fn set_allow_unknown_commands(&mut self, allow: bool) {
+        self.allow_unknown_commands = allow;
+    }
+
+    /// Consume the queued warnings. Once the queue is full, one final warning
+    /// reports that additional warnings were omitted until the next call.
+    pub fn take_script_warnings(&mut self) -> Vec<VmError> {
+        std::mem::take(&mut self.script_warnings)
     }
 
     pub fn take_audio(&mut self) -> Vec<AudioEvent> {
@@ -2640,13 +2672,27 @@ impl<'a> Vm<'a> {
         if name == "for" {
             return self.start_loop(raw);
         }
-        let args = if name == "puttext" && raw.starts_with('`') {
-            vec![raw]
-        } else {
-            arguments(raw)?
+        let parse_arguments = || {
+            if name == "puttext" && raw.starts_with('`') {
+                Ok(vec![raw])
+            } else {
+                arguments(raw)
+            }
         };
-        match name {
-            "english" | "labellog" => count(&args, 0, 0)?,
+        dispatch_commands!(name, args = parse_arguments(), {
+            if !self.allow_unknown_commands {
+                return Err(format!("unsupported command {name:?}"));
+            }
+            let message = match self.script_warnings.len() {
+                ..MAX_SCRIPT_WARNINGS => format!("unsupported command {name:?}"),
+                MAX_SCRIPT_WARNINGS => "additional script warnings omitted".into(),
+                _ => return Ok(()),
+            };
+            self.script_warnings.push(VmError { line, message });
+        };
+            "english" | "labellog" => {
+                count(&args, 0, 0)?;
+            }
             // The portable ONScripter release ignores these Windows plug-in declarations.
             "spi" => {}
             "filelog" => {
@@ -2805,11 +2851,21 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.right_menu_enabled = false;
             }
-            "csvopen" => self.csv_open(&args)?,
-            "csvread" => self.csv_read(&args)?,
-            "csvwrite" => self.csv_write(&args)?,
-            "csveof" => self.csv_eof(&args)?,
-            "csvclose" => self.csv_close(&args)?,
+            "csvopen" => {
+                self.csv_open(&args)?;
+            }
+            "csvread" => {
+                self.csv_read(&args)?;
+            }
+            "csvwrite" => {
+                self.csv_write(&args)?;
+            }
+            "csveof" => {
+                self.csv_eof(&args)?;
+            }
+            "csvclose" => {
+                self.csv_close(&args)?;
+            }
             "checkkey" => {
                 count(&args, 2, 2)?;
                 let destination = self.number_target(args[0])?;
@@ -2848,7 +2904,9 @@ impl<'a> Vm<'a> {
                 self.scene.dialogue_font =
                     Some(self.string_expr(args[0])?).filter(|name| !name.is_empty());
             }
-            "spfont" => self.set_sprite_font(&args)?,
+            "spfont" => {
+                self.set_sprite_font(&args)?;
+            }
             "shadedistance" => {
                 count(&args, 2, 2)?;
                 self.scene.text_shadow_offset =
@@ -3053,7 +3111,9 @@ impl<'a> Vm<'a> {
                 }
                 self.subroutines.insert(name.to_ascii_lowercase());
             }
-            "getparam" | "getparam2" => self.get_parameters(&args, name == "getparam2")?,
+            "getparam" | "getparam2" => {
+                self.get_parameters(&args, name == "getparam2")?;
+            }
             "reset" => {
                 count(&args, 0, 0)?;
                 self.reset()?;
@@ -3375,7 +3435,9 @@ impl<'a> Vm<'a> {
                 count(&args, 2, 2)?;
                 self.click_sounds = [self.string_expr(args[0])?, self.string_expr(args[1])?];
             }
-            "trap" | "lr_trap" | "r_trap" => self.configure_click_trap(name, &args)?,
+            "trap" | "lr_trap" | "r_trap" => {
+                self.configure_click_trap(name, &args)?;
+            }
             "lrclick" => {
                 count(&args, 0, 0)?;
                 self.stop_skip_pending = true;
@@ -3493,7 +3555,9 @@ impl<'a> Vm<'a> {
                     mode,
                 });
             }
-            "csel" => self.begin_custom_choice(&args)?,
+            "csel" => {
+                self.begin_custom_choice(&args)?;
+            }
             "nextcsel" => {
                 count(&args, 1, 1)?;
                 let destination = self.number_target(args[0])?;
@@ -4161,7 +4225,9 @@ impl<'a> Vm<'a> {
                     }
                 }
             }
-            "strsp" | "strsph" => self.add_multiline_text_sprite(&args, name == "strsp")?,
+            "strsp" | "strsph" => {
+                self.add_multiline_text_sprite(&args, name == "strsp")?;
+            }
             "lsp" | "lsph" | "lsp2" | "lsph2" => {
                 let extended = name.ends_with('2');
                 let required = if extended { 7 } else { 4 };
@@ -4482,8 +4548,7 @@ impl<'a> Vm<'a> {
                     channel: self.sprite_slot(args[0])?,
                 });
             }
-            _ => return Err(format!("unsupported command {name:?}")),
-        }
+        );
         Ok(())
     }
 

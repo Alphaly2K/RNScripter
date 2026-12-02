@@ -21,6 +21,38 @@ end
 }
 
 #[test]
+fn compatibility_skips_unknown_statements_and_validates_known_commands() {
+    let program = Program::parse(
+        "*start\nunknown first,,last:mov %0,5\nif %0=5 another_unknown remainder\nclick\nwait ,1\nend\n",
+    )
+    .unwrap();
+    let mut strict = Vm::new(&program);
+    let fault = strict.run(0, None, 100).unwrap_err();
+    assert_eq!(fault.line, 2);
+    assert_eq!(fault.message, "unsupported command \"unknown\"");
+    assert_eq!(strict.number(0), 0);
+
+    let mut compatible = Vm::new(&program);
+    compatible.set_allow_unknown_commands(true);
+    assert_eq!(compatible.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(compatible.number(0), 5);
+    let warnings = compatible.take_script_warnings();
+    assert_eq!(warnings.len(), 2);
+    assert_eq!(warnings[0].line, 2);
+    assert_eq!(warnings[0].message, "unsupported command \"unknown\"");
+    assert_eq!(warnings[1].line, 3);
+    assert_eq!(
+        warnings[1].message,
+        "unsupported command \"another_unknown\""
+    );
+    assert!(compatible.take_script_warnings().is_empty());
+
+    let fault = compatible.run(1, Some(Input::Advance), 100).unwrap_err();
+    assert_eq!(fault.line, 5);
+    assert_eq!(fault.message, "missing argument");
+}
+
+#[test]
 fn crossing_matches_both_reference_routes() {
     let program = Program::parse(include_str!("../demos/crossing/0.txt")).unwrap();
     for (choice, background, dialogue) in [
