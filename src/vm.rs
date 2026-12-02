@@ -1051,6 +1051,7 @@ pub struct Vm<'a> {
 type Exec<T = ()> = Result<T, String>;
 
 const MAX_SCRIPT_WARNINGS: usize = 256;
+const SCRIPT_COMPATIBILITY_VERSION: i32 = 296;
 
 // Validate arguments after recognizing the command so unknown statements can be skipped.
 macro_rules! dispatch_commands {
@@ -2819,6 +2820,11 @@ impl<'a> Vm<'a> {
             "caption" => {
                 count(&args, 1, 1)?;
                 self.title = Some(self.string_expr(args[0])?);
+            }
+            "getversion" => {
+                count(&args, 1, 1)?;
+                let destination = self.number_target(args[0])?;
+                self.write_number(destination, SCRIPT_COMPATIBILITY_VERSION);
             }
             "versionstr" => {
                 count(&args, 2, 2)?;

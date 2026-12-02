@@ -82,5 +82,6 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - Numeric expressions accept infix `mod` at the same precedence as multiplication and division. Script checks cover assignments and conditional branches.
 - `if` and `notif` accept `|` or `||` for alternatives. `notif` negates each comparison before combining the results, and conjunctions stop at the first failed comparison. The terminal host ran a script that exercised both behaviors.
 - The official DLL effect demo completes with a timed crossfade. Inline and tagged effect 99 use the same fallback.
+- `getversion` reports script compatibility level `296`, matching the ONScripter Yuri reference. A regression script verifies that a startup version check reaches the title.
 - Verify MIDI playback on additional platforms.
 - Verify desktop builds and input on Linux and Windows.

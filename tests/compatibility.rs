@@ -1344,6 +1344,26 @@ end
 }
 
 #[test]
+fn getversion_allows_scripts_to_pass_the_reference_version_check() {
+    let program = Program::parse(
+        r#"*start
+getversion %0
+if %0<296 goto *unsupported
+`Title@
+end
+*unsupported
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    vm.set_allow_unknown_commands(true);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().visible_text(), "Title");
+    assert_eq!(vm.number(0), 296);
+}
+
+#[test]
 fn infix_mod_works_in_assignments_and_conditions() {
     let program = Program::parse(
         r#"*start
