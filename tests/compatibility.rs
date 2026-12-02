@@ -1867,3 +1867,22 @@ end
     );
     assert!(vm.scene().text.ends_with("後\n"));
 }
+
+#[test]
+fn extended_header_sets_the_stage_and_pointer_bounds() {
+    let program = Program::parse(
+        "\u{feff};$v2000G1000s1280,720L10000\n*start\nmovemousecursor 1200,680\nend\n",
+    )
+    .unwrap();
+    assert_eq!(program.screen_size(), (1280, 720));
+    let mut vm = Vm::new(&program);
+    assert_eq!(
+        vm.run(0, None, 100).unwrap(),
+        Yield::MovePointer([1200, 680])
+    );
+
+    for header in [";$S0,720", ";$S1280,4097"] {
+        let invalid = Program::parse(&format!("{header}\n*start\nend\n")).unwrap();
+        assert_eq!(invalid.screen_size(), (640, 480));
+    }
+}

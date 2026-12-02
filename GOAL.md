@@ -68,6 +68,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `jumpf` continues after the next `~` marker. `jumpb` returns to the last marker reached in normal execution, including after loading a save.
 - `gosub` passes arguments to `getparam` and `getparam2`. Pending arguments survive a save before the callee reads them.
 - `return` with an optional string jumps when the string contains a label. An empty string resumes the caller, including deferred dialogue after restoring a save.
+- The `S` field of the extended `;$` script header sets the stage size and pointer bounds. The stage accepts dimensions from 1 through 4096. An invalid size uses the 640×480 default.
 - `labelexist` checks whether a label is defined in the assembled script. The numbered script fixture exercises both branches with and without an optional part.
 - `tablegoto` branches to a label by zero-based index and continues execution when the index is outside the table.
 - `isskip` reports normal play, fast-forward, or auto mode as `0`, `1`, or `2`.

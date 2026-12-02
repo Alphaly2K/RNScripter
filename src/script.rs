@@ -202,7 +202,8 @@ impl Program {
             Some(header) if header.starts_with(";mode800") => (800, 600),
             Some(header) if header.starts_with(";mode400") => (400, 300),
             Some(header) if header.starts_with(";mode320") => (320, 240),
-            _ => (640, 480),
+            Some(header) => extended_stage_size(header).unwrap_or((640, 480)),
+            None => (640, 480),
         };
         let global_start = source
             .lines()
@@ -657,6 +658,17 @@ fn command_field(line: usize, raw: &str) -> Result<(&str, &str), ScriptError> {
         return Err(at(line, "unterminated quoted string"));
     }
     Ok((raw.trim(), ""))
+}
+
+fn extended_stage_size(header: &str) -> Option<(u32, u32)> {
+    let settings = header.strip_prefix(";$")?.split(';').next()?;
+    let (_, size) = settings.split_once('s')?;
+    let (width, height) = size.split_once(',')?;
+    let digits = height.bytes().take_while(u8::is_ascii_digit).count();
+    let width = width.parse::<u32>().ok()?;
+    let height = height[..digits].parse::<u32>().ok()?;
+    let valid = 1..=4096;
+    (valid.contains(&width) && valid.contains(&height)).then_some((width, height))
 }
 
 fn at(line: usize, message: impl Into<String>) -> ScriptError {
