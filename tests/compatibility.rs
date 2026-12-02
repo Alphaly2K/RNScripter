@@ -698,6 +698,49 @@ end
 }
 
 #[test]
+fn dialogue_waits_for_the_automatic_window_effect_before_revealing() {
+    let program = Program::parse(
+        r#"*define
+windoweffect 10,1000
+linepage
+pretextgosub *before_text
+game
+*start
+setwindow 10,20,20,3,16,16,0,0,0,0,0,#888888,0,0,319,239
+bg white,1
+[speed]!s0
+[dialogue]甲乙@
+end
+*before_text
+inc %0
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(
+        vm.run(10, None, 100).unwrap(),
+        Yield::Timer { until_ms: 1010 }
+    );
+    assert!(vm.scene().text_window_visible);
+    assert_eq!(vm.scene().visible_text(), "");
+    assert_eq!(vm.number(0), 1);
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state_at(500).unwrap(), 900)
+        .unwrap();
+    assert_eq!(
+        restored.run(1409, None, 100).unwrap(),
+        Yield::Timer { until_ms: 1410 }
+    );
+    assert_eq!(restored.scene().visible_text(), "");
+    assert_eq!(restored.run(1410, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(restored.scene().visible_text(), "甲乙");
+    assert_eq!(restored.number(0), 2);
+}
+
+#[test]
 fn window_effect_and_quake_expose_distinct_host_state() {
     let program = Program::parse(
         r#"*define

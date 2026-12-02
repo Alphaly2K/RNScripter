@@ -120,6 +120,22 @@ pub(super) struct DeferredClickText {
 }
 
 impl DeferredClickText {
+    pub(super) fn after_pretext(address: usize, text: &str, literal: bool) -> Self {
+        let (expanded, raw) = if literal {
+            (text.to_owned(), String::new())
+        } else {
+            (String::new(), text.to_owned())
+        };
+        Self {
+            address,
+            expanded,
+            raw,
+            linepage_wait: None,
+            line_break: false,
+            puttext: false,
+        }
+    }
+
     pub(super) fn puttext(address: usize, text: String) -> Self {
         Self {
             address,

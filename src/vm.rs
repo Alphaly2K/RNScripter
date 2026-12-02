@@ -1569,21 +1569,26 @@ impl<'a> Vm<'a> {
                     .prepare_dialogue_line(*starts_line, now_ms)
                     .and_then(|()| {
                         let depth = self.calls.len();
+                        let tag = if *starts_line && self.pretext_hook.is_some() {
+                            dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
+                        } else {
+                            None
+                        };
+                        let body = tag.map_or(text.as_str(), |(_, tail)| tail);
                         if self
                             .deferred_click_text
                             .get(&depth)
                             .is_some_and(|deferred| deferred.address == self.pc - 1)
                         {
                             let deferred = self.deferred_click_text.remove(&depth);
-                            self.show_text(text, *wait, *literal, deferred, now_ms)
+                            self.show_text(body, *wait, *literal, deferred, now_ms)
                         } else if let Some(target) = self.pretext_hook
                             && *starts_line
                             && !self.dialogue_continued
                             && self.pretext_depth.is_none()
                             && (!self.dialogue_log.pagetag || self.dialogue_log.tag.is_none())
                         {
-                            let tag = dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
-                                .map_or("", |(tag, _)| tag);
+                            let tag = tag.map_or("", |(name, _)| name);
                             self.dialogue_log.tag = Some(tag.to_owned());
                             self.calls.push(self.pc);
                             self.pretext_depth = Some(self.calls.len());
@@ -1591,13 +1596,7 @@ impl<'a> Vm<'a> {
                             self.saving_allowed = false;
                             Ok(())
                         } else {
-                            let text = if *starts_line && self.pretext_hook.is_some() {
-                                dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
-                                    .map_or(text.as_str(), |(_, tail)| tail)
-                            } else {
-                                text
-                            };
-                            self.show_text(text, *wait, *literal, None, now_ms)
+                            self.show_text(body, *wait, *literal, None, now_ms)
                         }
                     }),
             };
@@ -1776,7 +1775,13 @@ impl<'a> Vm<'a> {
         deferred: Option<DeferredClickText>,
         now_ms: u64,
     ) -> Exec {
-        self.scene.text_window_visible = true;
+        if self.set_text_window_visible(true, now_ms) {
+            self.pc -= 1;
+            if let Some(deferred) = deferred {
+                self.deferred_click_text.insert(self.calls.len(), deferred);
+            }
+            return Ok(());
+        }
         if deferred.as_ref().is_some_and(|text| text.line_break) {
             self.finish_text(TextWait::None, now_ms);
             return Ok(());
@@ -3420,7 +3425,15 @@ impl<'a> Vm<'a> {
                     };
                     let text = dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
                         .map_or(text.as_str(), |(_, tail)| tail);
-                    self.show_text(text, *wait, *literal, None, now_ms)?;
+                    if self.set_text_window_visible(true, now_ms) {
+                        self.pc = saved - 1;
+                        self.deferred_click_text.insert(
+                            self.calls.len(),
+                            DeferredClickText::after_pretext(self.pc, text, *literal),
+                        );
+                    } else {
+                        self.show_text(text, *wait, *literal, None, now_ms)?;
+                    }
                 }
             }
             "next" => {
@@ -4274,12 +4287,7 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 let visible = name == "texton";
                 self.set_window_chip_visible(visible);
-                if self.scene.text_window_visible != visible {
-                    self.scene.text_window_visible = visible;
-                    if let Some(effect) = self.scene.window_effect.clone() {
-                        self.begin_effect(effect, now_ms);
-                    }
-                }
+                self.set_text_window_visible(visible, now_ms);
             }
             "textshow" | "texthide" => {
                 count(&args, 0, 0)?;
@@ -5377,6 +5385,19 @@ impl<'a> Vm<'a> {
             },
         );
         Ok(())
+    }
+
+    fn set_text_window_visible(&mut self, visible: bool, now_ms: u64) -> bool {
+        if self.scene.text_window_visible == visible {
+            return false;
+        }
+        self.scene.text_window_visible = visible;
+        if let Some(effect) = self.scene.window_effect.clone() {
+            self.begin_effect(effect, now_ms);
+            self.scene.effect.is_some()
+        } else {
+            false
+        }
     }
 
     fn set_window_chip_visible(&mut self, visible: bool) {
