@@ -1393,10 +1393,34 @@ impl Vm<'_> {
         Ok(())
     }
 
-    /// Load a game slot and run its `loadgosub` callback before resuming play.
+    /// Load a game slot, exit auto mode, and run its `loadgosub` callback before resuming play.
     /// A save made inside the callback continues the existing invocation.
     pub fn load_game_at(&mut self, data: &[u8], now_ms: u64) -> Result<(), SaveError> {
         self.restore_state(data, now_ms)?;
+        if self.auto_mode {
+            self.set_auto_mode(false, now_ms);
+            // Older slots made inside a load hook can also hold an auto-mode deadline.
+            let autoclick = self.autoclick_ms.map(u64::from);
+            if let Some(continuation) = &mut self.load_return {
+                match &mut continuation.pause {
+                    Some(SavedPause::Advance {
+                        dialogue: true,
+                        remaining_ms,
+                        ..
+                    }) => *remaining_ms = autoclick,
+                    Some(SavedPause::Button {
+                        text_wait: true,
+                        remaining_ms,
+                        timeout_advances_text,
+                        ..
+                    }) if *timeout_advances_text => {
+                        *remaining_ms = autoclick;
+                        *timeout_advances_text = autoclick.is_some();
+                    }
+                    _ => {}
+                }
+            }
+        }
         if let Some(target) = self.load_hook
             && self.load_return.is_none()
         {

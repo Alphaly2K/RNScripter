@@ -1826,6 +1826,39 @@ return
 }
 
 #[test]
+fn loading_a_game_slot_exits_auto_mode_before_the_load_hook() {
+    let program = Program::parse(
+        r#"*define
+loadgosub *loaded
+game
+*start
+automode_time 30
+mov %1,-1
+menu_automode
+`Wait for input@
+isskip %0
+end
+*loaded
+isskip %1
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.input_wait_deadline(), Some(30));
+    let slot = vm.save_game_at(10).unwrap();
+
+    vm.load_game_at(&slot, 100).unwrap();
+    assert_eq!(vm.run(100, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.number(1), 0);
+    assert_eq!(vm.input_wait_deadline(), None);
+    assert_eq!(vm.run(200, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.run(200, Some(Input::Advance), 100).unwrap(), Yield::End);
+    assert_eq!(vm.number(0), 0);
+}
+
+#[test]
 fn loading_during_dialogue_reveal_preserves_the_click_after_the_hook() {
     let program = Program::parse(
         r#"*define
