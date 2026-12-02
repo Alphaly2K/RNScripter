@@ -18,6 +18,7 @@ pub enum MenuConfirmation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuAction {
     System(SystemRequest),
+    ScriptEntry(usize),
     SlotPage { saving: bool, page: usize },
     EmptySlot,
     History(usize),
@@ -79,14 +80,32 @@ impl MenuModal {
                 .map(|(label, request)| (label.into(), MenuAction::System(request))),
             "Resume",
         );
-        for (index, label) in menu.labels.iter_mut().enumerate() {
+        menu.strip_caption_markers();
+        menu
+    }
+
+    /// Show supported entries from one level of a script menu. Identifiers refer to the original entries.
+    pub fn script_entries<'a>(
+        rows: impl IntoIterator<Item = (usize, &'a str)>,
+        root: bool,
+    ) -> Self {
+        let mut menu = Self::new(
+            rows.into_iter()
+                .map(|(index, label)| (label.to_owned(), MenuAction::ScriptEntry(index))),
+            if root { "Resume" } else { "Back" },
+        );
+        menu.strip_caption_markers();
+        menu
+    }
+
+    fn strip_caption_markers(&mut self) {
+        for (index, label) in self.labels.iter_mut().enumerate() {
             let display = strip_display_marker(label);
             if display.len() != label.len() {
                 let source = std::mem::replace(label, display.to_owned());
-                menu.source_labels.insert(index, source);
+                self.source_labels.insert(index, source);
             }
         }
-        menu
     }
 
     /// Show a zero-based page of one-based slots, using the Host's slot inventory.

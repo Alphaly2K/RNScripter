@@ -57,12 +57,20 @@ impl Menu {
     }
 
     fn from_modal(modal: MenuModal) -> Self {
-        Self {
-            labels: modal.labels().to_vec(),
-            actions: (0..modal.labels().len())
-                .filter_map(|index| modal.action(index))
-                .map(|action| match action {
+        Self::from_modal_entries(modal, &[])
+    }
+
+    fn from_modal_entries(modal: MenuModal, entries: &[MenuBarEntry]) -> Self {
+        let (labels, actions) = modal
+            .labels()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, label)| {
+                let action = match modal.action(index)? {
                     MenuAction::System(request) => Action::System(request),
+                    MenuAction::ScriptEntry(index) => {
+                        bar_action(&entries.get(index)?.action, index)?
+                    }
                     MenuAction::SlotPage { saving, page } => Action::SlotPage { saving, page },
                     MenuAction::EmptySlot => Action::EmptySlot,
                     MenuAction::History(index) => Action::History(index),
@@ -70,8 +78,13 @@ impl Menu {
                     MenuAction::Confirmed(action) => Action::Confirmed(action),
                     MenuAction::Answer(answer) => Action::Answer(answer),
                     MenuAction::Back => Action::Back,
-                })
-                .collect(),
+                };
+                Some((label.clone(), action))
+            })
+            .unzip();
+        Self {
+            labels,
+            actions,
             selected: modal.selected(),
             body: modal.body().or_else(|| modal.title()).map(str::to_owned),
             bar_path: None,
@@ -90,10 +103,13 @@ impl Menu {
             };
             entries = children;
         }
-        let items = entries.iter().enumerate().filter_map(|(index, entry)| {
-            Some((entry.caption.clone(), bar_action(&entry.action, index)?))
-        });
-        let mut menu = Self::new(items, if path.is_empty() { "Resume" } else { "Back" });
+        let rows = entries
+            .iter()
+            .enumerate()
+            .filter(|(index, entry)| bar_action(&entry.action, *index).is_some())
+            .map(|(index, entry)| (index, entry.caption.as_str()));
+        let modal = MenuModal::script_entries(rows, path.is_empty());
+        let mut menu = Self::from_modal_entries(modal, entries);
         menu.bar_path = Some(path);
         Some(menu)
     }
