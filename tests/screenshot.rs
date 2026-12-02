@@ -3,7 +3,12 @@
 use rnscripter::{Input, Program, Vm, Yield};
 
 #[cfg(all(feature = "desktop-io", feature = "image-decoding"))]
-use std::{fs, path::PathBuf, time::SystemTime};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::SystemTime,
+};
 
 #[cfg(all(feature = "desktop-io", feature = "image-decoding"))]
 struct GameDir(PathBuf);
@@ -11,12 +16,16 @@ struct GameDir(PathBuf);
 #[cfg(all(feature = "desktop-io", feature = "image-decoding"))]
 impl GameDir {
     fn new() -> Self {
+        static NEXT_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
         let nonce = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path =
-            std::env::temp_dir().join(format!("rnscripter-shot-{}-{nonce}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "rnscripter-shot-{}-{nonce}-{sequence}",
+            std::process::id()
+        ));
         fs::create_dir(&path).unwrap();
         Self(path)
     }
