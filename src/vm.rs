@@ -21,8 +21,8 @@ use buttons::{ButtonKeys, ButtonPose, ButtonPoses, SpriteControl};
 use click_text::{ClickText, DeferredClickText};
 use click_trap::ClickTrap;
 use csv::CsvFile;
-use custom_choices::CustomChoice;
 pub use custom_choices::TextChoiceButton;
+use custom_choices::{CustomChoice, choice_caption};
 use dialogue_log::DialogueLog;
 
 pub use menu_bar::{
@@ -1601,12 +1601,18 @@ impl<'a> Vm<'a> {
         })
     }
 
-    fn translate_options(&self, options: &[String]) -> Option<Vec<String>> {
-        let translator = self.translator.as_ref()?;
+    fn present_options(&self, options: &[String]) -> Option<Vec<String>> {
+        let translator = self.translator.as_ref();
+        if translator.is_none() && !options.iter().any(|source| source.starts_with('`')) {
+            return None;
+        }
         Some(
             options
                 .iter()
-                .map(|source| translate(Some(translator), source).unwrap_or_else(|| source.clone()))
+                .map(|source| {
+                    translate(translator, source)
+                        .unwrap_or_else(|| choice_caption(source).to_owned())
+                })
                 .collect(),
         )
     }
@@ -1621,12 +1627,12 @@ impl<'a> Vm<'a> {
         self.dialogue_log
             .refresh_translations(self.translator.as_ref());
         if let Some(Pause::Choice { options, .. }) = &self.pause {
-            let translated = self.translate_options(options);
+            let presented = self.present_options(options);
             if let Some(Pause::Choice {
                 display_options, ..
             }) = &mut self.pause
             {
-                *display_options = translated;
+                *display_options = presented;
             }
         }
         for button in self
@@ -3545,7 +3551,7 @@ impl<'a> Vm<'a> {
                 if options.is_empty() {
                     return Err(format!("{name} has no visible choices"));
                 }
-                let display_options = self.translate_options(&options);
+                let display_options = self.present_options(&options);
                 self.choice_hover = Some(0);
                 self.play_choice_sound(ChoiceSound::Open);
                 self.pause = Some(Pause::Choice {

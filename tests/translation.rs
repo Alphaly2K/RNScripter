@@ -100,7 +100,7 @@ fn loading_a_translated_choice_uses_current_host_settings_and_the_original_targe
         r#"*start
 説明\
 getlog $0,1
-selnum %1,"戻る","","進む"
+selnum %1,"`戻る","","進む"
 end
 "#,
     )
@@ -108,7 +108,7 @@ end
     let mut vm = Vm::new(&program);
     vm.set_text_translator(|text| match text {
         "説明" => Some("Explanation".into()),
-        "戻る" => Some("Back".into()),
+        "`戻る" => Some("Back".into()),
         "進む" => Some("Continue".into()),
         _ => None,
     });

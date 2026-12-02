@@ -27,8 +27,14 @@ impl TextChoiceButton {
     }
 
     pub fn presentation_caption(&self) -> &str {
-        self.translation.as_deref().unwrap_or(&self.caption)
+        self.translation
+            .as_deref()
+            .unwrap_or_else(|| choice_caption(&self.caption))
     }
+}
+
+pub(super) fn choice_caption(source: &str) -> &str {
+    source.trim_start_matches('`')
 }
 
 #[derive(Clone, Serialize, Deserialize)]

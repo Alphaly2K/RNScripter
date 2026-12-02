@@ -295,8 +295,8 @@ fn custom_choices_keep_script_positions_and_targets_across_save() {
 setwindow 10,20,16,5,16,18,0,2,0,0,0,#ffffff,0,0,319,239
 `Select a route.
 selectvoice "","","confirm.wav"
-csel "First",*first,
-     "#ff0000 Second",*second
+csel "`First",*first,
+     "`#ff0000 Second",*second
 *customsel
 btndef clear
 getcselnum %2
@@ -322,7 +322,11 @@ end
     let mut vm = Vm::new(&program);
     assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
     assert_eq!(vm.number(2), 2);
-    assert_eq!(vm.string(3), "#ff0000 Second");
+    assert_eq!(vm.string(3), "`#ff0000 Second");
+    assert_eq!(
+        vm.scene().choice_buttons[&10].presentation_caption(),
+        "First"
+    );
     assert!(vm.scene().text_window_visible);
     assert_eq!(vm.scene().choice_buttons[&10].position, [10, 40]);
     assert_eq!(vm.scene().choice_buttons[&11].position, [10, 60]);
@@ -337,6 +341,10 @@ end
         .restore_state(&vm.save_state().unwrap(), 100)
         .unwrap();
     assert_eq!(restored.scene().choice_buttons, vm.scene().choice_buttons);
+    assert_eq!(
+        restored.scene().choice_buttons[&11].presentation_caption(),
+        "#ff0000 Second"
+    );
     assert_eq!(
         restored.scene().choice_buttons[&11].label_color(),
         [255, 0, 0]
