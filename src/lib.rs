@@ -25,7 +25,7 @@ pub use decode_image::{decode_image, decode_rule_mask};
 pub use image::{ImageSpec, ImageTransparency, TextImageSpec};
 pub use nsa::{Ns2Archive, NsaArchive, NsaError, SarArchive};
 pub use script::{Program, ScriptEncoding, ScriptError, ScriptFormat, TextWait};
-pub use script_bundle::{ScriptBundleError, read_script_bundle};
+pub use script_bundle::{ScriptBundleError, is_numbered_script_entry, read_script_bundle};
 pub use vm::{
     AudioBus, AudioEvent, Background, Bar, Button, ButtonKey, DialogueGlyph, DialogueLink, Effect,
     Input, LayerEffect, MAX_SCREENSHOT_DIMENSION, MenuBarAction, MenuBarEntry, MenuItem,

@@ -7,6 +7,8 @@ use sha2::{Digest, Sha256};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScriptFormat {
     Plain,
+    /// Plain script with an explicit UTF-8 encoding declaration in its filename.
+    Utf8,
     NscriptDat,
 }
 
@@ -121,7 +123,7 @@ fn invalid_encoding(encoding: ScriptEncoding) -> ScriptError {
 
 fn decode_script(bytes: &[u8], format: ScriptFormat) -> Cow<'_, [u8]> {
     match format {
-        ScriptFormat::Plain => Cow::Borrowed(bytes),
+        ScriptFormat::Plain | ScriptFormat::Utf8 => Cow::Borrowed(bytes),
         ScriptFormat::NscriptDat => Cow::Owned(bytes.iter().map(|byte| byte ^ 0x84).collect()),
     }
 }
@@ -138,6 +140,9 @@ impl Program {
     /// Detect UTF-8 and Shift-JIS, with a Latin-1 fallback for legacy single-byte dialogue.
     pub fn from_bytes_auto(bytes: &[u8], format: ScriptFormat) -> Result<Self, ScriptError> {
         let decoded = decode_script(bytes, format);
+        if format == ScriptFormat::Utf8 {
+            return Self::from_decoded_bytes(&decoded, ScriptEncoding::Utf8);
+        }
         if (format == ScriptFormat::Plain || !decoded.is_ascii())
             && let Some(text) = ScriptEncoding::Utf8.decode(&decoded)
         {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
-use rnscripter::{ScriptBundleError, ScriptFormat, read_script_bundle};
+use rnscripter::{Program, ScriptBundleError, ScriptFormat, Vm, Yield, read_script_bundle};
 
 #[test]
 fn numbered_scripts_keep_entry_and_part_precedence() {
@@ -53,4 +53,38 @@ fn bundle_only_reads_selected_names_and_preserves_reader_failures() {
         read_script_bundle(files, Some("custom.txt"), read),
         Err(ScriptBundleError::Read("cannot read selected file"))
     ));
+}
+
+#[test]
+fn utf8_entry_loads_only_its_own_numbered_script_family() {
+    let files = [
+        ("0.txt", "old entry"),
+        ("1.txt", "legacy part"),
+        ("0.UTF", "\u{feff}*start\nmov $0,\"雪\""),
+        ("0.utf.txt", "*start\nmov $0,\"rain\""),
+        ("01.UTF", "\u{feff}mov $1,\"étoile\"\nend\n"),
+        ("1.utf.txt", "mov $1,\"wind\"\nend\n"),
+    ];
+    let names = || files.iter().map(|(name, _)| *name);
+    let read = |name| {
+        files
+            .iter()
+            .find(|(file, _)| *file == name)
+            .map(|(_, data)| data.as_bytes().to_vec())
+            .ok_or("unexpected read")
+    };
+    for (entry, expected) in [
+        (None, ["雪", "étoile"]),
+        (Some("0.utf.txt"), ["rain", "wind"]),
+    ] {
+        let (format, bytes) = read_script_bundle(names(), entry, read).unwrap();
+        assert_eq!(format, ScriptFormat::Utf8);
+        let program = Program::from_bytes_auto(&bytes, format).unwrap();
+        let mut vm = Vm::new(&program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
+        assert_eq!([vm.string(0), vm.string(1)], expected);
+    }
+    let error = Program::from_bytes_auto(b"*start\nmov $0,\"\x82\xa0\"\nend", ScriptFormat::Utf8)
+        .unwrap_err();
+    assert_eq!(error.message, "script contains invalid Utf8 bytes");
 }

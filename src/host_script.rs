@@ -4,16 +4,14 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use rnscripter::{ScriptBundleError, ScriptFormat, read_script_bundle};
+use rnscripter::{ScriptBundleError, ScriptFormat, is_numbered_script_entry, read_script_bundle};
 
 pub fn read_script(path: &Path) -> io::Result<(ScriptFormat, Vec<u8>)> {
     let directory = path.is_dir();
     let name = path.file_name().and_then(|name| name.to_str());
     let root = if directory {
         path
-    } else if name.is_some_and(|name| {
-        name.eq_ignore_ascii_case("0.txt") || name.eq_ignore_ascii_case("00.txt")
-    }) {
+    } else if name.is_some_and(is_numbered_script_entry) {
         path.parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."))
