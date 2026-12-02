@@ -755,11 +755,14 @@ return
         vm.run(0, None, 100).unwrap(),
         Yield::Choice(&["First".into(), "Third".into()])
     );
+    // Older snapshots could keep auto mode enabled through a choice.
+    vm.set_auto_mode(true, 0);
 
     let mut restored = Vm::new(&program);
     restored
         .restore_state(&vm.save_state().unwrap(), 100)
         .unwrap();
+    assert!(!restored.auto_mode());
     assert_eq!(
         restored.run(100, Some(Input::Choose(1)), 100).unwrap(),
         Yield::Choice(&["Record".into()])

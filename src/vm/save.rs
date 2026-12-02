@@ -1281,7 +1281,8 @@ impl Vm<'_> {
         self.click_text = state.click_text;
         self.deferred_click_text = state.deferred_click_text;
         self.autoclick_ms = state.autoclick_ms;
-        self.auto_mode = state.auto_mode;
+        // Older saves could leave auto mode running during a built-in choice.
+        self.auto_mode = state.auto_mode && !matches!(state.pause, Some(SavedPause::Choice { .. }));
         self.auto_mode_menu = state.auto_mode_menu;
         self.read_tracking = state.read_tracking;
         self.skip_read_only = state.skip_read_only;

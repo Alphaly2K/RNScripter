@@ -1525,6 +1525,30 @@ end
 }
 
 #[test]
+fn standard_choices_stop_automatic_playback_before_the_player_chooses() {
+    for command in [
+        r#"select "Continue",*branch"#,
+        r#"selgosub "Continue",*branch"#,
+        r#"selnum %1,"Continue""#,
+    ] {
+        let program = Program::parse(&format!(
+            "*start\n{command}\nisskip %0\nend\n*branch\nisskip %0\nend\n"
+        ))
+        .unwrap();
+        for auto_mode in [true, false] {
+            let mut vm = Vm::new(&program);
+            vm.set_auto_mode(auto_mode, 0);
+            vm.set_fast_forwarding(!auto_mode);
+            assert!(matches!(vm.run(0, None, 100).unwrap(), Yield::Choice(_)));
+            assert!(!vm.auto_mode(), "{command}");
+            assert_eq!(vm.take_stop_skip_request(), !auto_mode, "{command}");
+            assert_eq!(vm.run(1, Some(Input::Choose(0)), 100).unwrap(), Yield::End);
+            assert_eq!(vm.number(0), 0, "{command}");
+        }
+    }
+}
+
+#[test]
 fn isskip_reports_live_playback_mode_with_auto_mode_taking_priority() {
     let program = Program::parse(
         r#"*start

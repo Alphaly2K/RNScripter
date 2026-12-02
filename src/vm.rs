@@ -3602,6 +3602,11 @@ impl<'a> Vm<'a> {
                 if options.is_empty() {
                     return Err(format!("{name} has no visible choices"));
                 }
+                self.set_auto_mode(false, now_ms);
+                if self.fast_forwarding {
+                    self.stop_skip_pending = true;
+                    self.fast_forwarding = false;
+                }
                 let display_options = self.present_options(&options);
                 self.choice_hover = Some(0);
                 self.play_choice_sound(ChoiceSound::Open);
