@@ -1684,6 +1684,7 @@ impl<'a> Vm<'a> {
         &mut self,
         args: &[&str],
         mut pieces: impl Iterator<Item = &'b str>,
+        parse_number: impl Fn(&Self, &str) -> i32,
     ) -> Exec {
         for arg in args {
             let piece = pieces.next().unwrap_or_default();
@@ -1692,7 +1693,7 @@ impl<'a> Vm<'a> {
                 self.strings.insert(slot, piece.to_owned());
             } else {
                 let destination = self.number_target(arg)?;
-                self.write_number(destination, decimal_prefix(piece));
+                self.write_number(destination, parse_number(self, piece));
             }
         }
         Ok(())
@@ -2994,7 +2995,10 @@ impl<'a> Vm<'a> {
                 };
                 let tag = dialogue_tag_prefix(text, self.dialogue_log.wide_tags)
                     .map_or("", |(tag, _)| tag);
-                self.assign_fields(&args, tag.split('/'))?;
+                self.assign_fields(&args, tag.split('/'), |vm, piece| {
+                    NumberParser::parse_atom(vm, piece.trim_start())
+                        .unwrap_or_else(|_| decimal_prefix(piece))
+                })?;
             }
             "pagetag" | "zenkakko" => {
                 count(&args, 0, 0)?;
@@ -3416,6 +3420,7 @@ impl<'a> Vm<'a> {
                 self.assign_fields(
                     &args[2..],
                     text.split(|character| Some(character) == separator),
+                    |_, piece| decimal_prefix(piece),
                 )?;
             }
             "sin" | "cos" | "tan" => {
@@ -5699,6 +5704,15 @@ impl<'a, 'b, 'c> NumberParser<'a, 'b, 'c> {
             return Err("array variable needs an index".into());
         }
         Ok((slot, indices))
+    }
+
+    fn parse_atom(vm: &'a Vm<'b>, input: &'c str) -> Exec<i32> {
+        Self {
+            vm,
+            input,
+            offset: 0,
+        }
+        .atom()
     }
 
     fn atom(&mut self) -> Exec<i32> {

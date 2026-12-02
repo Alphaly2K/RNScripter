@@ -244,9 +244,11 @@ fn pretext_hook_reads_tags_before_dialogue_and_resumes_after_save() {
     let program = Program::parse(
         r#"*define
 pretextgosub *before
+numalias routenum,17
  game
 *start
-[花子/voice@001.ogg/17]最初@続き@
+mov %3,9
+[花子/voice@001.ogg/24/RouteNum/%3]最初@続き@
 名前なし@
 end
 *before
@@ -256,7 +258,7 @@ end
 *metadata
  inc %0
  click
- gettag $0,$1,%1,$2
+ gettag $0,$1,%1,%4,%5,$2
  return
 "#,
     )
@@ -276,7 +278,10 @@ end
     assert_eq!(restored.number(0), 1);
     assert_eq!(restored.string(0), "花子");
     assert_eq!(restored.string(1), "voice@001.ogg");
-    assert_eq!(restored.number(1), 17);
+    assert_eq!(
+        [restored.number(1), restored.number(4), restored.number(5)],
+        [24, 17, 9]
+    );
     assert_eq!(restored.string(2), "");
 
     assert_eq!(
@@ -298,7 +303,10 @@ end
     assert_eq!(restored.scene().visible_text(), "最初続き\n名前なし");
     assert_eq!(restored.string(0), "");
     assert_eq!(restored.string(1), "");
-    assert_eq!(restored.number(1), 0);
+    assert_eq!(
+        [restored.number(1), restored.number(4), restored.number(5)],
+        [0, 0, 0]
+    );
 }
 
 #[test]
