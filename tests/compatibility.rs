@@ -602,6 +602,47 @@ end
 }
 
 #[test]
+fn windowchip_follows_text_window_transitions_after_restore() {
+    let program = Program::parse(
+        r#"*define
+windowchip 2
+windoweffect 10,8
+game
+*start
+lsph 2,"chip.bmp",0,0
+lsp 3,"unrelated.bmp",0,0
+texton
+click
+textoff
+print 1
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 8 });
+    assert!(vm.scene().text_window_visible);
+    assert!(vm.scene().sprites[&2].visible);
+    assert!(!vm.scene().sprites.contains_key(&3));
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 100)
+        .unwrap();
+    assert_eq!(restored.run(108, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(
+        restored.run(109, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 117 }
+    );
+    assert!(!restored.scene().text_window_visible);
+    assert!(!restored.scene().sprites[&2].visible);
+    assert_eq!(restored.run(117, None, 100).unwrap(), Yield::Advance);
+    assert!(!restored.scene().sprites[&2].visible);
+    assert!(restored.scene().sprites[&3].visible);
+}
+
+#[test]
 fn sprite_motion_preserves_separate_layers_and_pending_transforms_across_save() {
     let program = Program::parse(
         r#"*define

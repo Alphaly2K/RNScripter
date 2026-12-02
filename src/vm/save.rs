@@ -325,6 +325,8 @@ pub(super) struct Snapshot {
     keep_text_during_effects: bool,
     #[serde(default)]
     keep_text_during_buttons: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window_chip: Option<u16>,
     right_menu: Vec<MenuItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     menu_bar: Option<Vec<MenuBarEntry>>,
@@ -989,6 +991,7 @@ impl Vm<'_> {
             right_menu_enabled: self.right_menu_enabled,
             keep_text_during_effects: self.keep_text_during_effects,
             keep_text_during_buttons: self.keep_text_during_buttons,
+            window_chip: self.window_chip,
             right_menu: self.right_menu.clone(),
             menu_bar: self.menu_bar.clone(),
             menu_window_style: self.menu_window_style,
@@ -1343,6 +1346,7 @@ impl Vm<'_> {
         self.right_menu_enabled = state.right_menu_enabled;
         self.keep_text_during_effects = state.keep_text_during_effects;
         self.keep_text_during_buttons = state.keep_text_during_buttons;
+        self.window_chip = state.window_chip;
         self.right_menu = state.right_menu;
         self.menu_bar = state.menu_bar;
         self.menu_window_style = state.menu_window_style;

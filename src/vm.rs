@@ -1012,6 +1012,7 @@ pub struct Vm<'a> {
     right_menu_enabled: bool,
     keep_text_during_effects: bool,
     keep_text_during_buttons: bool,
+    window_chip: Option<u16>,
     right_menu: Vec<MenuItem>,
     menu_bar: Option<Vec<MenuBarEntry>>,
     menu_window_style: Option<MenuWindowStyle>,
@@ -1192,6 +1193,7 @@ impl<'a> Vm<'a> {
             right_menu_enabled: true,
             keep_text_during_effects: false,
             keep_text_during_buttons: false,
+            window_chip: None,
             right_menu: Vec::new(),
             menu_bar: None,
             menu_window_style: None,
@@ -4057,9 +4059,19 @@ impl<'a> Vm<'a> {
                 count(&args, 1, 3)?;
                 self.scene.window_effect = self.effect(&args)?;
             }
+            "windowchip" => {
+                count(&args, 1, 1)?;
+                let slot = self.number_expr(args[0])?;
+                self.window_chip = if slot < 0 {
+                    None
+                } else {
+                    Some(u16::try_from(slot).map_err(|_| "slot out of range")?)
+                };
+            }
             "texton" | "textoff" => {
                 count(&args, 0, 0)?;
                 let visible = name == "texton";
+                self.set_window_chip_visible(visible);
                 if self.scene.text_window_visible != visible {
                     self.scene.text_window_visible = visible;
                     if let Some(effect) = self.scene.window_effect.clone() {
@@ -5056,6 +5068,20 @@ impl<'a> Vm<'a> {
             },
         );
         Ok(())
+    }
+
+    fn set_window_chip_visible(&mut self, visible: bool) {
+        let Some(slot) = self.window_chip else { return };
+        if let Some(sprite) = self.staged_sprites.get_mut(&slot) {
+            sprite.visible = visible;
+            if visible {
+                self.scene.sprites.insert(slot, sprite.clone());
+                return;
+            }
+        }
+        if let Some(sprite) = self.scene.sprites.get_mut(&slot) {
+            sprite.visible = false;
+        }
     }
 
     fn parse_window_surface(&self, arg: &str) -> Exec<Background> {
