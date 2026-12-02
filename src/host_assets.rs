@@ -54,6 +54,7 @@ impl AssetRequest {
 pub struct Assets {
     root: PathBuf,
     archives: Vec<PackedArchive>,
+    script_nsa: RefCell<ScriptNsa>,
     default_sar: Option<Rc<SarArchive>>,
     script_sar: RefCell<ScriptSar>,
 }
@@ -61,6 +62,12 @@ pub struct Assets {
 enum PackedArchive {
     Nsa(NsaArchive<'static>),
     Ns2(Ns2Archive<'static>),
+}
+
+#[derive(Default)]
+struct ScriptNsa {
+    directory: String,
+    archives: Option<Vec<PackedArchive>>,
 }
 
 #[derive(Default)]
@@ -72,34 +79,50 @@ struct ScriptSar {
 impl Assets {
     pub fn open(root: &Path) -> HostResult<Self> {
         let root = root.canonicalize()?;
-        let mut archives = Vec::new();
-        for index in 0..100 {
-            let Some(path) = find_file(&root, &format!("{index:02}.ns2"))? else {
-                break;
-            };
-            archives.push(PackedArchive::Ns2(Ns2Archive::from_owned(fs::read(path)?)?));
-        }
-        if archives.is_empty() {
-            for index in 0..=9 {
-                let name = if index == 0 {
-                    "arc.nsa".to_owned()
-                } else {
-                    format!("arc{index}.nsa")
-                };
-                if let Some(path) = find_file(&root, &name)? {
-                    archives.push(PackedArchive::Nsa(NsaArchive::from_owned(fs::read(path)?)?));
-                }
-            }
-        }
+        let archives = read_packed_archives(&root)?;
         let default_sar = find_file(&root, "arc.sar")?
             .map(|path| read_sar(&path))
             .transpose()?;
         Ok(Self {
             root,
             archives,
+            script_nsa: RefCell::new(ScriptNsa::default()),
             default_sar,
             script_sar: RefCell::new(ScriptSar::default()),
         })
+    }
+
+    pub fn sync_archives(&self, nsa_directory: &str, sar_paths: &[String]) -> HostResult<bool> {
+        let nsa_changed = self.sync_nsa(nsa_directory)?;
+        let sar_changed = self.sync_sar(sar_paths)?;
+        Ok(nsa_changed || sar_changed)
+    }
+
+    fn sync_nsa(&self, directory: &str) -> HostResult<bool> {
+        let mut script = self.script_nsa.borrow_mut();
+        if script.directory == directory {
+            return Ok(false);
+        }
+        let normalized = directory.replace('\\', "/");
+        let relative = Path::new(&normalized);
+        if normalized.contains([':', '\0'])
+            || relative
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+        {
+            return Err("NSA directory must be inside the game directory".into());
+        }
+        let archives = if relative.components().all(|part| part == Component::CurDir) {
+            None
+        } else {
+            Some(match find_path(&self.root, relative)? {
+                Some(path) if path.is_dir() => read_packed_archives(&path)?,
+                _ => Vec::new(),
+            })
+        };
+        script.directory = directory.to_owned();
+        script.archives = archives;
+        Ok(true)
     }
 
     pub fn sync_sar(&self, paths: &[String]) -> HostResult<bool> {
@@ -218,7 +241,9 @@ impl Assets {
         let script = self.script_sar.borrow();
         let present = |bytes: Option<&[u8]>| bytes.is_some_and(|bytes| !bytes.is_empty());
         if script.paths.is_empty() {
-            Ok(self.archives.iter().any(|archive| match archive {
+            let active = self.script_nsa.borrow();
+            let archives = active.archives.as_deref().unwrap_or(&self.archives);
+            Ok(archives.iter().any(|archive| match archive {
                 PackedArchive::Nsa(archive) => archive.contains_nonempty(path),
                 PackedArchive::Ns2(archive) => present(archive.read(path)),
             }) || present(
@@ -240,14 +265,13 @@ impl Assets {
         }
         let script = self.script_sar.borrow();
         if script.paths.is_empty() {
-            for archive in &self.archives {
-                let bytes = match archive {
-                    PackedArchive::Nsa(archive) => archive.decode(path)?,
-                    PackedArchive::Ns2(archive) => archive.read(path).map(Cow::Borrowed),
-                };
-                if let Some(bytes) = bytes {
-                    return Ok(bytes);
+            let active = self.script_nsa.borrow();
+            if let Some(archives) = &active.archives {
+                if let Some(bytes) = read_packed(archives, path)? {
+                    return Ok(Cow::Owned(bytes.into_owned()));
                 }
+            } else if let Some(bytes) = read_packed(&self.archives, path)? {
+                return Ok(bytes);
             }
             if let Some(bytes) = self
                 .default_sar
@@ -265,6 +289,42 @@ impl Assets {
         }
         Err(format!("game asset {path:?} is missing").into())
     }
+}
+
+fn read_packed_archives(root: &Path) -> HostResult<Vec<PackedArchive>> {
+    let mut archives = Vec::new();
+    for index in 0..100 {
+        let Some(path) = find_file(root, &format!("{index:02}.ns2"))? else {
+            break;
+        };
+        archives.push(PackedArchive::Ns2(Ns2Archive::from_owned(fs::read(path)?)?));
+    }
+    if archives.is_empty() {
+        for index in 0..=9 {
+            let name = if index == 0 {
+                "arc.nsa".to_owned()
+            } else {
+                format!("arc{index}.nsa")
+            };
+            if let Some(path) = find_file(root, &name)? {
+                archives.push(PackedArchive::Nsa(NsaArchive::from_owned(fs::read(path)?)?));
+            }
+        }
+    }
+    Ok(archives)
+}
+
+fn read_packed<'a>(archives: &'a [PackedArchive], path: &str) -> HostResult<Option<Cow<'a, [u8]>>> {
+    for archive in archives {
+        let bytes = match archive {
+            PackedArchive::Nsa(archive) => archive.decode(path)?,
+            PackedArchive::Ns2(archive) => archive.read(path).map(Cow::Borrowed),
+        };
+        if bytes.is_some() {
+            return Ok(bytes);
+        }
+    }
+    Ok(None)
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {

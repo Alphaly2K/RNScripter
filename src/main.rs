@@ -114,7 +114,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     host_assets::AssetRequest::from_yield(request).expect("asset request");
                 let assets = assets.get_or_init(|| host_assets::Assets::open(root));
                 let assets = assets.as_ref().map_err(ToString::to_string)?;
-                assets.sync_sar(vm.sar_paths())?;
+                assets.sync_archives(vm.nsa_directory(), vm.sar_paths())?;
                 input = assets.complete(request, &mut vm)?;
                 continue;
             }

@@ -75,6 +75,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `prnum` displays three columns of digits above the bars. `prnumclear` clears the number display slots. Save slots retain both the visible numbers and changes staged for the next print.
 - `isdown` reports whether a press completed the last button wait as a click. Enter captured by `getenter` remains a key event, while Space enabled by `spclclk` acts as a click. Releases and timeouts clear the result. Save slots retain the result for scripts that resume before reading it.
 - `lookbackcolor` sets the text color in dialogue history. The default is yellow, and save slots retain a script override independently of the live dialogue color.
+- `nsadir` selects the directory for the next archive open. The Host loads NSA or NS2 parts from that directory inside the game folder. Save slots retain both the current selection and the directory for the next open.
 - `isskip` reports normal play, fast-forward, or auto mode as `0`, `1`, or `2`.
 - `trap`, `lr_trap`, and `r_trap` redirect one matching physical click during an eligible wait. `stop` defers the jump until `resume`. A trap belongs to the live session and is cleared by reset.
 - `cmp`, `if`, and `notif` compare strings in the script’s byte encoding. The branch checks cover Shift-JIS and UTF-8 ordering.

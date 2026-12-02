@@ -329,6 +329,10 @@ pub(super) struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     version_text: Option<String>,
     archive_enabled: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    nsa_directory: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    active_nsa_directory: String,
     #[serde(default)]
     file_log_enabled: bool,
     #[serde(default)]
@@ -1015,6 +1019,8 @@ impl Vm<'_> {
             title: self.title.clone(),
             version_text: self.version_text.clone(),
             archive_enabled: self.archive_enabled,
+            nsa_directory: self.nsa_directory.clone(),
+            active_nsa_directory: self.active_nsa_directory.clone(),
             file_log_enabled: self.file_log_enabled,
             image_transparency: self.image_transparency,
             pending_image_reads: self.pending_image_reads.clone(),
@@ -1376,6 +1382,8 @@ impl Vm<'_> {
         self.title = state.title;
         self.version_text = state.version_text;
         self.archive_enabled = state.archive_enabled;
+        self.nsa_directory = state.nsa_directory;
+        self.active_nsa_directory = state.active_nsa_directory;
         self.file_log_enabled = state.file_log_enabled;
         self.image_transparency = state.image_transparency;
         self.pending_image_reads = state.pending_image_reads;

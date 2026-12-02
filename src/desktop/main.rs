@@ -295,7 +295,7 @@ fn run() -> HostResult<()> {
                 }
             };
             log_script_warnings(&mut vm);
-            if assets.sync_sar(vm.sar_paths())? {
+            if assets.sync_archives(vm.nsa_directory(), vm.sar_paths())? {
                 draw.clear_asset_cache();
             }
             if let Some(request) = asset_request {

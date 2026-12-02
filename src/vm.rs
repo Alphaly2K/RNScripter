@@ -1028,6 +1028,8 @@ pub struct Vm<'a> {
     title: Option<String>,
     version_text: Option<String>,
     archive_enabled: bool,
+    nsa_directory: String,
+    active_nsa_directory: String,
     sar_paths: Vec<String>,
     globals_enabled: bool,
     visited_labels: BTreeSet<String>,
@@ -1215,6 +1217,8 @@ impl<'a> Vm<'a> {
             title: None,
             version_text: None,
             archive_enabled: false,
+            nsa_directory: String::new(),
+            active_nsa_directory: String::new(),
             sar_paths: Vec::new(),
             globals_enabled: false,
             visited_labels: BTreeSet::new(),
@@ -1312,6 +1316,11 @@ impl<'a> Vm<'a> {
     /// Script-defined About text, with a newline between the two lines.
     pub fn version_text(&self) -> Option<&str> {
         self.version_text.as_deref()
+    }
+
+    /// Directory for the active NSA or NS2 archives, relative to the game root.
+    pub fn nsa_directory(&self) -> &str {
+        &self.active_nsa_directory
     }
 
     pub fn archive_enabled(&self) -> bool {
@@ -2893,9 +2902,14 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.pc = self.label("*start")?;
             }
+            "nsadir" => {
+                count(&args, 1, 1)?;
+                self.nsa_directory = self.string_expr(args[0])?;
+            }
             "nsa" | "ns2" | "ns3" => {
                 count(&args, 0, 0)?;
                 self.archive_enabled = true;
+                self.active_nsa_directory.clone_from(&self.nsa_directory);
                 self.sar_paths.clear();
             }
             "arc" => {
