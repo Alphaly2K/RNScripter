@@ -1183,6 +1183,63 @@ end
 }
 
 #[test]
+fn scene_filters_publish_with_graphics_and_restore_pending_changes() {
+    use rnscripter::{NegativeFilter, SceneFilter, host_effects::filter_rgb};
+
+    let program = Program::parse(
+        r#"*start
+monocro #996633
+nega 1
+print 0
+click
+print 1
+monocro off
+nega 2
+click
+print 1
+click
+nega 0
+print 1
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert!(vm.scene().filter.is_identity());
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 0)
+        .unwrap();
+    assert_eq!(
+        restored.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(
+        restored.scene().filter,
+        SceneFilter {
+            monochrome: Some([153, 102, 51]),
+            negative: NegativeFilter::BeforeMonochrome,
+        }
+    );
+    assert_eq!(
+        filter_rgb(restored.scene().filter, [255, 0, 0]),
+        [101, 67, 33]
+    );
+    vm.restore_state(&restored.save_state().unwrap(), 0)
+        .unwrap();
+    assert_eq!(vm.scene().filter, restored.scene().filter);
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().filter.monochrome, None);
+    assert_eq!(vm.scene().filter.negative, NegativeFilter::AfterMonochrome);
+    assert_eq!(vm.run(2, Some(Input::Advance), 100).unwrap(), Yield::End);
+    assert!(vm.scene().filter.is_identity());
+}
+
+#[test]
 fn dialogue_colors_style_glyphs_and_survive_restore_and_page_breaks() {
     let program = Program::parse(
         r#"*start

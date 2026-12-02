@@ -251,6 +251,8 @@ pub(super) struct Snapshot {
     string_aliases: BTreeMap<String, String>,
     scene: Scene,
     staged_background: Background,
+    #[serde(default, skip_serializing_if = "SceneFilter::is_identity")]
+    staged_filter: SceneFilter,
     staged_sprites: BTreeMap<u16, Sprite>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     staged_extended_sprites: BTreeMap<u16, Sprite>,
@@ -917,6 +919,7 @@ impl Vm<'_> {
             string_aliases: self.string_aliases.clone(),
             scene: self.scene.clone(),
             staged_background: self.staged_background.clone(),
+            staged_filter: self.staged_filter,
             staged_sprites: self.staged_sprites.clone(),
             staged_extended_sprites: self.staged_extended_sprites.clone(),
             staged_bars: self.staged_bars.clone(),
@@ -1268,6 +1271,7 @@ impl Vm<'_> {
         self.string_aliases = state.string_aliases;
         self.scene = state.scene;
         self.staged_background = state.staged_background;
+        self.staged_filter = state.staged_filter;
         self.staged_sprites = state.staged_sprites;
         self.staged_extended_sprites = state.staged_extended_sprites;
         self.staged_bars = state.staged_bars;

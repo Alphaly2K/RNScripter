@@ -212,10 +212,37 @@ const fn default_standing_order() -> [Option<StandingPosition>; 3] {
     ]
 }
 
+/// Scene-wide color operations in presentation order. With `windowback`, apply
+/// them after standing portraits. Otherwise, apply them after extended sprites.
+/// Draw the dialogue window and bars without this filter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SceneFilter {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monochrome: Option<[u8; 3]>,
+    #[serde(default)]
+    pub negative: NegativeFilter,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NegativeFilter {
+    #[default]
+    Off,
+    BeforeMonochrome,
+    AfterMonochrome,
+}
+
+impl SceneFilter {
+    pub fn is_identity(&self) -> bool {
+        self.monochrome.is_none() && self.negative == NegativeFilter::Off
+    }
+}
+
 /// The published frame in script coordinates. Paint sprites from largest slot to smallest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scene {
     pub background: Background,
+    #[serde(default, skip_serializing_if = "SceneFilter::is_identity")]
+    pub filter: SceneFilter,
     pub sprites: BTreeMap<u16, Sprite>,
     /// Separate extended sprite slots, drawn above the ordinary sprites.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -370,6 +397,7 @@ impl Default for Scene {
     fn default() -> Self {
         Self {
             background: Background::Color([0, 0, 0]),
+            filter: SceneFilter::default(),
             sprites: BTreeMap::new(),
             extended_sprites: BTreeMap::new(),
             bars: BTreeMap::new(),
@@ -857,6 +885,7 @@ pub struct Vm<'a> {
     string_aliases: BTreeMap<String, String>,
     scene: Scene,
     staged_background: Background,
+    staged_filter: SceneFilter,
     staged_sprites: BTreeMap<u16, Sprite>,
     staged_extended_sprites: BTreeMap<u16, Sprite>,
     staged_bars: BTreeMap<u16, Bar>,
@@ -1016,6 +1045,7 @@ impl<'a> Vm<'a> {
             string_aliases: BTreeMap::new(),
             scene: Scene::default(),
             staged_background: Background::Color([0; 3]),
+            staged_filter: SceneFilter::default(),
             staged_sprites: BTreeMap::new(),
             staged_extended_sprites: BTreeMap::new(),
             staged_bars: BTreeMap::new(),
@@ -2463,6 +2493,7 @@ impl<'a> Vm<'a> {
             ..Scene::default()
         };
         self.staged_background = Background::Color([0; 3]);
+        self.staged_filter = SceneFilter::default();
         self.staged_sprites.clear();
         self.staged_extended_sprites.clear();
         self.staged_bars.clear();
@@ -3805,6 +3836,30 @@ impl<'a> Vm<'a> {
                     }
                 }
             }
+            "monocro" => {
+                count(&args, 1, 1)?;
+                self.staged_filter.monochrome = if args[0].eq_ignore_ascii_case("off") {
+                    None
+                } else {
+                    let value = if args[0].starts_with('#') {
+                        Cow::Borrowed(args[0])
+                    } else {
+                        Cow::Owned(self.string_expr(args[0])?)
+                    };
+                    let (color, _) = dialogue_color_prefix(&value)
+                        .filter(|(_, tail)| tail.is_empty())
+                        .ok_or("monocro expects a color or off")?;
+                    Some(color)
+                };
+            }
+            "nega" => {
+                count(&args, 1, 1)?;
+                self.staged_filter.negative = match self.number_expr(args[0])? {
+                    1 => NegativeFilter::BeforeMonochrome,
+                    2 => NegativeFilter::AfterMonochrome,
+                    _ => NegativeFilter::Off,
+                };
+            }
             "bg" => {
                 count(&args, 2, 4)?;
                 let effect = self.effect(&args[1..])?;
@@ -4813,6 +4868,7 @@ impl<'a> Vm<'a> {
     fn publish(&mut self, effect: Option<Effect>, now_ms: u64) {
         let Some(effect) = effect else { return };
         self.scene.background.clone_from(&self.staged_background);
+        self.scene.filter = self.staged_filter;
         self.scene.sprites.clone_from(&self.staged_sprites);
         self.scene
             .extended_sprites

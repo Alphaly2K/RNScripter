@@ -10,7 +10,8 @@ use fontdue::{Font, FontSettings, Metrics};
 use image::{GrayImage, RgbaImage};
 use rnscripter::{
     Background, Button, ImageSpec, ImageTransparency as Transparency, MenuWindowStyle, Scene,
-    Sprite, SpriteButton, StandingPosition, TextDirection, TextImageSpec, TextWindow, decode_image,
+    SceneFilter, Sprite, SpriteButton, StandingPosition, TextDirection, TextImageSpec, TextWindow,
+    decode_image, host_effects::filter_rgb,
 };
 use sdl2::pixels::{Color, PixelFormatEnum};
 use sdl2::rect::Rect;
@@ -60,6 +61,7 @@ pub struct Draw<'a> {
     dialogue_font: Option<usize>,
     shadow_offset: [i32; 2],
     script_font_ids: HashMap<String, Option<usize>>,
+    filtered_frame: Option<Texture<'a>>,
     size: (u32, u32),
 }
 
@@ -122,6 +124,7 @@ impl<'a> Draw<'a> {
             dialogue_font: None,
             shadow_offset: [1, 2],
             script_font_ids: HashMap::new(),
+            filtered_frame: None,
             size,
         })
     }
@@ -209,6 +212,7 @@ impl<'a> Draw<'a> {
         }
         let draw_dialogue = scene.text_window_visible && !hide_text;
         if scene.window_behind_sprites {
+            self.apply_scene_filter(canvas, scene.filter)?;
             self.extended_sprites(canvas, scene)?;
             if draw_dialogue {
                 self.text_window(canvas, scene)?;
@@ -223,6 +227,7 @@ impl<'a> Draw<'a> {
         }
         if !scene.window_behind_sprites {
             self.extended_sprites(canvas, scene)?;
+            self.apply_scene_filter(canvas, scene.filter)?;
         }
         for bar in scene.bars.values() {
             let [x, y, width, height] = bar.rect;
@@ -256,6 +261,37 @@ impl<'a> Draw<'a> {
                 result?;
             }
         }
+        Ok(())
+    }
+
+    fn apply_scene_filter(
+        &mut self,
+        canvas: &mut Canvas<Window>,
+        filter: SceneFilter,
+    ) -> HostResult<()> {
+        if filter.is_identity() {
+            return Ok(());
+        }
+        let (width, height) = self.size;
+        let area = Rect::new(0, 0, width, height);
+        let mut pixels = canvas.read_pixels(area, PixelFormatEnum::RGBA32)?;
+        for pixel in pixels.chunks_exact_mut(4) {
+            let rgb = filter_rgb(filter, [pixel[0], pixel[1], pixel[2]]);
+            pixel[..3].copy_from_slice(&rgb);
+        }
+        if self.filtered_frame.is_none() {
+            self.filtered_frame = Some(self.creator.create_texture_streaming(
+                PixelFormatEnum::RGBA32,
+                width,
+                height,
+            )?);
+        }
+        let frame = self
+            .filtered_frame
+            .as_mut()
+            .expect("filter texture created");
+        frame.update(None, &pixels, width as usize * 4)?;
+        canvas.copy(frame, None, area)?;
         Ok(())
     }
 

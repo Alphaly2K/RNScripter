@@ -2,7 +2,24 @@
 
 //! Timing and stage offsets for effects presented by the Host.
 
-use crate::{Shake, ShakeAxis};
+use crate::{NegativeFilter, SceneFilter, Shake, ShakeAxis};
+
+/// Apply the scene filter to one pixel in the script's RGB color space.
+/// Monochrome uses the ONScripter-EN luma weights and integer tint scaling.
+pub fn filter_rgb(filter: SceneFilter, mut rgb: [u8; 3]) -> [u8; 3] {
+    if filter.negative == NegativeFilter::BeforeMonochrome {
+        rgb = rgb.map(|channel| 255 - channel);
+    }
+    if let Some(tint) = filter.monochrome {
+        let [r, g, b] = rgb.map(u16::from);
+        let luma = (85 * r + 86 * g + 85 * b) >> 8;
+        rgb = tint.map(|channel| ((u16::from(channel) * luma) >> 8) as u8);
+    }
+    if filter.negative == NegativeFilter::AfterMonochrome {
+        rgb = rgb.map(|channel| 255 - channel);
+    }
+    rgb
+}
 
 fn elapsed_ms(duration_ms: u32, until_ms: u64, now_ms: u64) -> u64 {
     u64::from(duration_ms).saturating_sub(until_ms.saturating_sub(now_ms))
