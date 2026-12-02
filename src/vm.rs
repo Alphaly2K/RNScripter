@@ -327,6 +327,8 @@ pub struct Scene {
     standing_animations: BTreeMap<StandingPosition, StandingAnimation>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     standing_baselines: BTreeMap<StandingPosition, i32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    standing_opacity: BTreeMap<StandingPosition, u8>,
     #[serde(default = "default_standing_order")]
     standing_order: [Option<StandingPosition>; 3],
     /// Ordinary sprite slots above this threshold are behind standing portraits.
@@ -456,6 +458,11 @@ impl Scene {
         self.standing_baselines.get(&position).copied()
     }
 
+    /// The standing portrait’s alpha on a scale from 0 to 255.
+    pub fn standing_opacity(&self, position: StandingPosition) -> u8 {
+        self.standing_opacity.get(&position).copied().unwrap_or(255)
+    }
+
     /// Current zero-based image cell for a standing portrait.
     pub fn standing_cell(&self, position: StandingPosition) -> u16 {
         self.standing_animations
@@ -478,6 +485,7 @@ impl Default for Scene {
             standing: BTreeMap::new(),
             standing_animations: BTreeMap::new(),
             standing_baselines: BTreeMap::new(),
+            standing_opacity: BTreeMap::new(),
             standing_order: default_standing_order(),
             standing_layer: default_standing_layer(),
             window_behind_sprites: false,
@@ -983,6 +991,7 @@ pub struct Vm<'a> {
     staged_standing: BTreeMap<StandingPosition, String>,
     staged_standing_animations: BTreeMap<StandingPosition, StandingAnimation>,
     staged_standing_baselines: BTreeMap<StandingPosition, i32>,
+    staged_standing_opacity: BTreeMap<StandingPosition, u8>,
     staged_standing_order: [Option<StandingPosition>; 3],
     standing_baseline: Option<i32>,
     buttons: Vec<Button>,
@@ -1166,6 +1175,7 @@ impl<'a> Vm<'a> {
             staged_standing: BTreeMap::new(),
             staged_standing_animations: BTreeMap::new(),
             staged_standing_baselines: BTreeMap::new(),
+            staged_standing_opacity: BTreeMap::new(),
             staged_standing_order: default_standing_order(),
             standing_baseline: None,
             buttons: Vec::new(),
@@ -4316,6 +4326,22 @@ impl<'a> Vm<'a> {
                 }
                 self.queue_image_read(&image);
                 self.staged_standing.insert(position, image);
+                self.staged_standing_opacity.remove(&position);
+                if !self.keep_text_during_effects {
+                    self.scene.text_window_visible = false;
+                }
+                self.publish(effect, now_ms);
+            }
+            "tal" => {
+                count(&args, 3, 5)?;
+                let position = standing_position(args[0])?;
+                let opacity = self.number_expr(args[1])?.clamp(0, 255) as u8;
+                let effect = self.effect(&args[2..])?;
+                if opacity == 255 {
+                    self.staged_standing_opacity.remove(&position);
+                } else if self.staged_standing.contains_key(&position) {
+                    self.staged_standing_opacity.insert(position, opacity);
+                }
                 if !self.keep_text_during_effects {
                     self.scene.text_window_visible = false;
                 }
@@ -4331,6 +4357,7 @@ impl<'a> Vm<'a> {
                     self.staged_standing.remove(&position);
                     self.staged_standing_animations.remove(&position);
                     self.staged_standing_baselines.remove(&position);
+                    self.staged_standing_opacity.remove(&position);
                 }
                 if !self.keep_text_during_effects {
                     self.scene.text_window_visible = false;
@@ -5367,6 +5394,7 @@ impl<'a> Vm<'a> {
         self.staged_standing.clear();
         self.staged_standing_animations.clear();
         self.staged_standing_baselines.clear();
+        self.staged_standing_opacity.clear();
     }
 
     fn publish(&mut self, effect: Option<Effect>, now_ms: u64) {
@@ -5392,6 +5420,9 @@ impl<'a> Vm<'a> {
         self.scene
             .standing_baselines
             .clone_from(&self.staged_standing_baselines);
+        self.scene
+            .standing_opacity
+            .clone_from(&self.staged_standing_opacity);
         self.scene.standing_order = self.staged_standing_order;
     }
 

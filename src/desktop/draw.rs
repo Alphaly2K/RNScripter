@@ -197,6 +197,10 @@ impl<'a> Draw<'a> {
             self.scene_sprite(canvas, scene, sprite, now_ms)?;
         }
         for (position, path) in scene.standing_back_to_front() {
+            let opacity = scene.standing_opacity(position);
+            if opacity == 0 {
+                continue;
+            }
             let (texture, source) = self.image(
                 path,
                 Transparency::KeyTopLeft,
@@ -216,7 +220,10 @@ impl<'a> Draw<'a> {
                 source.width(),
                 source.height(),
             );
-            canvas.copy(texture, source, dst)?;
+            texture.set_alpha_mod(opacity);
+            let result = canvas.copy(texture, source, dst);
+            texture.set_alpha_mod(255);
+            result?;
         }
         let draw_dialogue = scene.text_window_visible && !hide_text;
         if scene.window_behind_sprites {

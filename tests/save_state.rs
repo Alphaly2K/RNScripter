@@ -2805,3 +2805,51 @@ return
     assert_eq!([vm.number(2), vm.number(3)], [7, 4]);
     assert_eq!(vm.run(102, Some(Input::Advance), 100).unwrap(), Yield::End);
 }
+
+#[test]
+fn standing_opacity_is_saved_before_and_after_it_is_published() {
+    use rnscripter::StandingPosition::{Center, Left};
+
+    let program = Program::parse(
+        r#"*define
+effect 2,10,40
+game
+*start
+ld c,":c;portrait.bmp",0
+ld l,":c;portrait.bmp",1
+tal c,128,0
+click
+print 2
+click
+tal c,0,1
+click
+ld c,":c;portrait.bmp",1
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().standing_opacity(Center), 255);
+
+    let staged = vm.save_state().unwrap();
+    let mut restored = Vm::new(&program);
+    restored.restore_state(&staged, 100).unwrap();
+    assert_eq!(restored.scene().standing_opacity(Center), 255);
+    assert!(matches!(
+        restored.run(100, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { .. }
+    ));
+    assert_eq!(restored.scene().standing_opacity(Center), 128);
+    assert_eq!(restored.scene().standing_opacity(Left), 255);
+    assert_eq!(restored.run(140, None, 100).unwrap(), Yield::Advance);
+
+    let published = restored.save_state().unwrap();
+    vm.restore_state(&published, 200).unwrap();
+    assert_eq!(vm.scene().standing_opacity(Center), 128);
+    assert_eq!(vm.run(200, Some(Input::Advance), 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().standing_opacity(Center), 0);
+    assert_eq!(vm.run(200, Some(Input::Advance), 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().standing_opacity(Center), 255);
+}
