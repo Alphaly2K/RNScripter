@@ -233,7 +233,7 @@ impl Program {
         let mut label_log = false;
         let mut english = false;
         let mut wide_tags = false;
-        let mut lines = source.lines().enumerate();
+        let mut lines = source.lines().enumerate().peekable();
         while let Some((index, raw)) = lines.next() {
             let mut line = index + 1;
             let mut rest = raw.trim_start_matches([' ', '\t']);
@@ -324,14 +324,28 @@ impl Program {
                             in_define = false;
                         }
                         let mut args = args.to_owned();
-                        // The choice list can be continued after a comma onto the next line.
+                        // A choice separator can appear before or after the line break.
                         let mut remaining = remaining;
                         let origin = line;
                         if ["select", "selnum", "selgosub", "csel"]
                             .iter()
                             .any(|choice| name.eq_ignore_ascii_case(choice))
                         {
-                            while (args.is_empty() || args.ends_with(',')) && remaining.is_empty() {
+                            while remaining.is_empty() {
+                                let expects_choice = args.is_empty() || args.ends_with(',');
+                                if !expects_choice {
+                                    while lines
+                                        .next_if(|(_, next)| {
+                                            next.trim_matches([' ', '\t']).is_empty()
+                                        })
+                                        .is_some()
+                                    {}
+                                    if !lines.peek().is_some_and(|(_, next)| {
+                                        next.trim_start_matches([' ', '\t']).starts_with(',')
+                                    }) {
+                                        break;
+                                    }
+                                }
                                 let Some((next_index, next)) = lines.next() else {
                                     return Err(at(line, "incomplete select choice list"));
                                 };

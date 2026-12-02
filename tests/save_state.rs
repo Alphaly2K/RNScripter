@@ -723,7 +723,9 @@ fn restored_choices_preserve_numbering_and_subroutine_returns() {
     let program = Program::parse(
         r#"*start
 selnum %0,"First",
-           "","Third"
+           ""
+
+         , "Third"
 selgosub "Record",*record
 add %1,10
 end
