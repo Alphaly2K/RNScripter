@@ -5587,15 +5587,28 @@ impl<'a, 'b, 'c> NumberParser<'a, 'b, 'c> {
             _ => self.atom()?,
         };
         while let Some(op) = self.peek() {
-            let next = match op {
-                b'+' | b'-' => 1,
-                b'*' | b'/' | b'%' => 2,
+            let (op, width, next) = match op {
+                b'+' | b'-' => (op, 1, 1),
+                b'*' | b'/' | b'%' => (op, 1, 2),
+                b'm' if matches!(
+                    &self.input.as_bytes()[self.offset..],
+                    [
+                        b'm',
+                        b'o',
+                        b'd',
+                        b' ' | b'\t' | b'%' | b'?' | b'0'..=b'9',
+                        ..
+                    ]
+                ) =>
+                {
+                    (b'%', 3, 2)
+                }
                 _ => break,
             };
             if next < precedence {
                 break;
             }
-            self.offset += 1;
+            self.offset += width;
             let rhs = self.expression(next + 1, depth + 1)?;
             lhs = match op {
                 b'+' => lhs.wrapping_add(rhs),
@@ -5666,10 +5679,12 @@ impl<'a, 'b, 'c> NumberParser<'a, 'b, 'c> {
                 .take_while(|&byte| byte == b'%')
                 .count();
         }
-        self.offset += self.input[self.offset..]
-            .bytes()
-            .take_while(|b| ident_byte(*b))
-            .count();
+        let tail = &self.input[self.offset..];
+        self.offset += if tail.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            tail.bytes().take_while(u8::is_ascii_digit).count()
+        } else {
+            tail.bytes().take_while(|&byte| ident_byte(byte)).count()
+        };
         let token = &self.input[start..self.offset];
         if var {
             Ok(self.vm.number(self.vm.slot(token, '%')?))

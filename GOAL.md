@@ -76,6 +76,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `yesnobox` and `okcancelbox` pause for a Host response and write 1 for acceptance or 0 for dismissal. Saves retain the pending prompt and its result destination.
 - `_@` and `_\` suppress explicit dialogue waits and leave the rest of the line intact. Text callbacks resume after the next actual wait. Save slots written before this change use the previous interpretation for scripts that contain these escapes.
 - String operands can join literals, variables, and aliases with `+`. Tests cover assignments, comparisons, dynamic labels, and file log checks, including continuation after loading a save.
+- Numeric expressions accept infix `mod` at the same precedence as multiplication and division. Script checks cover assignments and conditional branches.
 - `if` and `notif` accept `|` or `||` for alternatives. `notif` negates each comparison before combining the results, and conjunctions stop at the first failed comparison. The terminal host ran a script that exercised both behaviors.
 - The official DLL effect demo completes with a timed crossfade. Inline and tagged effect 99 use the same fallback.
 - Verify MIDI playback on additional platforms.

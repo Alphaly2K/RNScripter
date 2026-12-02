@@ -1334,6 +1334,27 @@ end
 }
 
 #[test]
+fn infix_mod_works_in_assignments_and_conditions() {
+    let program = Program::parse(
+        r#"*start
+mov %0,12 mod 5
+mov %1,1+12mod5*2
+mov %2,%1mod%0
+if %1 mod 3=2 goto *match
+end
+*match
+if %2=1 mode_ext
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
+    assert_eq!([vm.number(0), vm.number(1), vm.number(2)], [2, 5, 1]);
+    assert!(vm.auto_mode_menu());
+}
+
+#[test]
 fn condition_chains_support_or_and_negate_each_notif_comparison() {
     let program = Program::parse(
         r#"*define
