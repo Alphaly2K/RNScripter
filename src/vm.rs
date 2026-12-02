@@ -3485,6 +3485,10 @@ impl<'a> Vm<'a> {
             }
             "click" => {
                 count(&args, 0, 0)?;
+                if self.fast_forwarding {
+                    self.stop_skip_pending = true;
+                    self.fast_forwarding = false;
+                }
                 self.pause = Some(Pause::Advance {
                     clear_page: false,
                     dialogue: false,

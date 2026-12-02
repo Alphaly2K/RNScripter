@@ -440,6 +440,22 @@ fn kidoku_skips_read_text_and_stops_at_unread_text_after_reopening() {
 }
 
 #[test]
+fn script_click_stops_fast_forward_until_the_player_advances() {
+    let program = Program::parse("*start\n`Lead-in@\nclick\nisskip %0\nend\n").unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    vm.set_fast_forwarding(true);
+    assert_eq!(
+        vm.run(1, Some(Input::AdvanceSilently), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(vm.take_stop_skip_request());
+    assert_eq!(vm.run(100, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.run(101, Some(Input::Advance), 100).unwrap(), Yield::End);
+    assert_eq!(vm.number(0), 0);
+}
+
+#[test]
 fn fast_forward_bypasses_delay_but_respects_wait() {
     let program = Program::parse("*start\ndelay 1000\nwait 25\nend\n").unwrap();
     let mut normal = Vm::new(&program);
