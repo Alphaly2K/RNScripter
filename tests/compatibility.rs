@@ -731,6 +731,64 @@ end
 }
 
 #[test]
+fn locate_moves_the_insertion_cursor_without_moving_existing_dialogue() {
+    let program = Program::parse(
+        r#"*start
+setwindow 10,20,4,8,20,20,0,0,0,0,0,#ffffff,0,0,199,199
+`A/
+locate 3,1
+getcursorpos %0,%1
+`B/
+locate -1,2
+click
+`C/
+locate -1,3
+getcursorpos %2,%3
+end
+"#,
+    )
+    .unwrap();
+    let positions = |vm: &Vm<'_>| {
+        let mut positions = Vec::new();
+        vm.scene()
+            .position_dialogue(|glyph| {
+                positions.push((glyph.character, glyph.origin));
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+        positions
+    };
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!([vm.number(0), vm.number(1)], [70, 40]);
+    assert_eq!(positions(&vm), [('A', [10, 20]), ('B', [70, 40])]);
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(
+        restored.run(11, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!([restored.number(2), restored.number(3)], [10, 100]);
+    assert_eq!(
+        positions(&restored),
+        [('A', [10, 20]), ('B', [70, 40]), ('C', [80, 60])]
+    );
+    restored.set_text_translator(|text| (text == "A").then(|| "甲乙".into()));
+    assert_eq!(
+        positions(&restored),
+        [
+            ('甲', [10, 20]),
+            ('乙', [30, 20]),
+            ('B', [70, 40]),
+            ('C', [80, 60])
+        ]
+    );
+}
+
+#[test]
 fn japanese_line_break_rules_keep_punctuation_with_its_text() {
     let program = Program::parse(
         r#"*start

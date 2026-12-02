@@ -1074,9 +1074,9 @@ impl Vm<'_> {
         if !state
             .scene
             .line_break_rules
-            .valid_indents(&state.scene.text)
+            .valid_for_text(&state.scene.text)
         {
-            return Err(SaveError::InvalidState("invalid dialogue indentation"));
+            return Err(SaveError::InvalidState("invalid dialogue layout"));
         }
         let mut previous_end = 0;
         for span in &state.scene.ruby_spans {

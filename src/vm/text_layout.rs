@@ -67,6 +67,14 @@ pub(super) struct LineBreakRules {
     // Changes affect future wraps, so retain their offsets when redrawing the page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     indents: Vec<(usize, i32)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cursor_moves: Vec<CursorMove>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CursorMove {
+    index: usize,
+    cells: [i32; 2],
 }
 
 impl Default for LineBreakRules {
@@ -75,6 +83,7 @@ impl Default for LineBreakRules {
             enabled: true,
             custom: None,
             indents: Vec::new(),
+            cursor_moves: Vec::new(),
         }
     }
 }
@@ -108,30 +117,59 @@ impl LineBreakRules {
         }
     }
 
+    pub fn locate(&mut self, index: usize, cells: [i32; 2]) {
+        if cells == [-1; 2] {
+            return;
+        }
+        if let Some(previous) = self.cursor_moves.last_mut()
+            && previous.index == index
+        {
+            for (target, cell) in previous.cells.iter_mut().zip(cells) {
+                if cell != -1 {
+                    *target = cell;
+                }
+            }
+        } else {
+            self.cursor_moves.push(CursorMove { index, cells });
+        }
+    }
+
     pub fn clear_page(&mut self) {
         let cells = self.indents.last().map_or(0, |&(_, cells)| cells);
-        self.reset_indent();
+        self.reset_page();
         self.indent(0, cells);
     }
 
-    pub fn reset_indent(&mut self) {
+    pub fn reset_page(&mut self) {
         self.indents.clear();
+        self.cursor_moves.clear();
     }
 
-    pub fn valid_indents(&self, text: &str) -> bool {
+    pub fn valid_for_text(&self, text: &str) -> bool {
         self.indents
             .iter()
             .all(|&(index, cells)| cells >= 0 && text.is_char_boundary(index))
             && self.indents.windows(2).all(|pair| pair[0].0 < pair[1].0)
+            && self
+                .cursor_moves
+                .iter()
+                .all(|move_to| text.is_char_boundary(move_to.index))
+            && self
+                .cursor_moves
+                .windows(2)
+                .all(|pair| pair[0].index < pair[1].index)
     }
 
     fn for_translation(&self, text: &TranslatedText<'_>) -> Cow<'_, Self> {
-        if self.indents.is_empty() {
+        if self.indents.is_empty() && self.cursor_moves.is_empty() {
             return Cow::Borrowed(self);
         }
         let mut translated = self.clone();
         for (index, _) in &mut translated.indents {
             *index = text.display_offset(*index);
+        }
+        for move_to in &mut translated.cursor_moves {
+            move_to.index = text.display_offset(move_to.index);
         }
         Cow::Owned(translated)
     }
@@ -353,6 +391,21 @@ impl TextWindow {
             };
             cursor[block] = cursor[block].saturating_add(step * pitch[block]);
         };
+        let relocate = |cursor: &mut [i64; 2], moves: &mut &[CursorMove], index| {
+            let mut moved = false;
+            while let Some((move_to, remaining)) = moves.split_first()
+                && move_to.index <= index
+            {
+                for (axis, cell) in move_to.cells.into_iter().enumerate() {
+                    if cell != -1 {
+                        cursor[axis] = i64::from(cell) * pitch[axis] * 2;
+                    }
+                }
+                *moves = remaining;
+                moved = true;
+            }
+            moved
+        };
         let position = |cursor: [i64; 2]| {
             [0, 1].map(|axis| {
                 (i64::from(self.origin[axis]) + cursor[axis] / 2)
@@ -397,6 +450,7 @@ impl TextWindow {
                 ruby: None,
             })
         });
+        let mut moves = rules.cursor_moves.as_slice();
         let mut protected_until = 0;
         let mut line_start = 0;
         while let Some(TextRun {
@@ -407,6 +461,9 @@ impl TextWindow {
         }) = runs.next()
         {
             let indent = indent_at(index);
+            if relocate(&mut cursor, &mut moves, index) {
+                line_start = 0;
+            }
             if base == "\n" {
                 next_line(&mut cursor, 0);
                 line_start = 0;
@@ -420,7 +477,12 @@ impl TextWindow {
                     for next in runs.clone() {
                         let first = next.base.chars().next().expect("nonempty text run");
                         let total = group_width.saturating_add(next.advance);
-                        if total > available || !rules.keeps_together(last, first) {
+                        if total > available
+                            || !rules.keeps_together(last, first)
+                            || moves
+                                .first()
+                                .is_some_and(|move_to| move_to.index <= next.index)
+                        {
                             break;
                         }
                         group_width = total;
@@ -509,6 +571,7 @@ impl TextWindow {
             }
             cursor[inline] = cursor[inline].saturating_add(run_width);
         }
+        relocate(&mut cursor, &mut moves, text.len());
         let mut following_line = cursor;
         next_line(&mut following_line, 0);
         if cursor[inline] >= limit {

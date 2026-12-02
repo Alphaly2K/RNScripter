@@ -2645,7 +2645,7 @@ impl<'a> Vm<'a> {
         self.dialogue_characters = 0;
         self.loops.clear();
         self.scene.line_break_rules.enabled = true;
-        self.scene.line_break_rules.reset_indent();
+        self.scene.line_break_rules.reset_page();
         self.choice_hover = None;
         let mut layers = std::mem::take(&mut self.scene.layers);
         for layer in layers.values_mut() {
@@ -4117,11 +4117,15 @@ impl<'a> Vm<'a> {
             }
             "locate" => {
                 count(&args, 2, 2)?;
-                for (axis, argument) in args.iter().enumerate() {
-                    let cell = self.number_expr(argument)?;
-                    if cell != -1 {
-                        self.scene.text_cursor[axis] = cell;
+                let cells = [self.number_expr(args[0])?, self.number_expr(args[1])?];
+                if self.scene.text.is_empty() || self.scene.text_window.is_none() {
+                    for (position, cell) in self.scene.text_cursor.iter_mut().zip(cells) {
+                        if cell != -1 {
+                            *position = cell;
+                        }
                     }
+                } else {
+                    self.scene.line_break_rules.locate(self.scene.text.len(), cells);
                 }
             }
             "monocro" => {
@@ -5124,7 +5128,7 @@ impl<'a> Vm<'a> {
             bounds,
             bounds_image: None,
         });
-        self.scene.line_break_rules.reset_indent();
+        self.scene.line_break_rules.reset_page();
         self.clear_text();
         Ok(())
     }
