@@ -942,6 +942,10 @@ fn run() -> HostResult<()> {
                     }
                 }
                 Action::TextSpeed(speed) => vm.set_text_speed(speed),
+                Action::ClickMode(mode) => {
+                    vm.set_click_mode(mode);
+                    menu = None;
+                }
                 Action::Version => {
                     let result = show_simple_message_box(
                         MessageBoxFlag::INFORMATION,

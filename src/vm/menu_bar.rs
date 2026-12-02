@@ -79,6 +79,24 @@ impl TextSpeed {
     }
 }
 
+/// Whether dialogue pauses within a page or waits at page boundaries.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClickMode {
+    #[default]
+    Normal,
+    Page,
+}
+
+impl ClickMode {
+    fn from_menu_command(command: &str) -> Option<Self> {
+        match command {
+            "CLICKDEF" => Some(Self::Normal),
+            "CLICKPAGE" => Some(Self::Page),
+            _ => None,
+        }
+    }
+}
+
 /// A script-defined entry in the desktop menu bar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MenuBarEntry {
@@ -95,6 +113,7 @@ pub enum MenuBarAction {
     WaveVolume,
     Font,
     TextSpeed(TextSpeed),
+    ClickMode(ClickMode),
     Version,
     /// The script's action code, for a host that recognizes other menu actions.
     Other(String),
@@ -109,10 +128,22 @@ impl MenuBarAction {
         }
     }
 
+    /// Resolve a click setting, including actions from saves made before it was supported.
+    pub fn click_mode(&self) -> Option<ClickMode> {
+        match self {
+            Self::ClickMode(mode) => Some(*mode),
+            Self::Other(command) => ClickMode::from_menu_command(command),
+            _ => None,
+        }
+    }
+
     fn parse(value: &str) -> Self {
         let value = value.to_ascii_uppercase();
         if let Some(speed) = TextSpeed::from_menu_command(&value) {
             return Self::TextSpeed(speed);
+        }
+        if let Some(mode) = ClickMode::from_menu_command(&value) {
+            return Self::ClickMode(mode);
         }
         match value.as_str() {
             "SUB" => Self::Submenu(Vec::new()),

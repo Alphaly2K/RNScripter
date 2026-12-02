@@ -3,8 +3,8 @@
 pub use rnscripter::host_menu::MenuConfirmation as Confirmation;
 use rnscripter::host_menu::{MenuAction, MenuModal};
 use rnscripter::{
-    MenuBarAction, MenuBarEntry, MenuItem, MenuSelectColors, MenuSound, SaveMenu, SystemRequest,
-    TextSpeed,
+    ClickMode, MenuBarAction, MenuBarEntry, MenuItem, MenuSelectColors, MenuSound, SaveMenu,
+    SystemRequest, TextSpeed,
 };
 
 use crate::saves::Saves;
@@ -26,6 +26,7 @@ pub enum Action {
     FontPage(usize),
     SetFont(Option<usize>),
     TextSpeed(TextSpeed),
+    ClickMode(ClickMode),
     Version,
     Back,
 }
@@ -227,8 +228,13 @@ fn bar_action(action: &MenuBarAction, index: usize) -> Option<Action> {
         MenuBarAction::Font => Action::FontPage(0),
         MenuBarAction::Other(command) if command == "DWAVEVOLUME" => Action::WaveVolume(0),
         MenuBarAction::Other(command) if command == "FONT" => Action::FontPage(0),
+        MenuBarAction::ClickMode(mode) => Action::ClickMode(*mode),
         MenuBarAction::TextSpeed(_) | MenuBarAction::Other(_) => {
-            Action::TextSpeed(action.text_speed()?)
+            if let Some(mode) = action.click_mode() {
+                Action::ClickMode(mode)
+            } else {
+                Action::TextSpeed(action.text_speed()?)
+            }
         }
     })
 }

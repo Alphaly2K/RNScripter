@@ -26,7 +26,8 @@ pub use custom_choices::TextChoiceButton;
 use dialogue_log::DialogueLog;
 
 pub use menu_bar::{
-    MenuBarAction, MenuBarEntry, MenuSelectColors, MenuSound, MenuWindowStyle, SaveMenu, TextSpeed,
+    ClickMode, MenuBarAction, MenuBarEntry, MenuSelectColors, MenuSound, MenuWindowStyle, SaveMenu,
+    TextSpeed,
 };
 pub use save::SaveError;
 use save::{LoadReturn, Snapshot};
@@ -1029,6 +1030,7 @@ pub struct Vm<'a> {
     lookback_flush_pending: bool,
     stop_skip_pending: bool,
     fast_forwarding: bool,
+    click_mode: ClickMode,
     audio: Vec<AudioEvent>,
     random_state: u64,
     volumes: [u8; 3],
@@ -1211,6 +1213,7 @@ impl<'a> Vm<'a> {
             lookback_flush_pending: false,
             stop_skip_pending: false,
             fast_forwarding: false,
+            click_mode: ClickMode::Normal,
             audio: Vec::new(),
             random_state: seed,
             volumes: [100; 3],
@@ -1830,7 +1833,8 @@ impl<'a> Vm<'a> {
             Some(delay) => delay.max(0) as u32,
             None => 0,
         };
-        if delay > 0
+        if self.click_mode != ClickMode::Page
+            && delay > 0
             && let Some(first) = self.scene.text[start..].chars().next()
         {
             self.scene.visible_text_end = Some(start + first.len_utf8());
@@ -1857,6 +1861,8 @@ impl<'a> Vm<'a> {
                     self.text_waits.insert(self.calls.len(), clear_page);
                     self.saving_allowed = false;
                     self.pc = target;
+                } else if !clear_page && self.click_mode == ClickMode::Page {
+                    self.dialogue_characters = 0;
                 } else {
                     self.pause = Some(Pause::Advance {
                         clear_page,
@@ -2237,8 +2243,36 @@ impl<'a> Vm<'a> {
         Some(now_ms.saturating_add(delay))
     }
 
-    /// A pending dialogue or button wait can complete without input at this time.
+    fn page_click_skips_pause(&self) -> bool {
+        if self.click_mode != ClickMode::Page {
+            return false;
+        }
+        match self.pause {
+            Some(
+                Pause::Advance {
+                    dialogue: true,
+                    clear_page: false,
+                    ..
+                }
+                | Pause::RevealText { .. },
+            ) => true,
+            Some(Pause::Button {
+                text_wait,
+                event_slot,
+                ..
+            }) if text_wait || event_slot.is_some() => self
+                .text_waits
+                .last_key_value()
+                .is_some_and(|(_, page)| !page),
+            _ => false,
+        }
+    }
+
+    /// A pending wait can complete without input at this time.
     pub fn input_wait_deadline(&self) -> Option<u64> {
+        if self.page_click_skips_pause() {
+            return Some(self.last_now_ms);
+        }
         match &self.pause {
             Some(Pause::Advance {
                 deadline_ms,
@@ -2260,6 +2294,11 @@ impl<'a> Vm<'a> {
     }
 
     fn resume(&mut self, now_ms: u64, input: Option<Input>) {
+        let input = if self.page_click_skips_pause() {
+            Some(Input::AdvanceSilently)
+        } else {
+            input
+        };
         let silent_advance = input == Some(Input::AdvanceSilently);
         let input = if silent_advance {
             Some(Input::Advance)
@@ -2558,6 +2597,11 @@ impl<'a> Vm<'a> {
         self.text_delay_ms = Some(-1);
     }
 
+    /// Apply the player's click setting for dialogue in the current game session.
+    pub fn set_click_mode(&mut self, mode: ClickMode) {
+        self.click_mode = mode;
+    }
+
     /// Whether the current timer is revealing dialogue glyphs.
     pub fn is_revealing_text(&self) -> bool {
         matches!(self.pause, Some(Pause::RevealText { .. }))
@@ -2650,6 +2694,7 @@ impl<'a> Vm<'a> {
         self.click_trap = ClickTrap::default();
         self.load_return = None;
         self.fast_forwarding = false;
+        self.click_mode = ClickMode::Normal;
         self.page_save_point_pending = true;
         self.saving_allowed = true;
         self.save_checkpoint = None;
@@ -4038,7 +4083,9 @@ impl<'a> Vm<'a> {
                         .map(|delay| now_ms.saturating_add(u64::from(delay)))
                         .or(automatic),
                 });
-                if (text_wait || event_slot.is_some()) && self.fast_forwarding {
+                if self.page_click_skips_pause()
+                    || ((text_wait || event_slot.is_some()) && self.fast_forwarding)
+                {
                     self.resume(now_ms, Some(Input::AdvanceSilently));
                 }
             }

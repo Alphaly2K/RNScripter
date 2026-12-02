@@ -1491,6 +1491,48 @@ fn fast_forward_completes_textbtnwait_before_a_button_timeout() {
 }
 
 #[test]
+fn page_click_mode_runs_text_hooks_and_only_bypasses_inline_button_waits() {
+    use rnscripter::ClickMode;
+
+    let program = Program::parse(
+        r#"*define
+textgosub *hook
+game
+*start
+甲@乙\
+end
+*hook
+inc %0
+ispage %1
+textbtnwait %2
+bexec $0,%3
+texec
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!((vm.number(0), vm.number(1)), (1, 0));
+    assert_eq!(vm.scene().visible_text(), "甲");
+
+    vm.set_click_mode(ClickMode::Page);
+    assert_eq!(vm.run(1, None, 100).unwrap(), Yield::Button);
+    assert_eq!((vm.number(0), vm.number(1)), (2, 1));
+    assert_eq!(vm.number(2), 0);
+    assert_eq!(vm.number(3), -1);
+    assert_eq!(vm.string(0), "SKIP");
+    assert_eq!(vm.scene().visible_text(), "甲乙");
+    assert_eq!(vm.input_wait_deadline(), None);
+    assert_eq!(
+        vm.run(2, Some(Input::Button(0)), 100).unwrap(),
+        Yield::Button
+    );
+    assert!(vm.is_bexec_wait());
+    assert_eq!(vm.run(3, Some(Input::Button(0)), 100).unwrap(), Yield::End);
+}
+
+#[test]
 fn fast_forward_completes_bexec_and_keeps_btnwait_pending() {
     let program = Program::parse("*start\nbexec $0,%0\nbtnwait %1\nend\n").unwrap();
     for already_skipping in [false, true] {

@@ -1360,6 +1360,46 @@ end
 }
 
 #[test]
+fn click_mode_restores_with_engine_state_and_follows_the_current_setting_on_slot_load() {
+    use rnscripter::ClickMode;
+
+    let program = Program::parse("*start\nclick\n甲@乙\\\nend\n").unwrap();
+    let mut vm = Vm::new(&program);
+    vm.set_click_mode(ClickMode::Page);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    let snapshot = vm.save_state().unwrap();
+    let slot = vm.save_game_at(0).unwrap();
+
+    let mut restored = Vm::new(&program);
+    restored.restore_state(&snapshot, 10).unwrap();
+    assert_eq!(
+        restored.run(10, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().visible_text(), "甲乙");
+
+    restored.set_click_mode(ClickMode::Normal);
+    restored.load_game_at(&slot, 20).unwrap();
+    assert_eq!(
+        restored.run(20, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().visible_text(), "甲");
+
+    let mut json: serde_json::Value = serde_json::from_slice(&snapshot[5..]).unwrap();
+    json.as_object_mut().unwrap().remove("click_mode");
+    let mut legacy = snapshot[..5].to_vec();
+    serde_json::to_writer(&mut legacy, &json).unwrap();
+    restored.set_click_mode(ClickMode::Page);
+    restored.restore_state(&legacy, 30).unwrap();
+    assert_eq!(
+        restored.run(30, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(restored.scene().visible_text(), "甲");
+}
+
+#[test]
 fn scene_filters_publish_with_graphics_and_restore_pending_changes() {
     use rnscripter::{NegativeFilter, SceneFilter, host_effects::filter_rgb};
 

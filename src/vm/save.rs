@@ -209,6 +209,8 @@ pub(super) struct Snapshot {
     autoclick_ms: Option<u32>,
     #[serde(default)]
     auto_mode: bool,
+    #[serde(default)]
+    click_mode: ClickMode,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     auto_mode_menu: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -922,6 +924,7 @@ impl Vm<'_> {
             deferred_click_text: self.deferred_click_text.clone(),
             autoclick_ms: self.autoclick_ms,
             auto_mode: self.auto_mode,
+            click_mode: self.click_mode,
             auto_mode_menu: self.auto_mode_menu,
             read_tracking: self.read_tracking,
             skip_read_only: self.skip_read_only,
@@ -1284,6 +1287,7 @@ impl Vm<'_> {
         // Older saves could leave auto mode running during a built-in choice.
         self.auto_mode = state.auto_mode && !matches!(state.pause, Some(SavedPause::Choice { .. }));
         self.auto_mode_menu = state.auto_mode_menu;
+        self.click_mode = state.click_mode;
         self.read_tracking = state.read_tracking;
         self.skip_read_only = state.skip_read_only;
         self.wave_during_skip = state.wave_during_skip;
@@ -1396,7 +1400,9 @@ impl Vm<'_> {
     /// Load a game slot, exit auto mode, and run its `loadgosub` callback before resuming play.
     /// A save made inside the callback continues the existing invocation.
     pub fn load_game_at(&mut self, data: &[u8], now_ms: u64) -> Result<(), SaveError> {
+        let click_mode = self.click_mode;
         self.restore_state(data, now_ms)?;
+        self.click_mode = click_mode;
         if self.auto_mode {
             self.set_auto_mode(false, now_ms);
             // Older slots made inside a load hook can also hold an auto-mode deadline.

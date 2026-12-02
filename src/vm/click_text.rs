@@ -180,7 +180,9 @@ impl Vm<'_> {
                         match timing {
                             DialogueTiming::Speed(delay) => self.text_delay_ms = Some(delay),
                             DialogueTiming::Wait { millis, skippable }
-                                if millis > 0 && !self.fast_forwarding =>
+                                if millis > 0
+                                    && !self.fast_forwarding
+                                    && self.click_mode != ClickMode::Page =>
                             {
                                 self.pause = Some(Pause::Timer {
                                     until_ms: now_ms.saturating_add(u64::from(millis)),

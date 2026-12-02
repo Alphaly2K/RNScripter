@@ -226,6 +226,43 @@ fn publishing_an_effect_yields_a_frame_and_keeps_script_waits_distinct() {
 }
 
 #[test]
+fn page_click_mode_skips_inline_waits_and_keeps_page_and_script_clicks() {
+    use rnscripter::ClickMode;
+
+    let program = Program::parse(
+        r#"*start
+甲@乙!w500丙\
+click
+丁@戊\
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(10, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().visible_text(), "甲");
+
+    vm.set_click_mode(ClickMode::Page);
+    assert!(vm.input_wait_deadline().is_some_and(|at| at <= 10));
+    assert_eq!(vm.run(10, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().visible_text(), "甲乙丙");
+    assert_eq!(vm.input_wait_deadline(), None);
+    assert_eq!(
+        vm.run(11, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().visible_text(), "");
+    assert_eq!(vm.input_wait_deadline(), None);
+
+    vm.set_click_mode(ClickMode::Normal);
+    assert_eq!(
+        vm.run(12, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().visible_text(), "丁");
+}
+
+#[test]
 fn repaint_presents_staged_sprites_before_continuing_with_text_visible() {
     let program = Program::parse(
         r#"*start
