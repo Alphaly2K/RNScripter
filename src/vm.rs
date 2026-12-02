@@ -4396,10 +4396,11 @@ impl<'a> Vm<'a> {
             "wait" | "delay" => {
                 count(&args, 1, 1)?;
                 let ms = self.number_expr(args[0])?;
-                if ms > 0 {
+                let skippable = name == "delay";
+                if ms > 0 && !(skippable && self.fast_forwarding) {
                     self.pause = Some(Pause::Timer {
                         until_ms: now_ms.saturating_add(ms as u64),
-                        skippable: name == "delay",
+                        skippable,
                     });
                 }
             }

@@ -383,6 +383,32 @@ fn kidoku_skips_read_text_and_stops_at_unread_text_after_reopening() {
 }
 
 #[test]
+fn fast_forward_bypasses_delay_but_respects_wait() {
+    let program = Program::parse("*start\ndelay 1000\nwait 25\nend\n").unwrap();
+    let mut normal = Vm::new(&program);
+    assert_eq!(
+        normal.run(0, None, 100).unwrap(),
+        Yield::Timer { until_ms: 1000 }
+    );
+    assert_eq!(
+        normal.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 26 }
+    );
+
+    let mut skipping = Vm::new(&program);
+    skipping.set_fast_forwarding(true);
+    assert_eq!(
+        skipping.run(0, None, 100).unwrap(),
+        Yield::Timer { until_ms: 25 }
+    );
+    assert_eq!(
+        skipping.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 25 }
+    );
+    assert_eq!(skipping.run(25, None, 100).unwrap(), Yield::End);
+}
+
+#[test]
 fn wave_demo_keeps_script_wave_playback_during_fast_forward() {
     use rnscripter::AudioEvent;
 
