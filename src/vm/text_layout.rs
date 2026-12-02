@@ -246,6 +246,11 @@ impl Scene {
         }
         let display_end = text.display_offset(self.visible_text().len());
         let display_text = text.text(self.text.len());
+        let colors: Vec<_> = self
+            .dialogue_colors
+            .iter()
+            .map(|(offset, color)| (text.display_offset(*offset), *color))
+            .collect();
         let ruby_spans = self
             .ruby_spans
             .iter()
@@ -268,7 +273,10 @@ impl Scene {
                     if index >= display_end {
                         return Ok(());
                     }
-                    self.style_dialogue_glyph(&mut glyph, text.source_offset(index));
+                    glyph.link = self.text_buttons.link_at(text.source_offset(index));
+                    glyph.color = glyph
+                        .link
+                        .map_or_else(|| self.dialogue_color_at(&colors, index), |link| link.color);
                     visit(glyph)
                 },
             )
@@ -304,16 +312,17 @@ impl Scene {
 
     fn style_dialogue_glyph(&self, glyph: &mut DialogueGlyph<'_>, index: usize) {
         glyph.link = self.text_buttons.link_at(index);
-        glyph.color = if let Some(link) = glyph.link {
-            link.color
-        } else {
-            let end = self
-                .dialogue_colors
-                .partition_point(|(offset, _)| *offset <= index);
-            self.dialogue_colors[..end]
-                .last()
-                .map_or(self.dialogue_color(), |entry| entry.1)
-        };
+        glyph.color = glyph.link.map_or_else(
+            || self.dialogue_color_at(&self.dialogue_colors, index),
+            |link| link.color,
+        );
+    }
+
+    fn dialogue_color_at(&self, colors: &[(usize, [u8; 3])], index: usize) -> [u8; 3] {
+        let end = colors.partition_point(|(offset, _)| *offset <= index);
+        colors[..end]
+            .last()
+            .map_or(self.dialogue_color(), |entry| entry.1)
     }
 
     fn visit_dialogue<E>(

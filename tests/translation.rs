@@ -59,6 +59,42 @@ end
 }
 
 #[test]
+fn translated_dialogue_keeps_inline_color_changes() {
+    let program = Program::parse(
+        r"*start
+setwindow 10,20,20,3,16,16,0,2,0,0,0,#ffffff,0,0,319,239
+textcolor #ff0000
+赤#00ff00青@
+end
+",
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    vm.set_text_translator(|source| (source == "赤青").then(|| "Red🌙Blue".into()));
+
+    let mut glyphs = Vec::new();
+    vm.scene()
+        .position_dialogue(|glyph| {
+            glyphs.push((glyph.character, glyph.color));
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap();
+    assert_eq!(
+        glyphs.iter().map(|entry| entry.0).collect::<String>(),
+        "Red🌙Blue"
+    );
+    assert_eq!(
+        glyphs[..4].iter().map(|entry| entry.1).collect::<Vec<_>>(),
+        [[255, 0, 0]; 4]
+    );
+    assert_eq!(
+        glyphs[4..].iter().map(|entry| entry.1).collect::<Vec<_>>(),
+        [[0, 255, 0]; 4]
+    );
+}
+
+#[test]
 fn dialogue_translation_keeps_indentation_and_spaces_around_clickable_links() {
     let program = Program::parse(concat!(
         "*start\n",
