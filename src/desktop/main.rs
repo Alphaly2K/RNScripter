@@ -148,13 +148,14 @@ fn run() -> HostResult<()> {
         {
             input = Some(Input::AdvanceSilently);
         }
-        if skipping && menu.is_none() && vm.is_revealing_text() {
+        if skipping && menu.is_none() && !hide_text && vm.is_revealing_text() {
             input = Some(Input::AdvanceSilently);
         }
         vm.set_voice_playing(playback.as_mut().is_some_and(Playback::voice_playing));
         vm.set_bgm_playing(playback.as_mut().is_some_and(Playback::bgm_playing));
         let input_deadline = vm.input_wait_deadline();
         if menu.is_none()
+            && !hide_text
             && (input.is_some() || current.ready(now) || input_deadline.is_some_and(|at| now >= at))
         {
             let previous_timer = if let State::Timer(until) = current {
@@ -427,8 +428,8 @@ fn run() -> HostResult<()> {
         }
 
         let delay = match current {
-            State::Budget => 0,
-            State::Timer(until) => until.saturating_sub(now).min(16) as u32,
+            State::Budget if !hide_text => 0,
+            State::Timer(until) if !hide_text => until.saturating_sub(now).min(16) as u32,
             _ => 32,
         };
         let until_animation = vm
@@ -439,7 +440,7 @@ fn run() -> HostResult<()> {
             .map_or(u64::MAX, |next| next.saturating_sub(now).max(1));
         let until_input = vm
             .input_wait_deadline()
-            .filter(|_| menu.is_none())
+            .filter(|_| menu.is_none() && !hide_text)
             .map_or(u64::MAX, |at| at.saturating_sub(now));
         let delay = u64::from(delay).min(until_animation).min(until_input) as u32;
         let initial = if delay == 0 || action.is_some() || input.is_some() {
@@ -541,6 +542,10 @@ fn run() -> HostResult<()> {
                 )
             {
                 hide_text = false;
+                vm.set_window_erased(false);
+                if matches!(current, State::System) {
+                    input = Some(Input::Advance);
+                }
                 dirty = true;
                 break;
             }
@@ -854,7 +859,10 @@ fn run() -> HostResult<()> {
                             ));
                         }
                         SystemRequest::Reset => menu = Some(Menu::confirm(Confirmation::Reset)),
-                        SystemRequest::WindowErase => hide_text = true,
+                        SystemRequest::WindowErase => {
+                            hide_text = true;
+                            vm.set_window_erased(true);
+                        }
                         SystemRequest::Lookback => {
                             menu = Some(Menu::history(vm.lookback_pages(), 0));
                         }
@@ -878,7 +886,7 @@ fn run() -> HostResult<()> {
                         }
                         SystemRequest::End => menu = Some(Menu::confirm(Confirmation::Quit)),
                     }
-                    if menu.is_none() && matches!(current, State::System) {
+                    if menu.is_none() && !hide_text && matches!(current, State::System) {
                         input = Some(Input::Advance);
                     }
                 }

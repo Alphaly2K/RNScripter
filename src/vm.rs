@@ -1251,6 +1251,11 @@ impl<'a> Vm<'a> {
         &self.scene
     }
 
+    /// Update the associated sprite as the Host hides or restores the dialogue window.
+    pub fn set_window_erased(&mut self, erased: bool) {
+        self.set_window_chip_visible(!erased);
+    }
+
     /// Dialogue pages in newest-first order, including the visible part of the current page.
     pub fn lookback_pages(&self) -> impl Iterator<Item = Cow<'_, str>> {
         let current = self.scene.presentation_text();

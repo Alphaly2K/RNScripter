@@ -613,6 +613,7 @@ lsph 2,"chip.bmp",0,0
 lsp 3,"unrelated.bmp",0,0
 texton
 click
+systemcall windowerase
 textoff
 print 1
 click
@@ -633,11 +634,19 @@ end
     assert_eq!(restored.run(108, None, 100).unwrap(), Yield::Advance);
     assert_eq!(
         restored.run(109, Some(Input::Advance), 100).unwrap(),
-        Yield::Timer { until_ms: 117 }
+        Yield::System(SystemRequest::WindowErase)
+    );
+    restored.set_window_erased(true);
+    assert!(!restored.scene().sprites[&2].visible);
+    restored.set_window_erased(false);
+    assert!(restored.scene().sprites[&2].visible);
+    assert_eq!(
+        restored.run(110, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 118 }
     );
     assert!(!restored.scene().text_window_visible);
     assert!(!restored.scene().sprites[&2].visible);
-    assert_eq!(restored.run(117, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(restored.run(118, None, 100).unwrap(), Yield::Advance);
     assert!(!restored.scene().sprites[&2].visible);
     assert!(restored.scene().sprites[&3].visible);
 }
