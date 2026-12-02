@@ -84,7 +84,11 @@ impl TextButtons {
     }
 
     pub(super) fn accepts(&self, id: i32) -> bool {
-        self.enabled && self.links.iter().any(|button| button.id == id)
+        self.enabled && self.contains(id)
+    }
+
+    pub(super) fn contains(&self, id: i32) -> bool {
+        self.links.iter().any(|button| button.id == id)
     }
 
     pub(super) fn highlight(&mut self, id: Option<i32>) {

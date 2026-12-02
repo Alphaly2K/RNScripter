@@ -248,6 +248,23 @@ impl Vm<'_> {
         true
     }
 
+    pub(super) fn remove_sprite_buttons(&mut self, slot: Option<u16>) {
+        let removed_ids: Vec<_> = self
+            .sprite_buttons
+            .extract_if(.., |button| slot.is_none_or(|slot| button.sprite_slot == slot))
+            .map(|button| button.id)
+            .collect();
+        for id in removed_ids {
+            if self.sprite_buttons.iter().any(|button| button.id == id) {
+                continue;
+            }
+            self.button_poses.remove(&id);
+            if id != 0 && !self.scene.text_buttons.contains(id) {
+                self.button_controls.remove(&id);
+            }
+        }
+    }
+
     pub(super) fn has_button(&self, id: i32) -> bool {
         self.scene.text_buttons.accepts(id)
             || self.scene.choice_buttons.contains_key(&id)

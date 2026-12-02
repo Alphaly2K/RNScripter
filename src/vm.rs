@@ -4397,12 +4397,20 @@ impl<'a> Vm<'a> {
             "csp" | "csp2" => {
                 count(&args, 1, 1)?;
                 let slot = self.number_expr(args[0])?;
-                let sprites = self.staged_sprite_layer(name == "csp2");
-                if slot == -1 {
-                    sprites.clear();
+                let slot = if slot == -1 {
+                    None
                 } else {
-                    let slot = u16::try_from(slot).map_err(|_| "invalid sprite slot")?;
+                    Some(u16::try_from(slot).map_err(|_| "invalid sprite slot")?)
+                };
+                let extended = name == "csp2";
+                let sprites = self.staged_sprite_layer(extended);
+                if let Some(slot) = slot {
                     sprites.remove(&slot);
+                } else {
+                    sprites.clear();
+                }
+                if !extended {
+                    self.remove_sprite_buttons(slot);
                 }
             }
             "allsphide" | "allspresume" => {

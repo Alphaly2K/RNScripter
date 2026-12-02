@@ -137,6 +137,76 @@ end
 }
 
 #[test]
+fn clearing_sprites_removes_only_their_buttons_and_actions_across_restore() {
+    for (command, retained, extended) in [
+        ("csp 7", &[8][..], true),
+        ("csp -1", &[][..], true),
+        ("csp2 7", &[17, 8][..], false),
+        ("csp2 -1", &[17, 8][..], false),
+    ] {
+        let program = Program::parse(&format!(
+            r#"*start
+lsp 7,":c/2;menu.bmp",0,0
+lsp 8,":c/3;menu.bmp",30,0
+lsp2 7,":c;rotated.bmp",0,0,100,100,0
+exbtn 7,17,"S6,(hover.ogg)"
+bsp 8,"","P8,2"
+{command}
+lsp 7,":c/2;portrait.bmp",0,0
+lsp 8,":c/3;portrait.bmp",30,0
+click
+btnwait2 %0
+spbtn 7,17
+spbtn 8,8
+btnwait2 %1
+end
+"#,
+        ))
+        .unwrap();
+        let mut vm = Vm::new(&program);
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+        let mut restored = Vm::new(&program);
+        restored
+            .restore_state(&vm.save_state().unwrap(), 100)
+            .unwrap();
+        restored.take_audio();
+        assert_eq!(
+            restored.run(100, Some(Input::Advance), 100).unwrap(),
+            Yield::Button
+        );
+        let scene = restored.scene();
+        let buttons: Vec<_> = scene
+            .sprite_buttons
+            .iter()
+            .map(|button| button.id)
+            .collect();
+        assert_eq!(buttons, retained, "{command}");
+        assert_eq!(
+            scene.extended_sprites.contains_key(&7),
+            extended,
+            "{command}"
+        );
+        assert_eq!(
+            restored.run(101, Some(Input::Button(0)), 100).unwrap(),
+            Yield::Button
+        );
+        assert!(restored.set_button_hover(Some(17)));
+        assert_eq!(
+            restored.take_audio().is_empty(),
+            !retained.contains(&17),
+            "{command}"
+        );
+        assert!(restored.set_button_hover(Some(8)));
+        let expected_cell = if retained.contains(&8) { 2 } else { 1 };
+        assert_eq!(
+            restored.scene().sprites[&8].cell,
+            expected_cell,
+            "{command}"
+        );
+    }
+}
+
+#[test]
 fn shift_jis_dialogue_displays_button_values_as_full_width_digits() {
     use rnscripter::{ScriptEncoding, ScriptFormat};
 
