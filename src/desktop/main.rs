@@ -716,7 +716,7 @@ fn run() -> HostResult<()> {
                     }
                 }
                 Event::MouseWheel { y, direction, .. }
-                    if y != 0 && input.is_none() && matches!(current, State::Button) =>
+                    if y != 0 && input.is_none() && vm.captures_wheel() =>
                 {
                     input = Some(Input::Wheel {
                         up: (y > 0) != (direction == MouseWheelDirection::Flipped),

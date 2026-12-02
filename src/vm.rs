@@ -2068,6 +2068,12 @@ impl<'a> Vm<'a> {
             || (self.button_keys.middle_click && matches!(self.pause, Some(Pause::Button { .. })))
     }
 
+    /// Whether the current button wait accepts a wheel event.
+    pub fn captures_wheel(&self) -> bool {
+        self.is_bexec_wait()
+            || (self.button_wheel_enabled && matches!(self.pause, Some(Pause::Button { .. })))
+    }
+
     /// Button IDs that should complete the current wait when the pointer moves over them.
     pub fn hover_activation_range(&self) -> Option<std::ops::RangeInclusive<i32>> {
         if !matches!(self.pause, Some(Pause::Button { .. })) {
@@ -2450,7 +2456,7 @@ impl<'a> Vm<'a> {
                             }
                         }
                         Some(Input::Advance) if *text_wait => (0, "RETURN".to_owned(), false),
-                        Some(Input::Wheel { up }) if bexec || self.button_wheel_enabled => {
+                        Some(Input::Wheel { up }) if self.captures_wheel() => {
                             if up {
                                 (-2, "WHEELUP".to_owned(), false)
                             } else {
