@@ -2865,11 +2865,8 @@ impl<'a> Vm<'a> {
             }
             "selectcolor" => {
                 count(&args, 2, 2)?;
-                let color = |arg| match self.background(arg)? {
-                    Background::Color(color) => Ok(color),
-                    Background::Image(_) => Err("selectcolor expects a color".to_owned()),
-                };
-                self.scene.choice_colors = Some([color(args[0])?, color(args[1])?]);
+                self.scene.choice_colors =
+                    Some([self.color_expr(args[0])?, self.color_expr(args[1])?]);
             }
             "selectvoice" => {
                 count(&args, 3, 3)?;
@@ -4309,9 +4306,7 @@ impl<'a> Vm<'a> {
                     *number = self.number_expr(argument)?;
                 }
                 let [value, x, y, max_width, height, max_value] = numbers;
-                let Background::Color(color) = self.background(args[7])? else {
-                    return Err("bar expects a color".into());
-                };
+                let color = self.color_expr(args[7])?;
                 if max_width > 0 && height > 0 && value > 0 && max_value > 0 {
                     let width = i64::from(max_width) * i64::from(value) / i64::from(max_value);
                     let width = width.min(i64::from(i32::MAX)) as i32;
@@ -5060,6 +5055,19 @@ impl<'a> Vm<'a> {
                 return Ok((result, tail));
             };
             input = next.trim_start();
+        }
+    }
+
+    fn color_expr(&self, input: &str) -> Exec<[u8; 3]> {
+        match input {
+            "black" => return Ok([0; 3]),
+            "white" => return Ok([255; 3]),
+            _ => {}
+        }
+        let value = self.string_expr(input)?;
+        match dialogue_color_prefix(&value) {
+            Some((color, "")) => Ok(color),
+            _ => Err(format!("expected a #RRGGBB color, got {value:?}")),
         }
     }
 

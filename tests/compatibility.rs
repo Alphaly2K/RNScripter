@@ -379,16 +379,17 @@ fn settings_bars_publish_and_restore_with_the_game_window_state() {
     use rnscripter::Bar;
 
     let program = Program::parse(
-        r#"*start
+        r##"*start
 isfull %0
-bar 2,35,10,20,200,6,100,#4488FF
+mov $2,"#44"+"88FF"
+bar 2,35,10,20,200,6,100,$2
 click
 print 1
 click
 barclear
 print 1
 end
-"#,
+"##,
     )
     .unwrap();
     let mut vm = Vm::new(&program);

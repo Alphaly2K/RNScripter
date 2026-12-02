@@ -157,14 +157,10 @@ impl Vm<'_> {
     }
 
     pub(super) fn set_menu_select_colors(&mut self, args: &[&str]) -> Exec {
-        let color = |arg| match self.background(arg)? {
-            Background::Color(color) => Ok(color),
-            Background::Image(_) => Err("menuselectcolor expects a color".to_owned()),
-        };
         self.menu_select_colors = Some(MenuSelectColors {
-            selected: color(args[0])?,
-            normal: color(args[1])?,
-            unavailable: color(args[2])?,
+            selected: self.color_expr(args[0])?,
+            normal: self.color_expr(args[1])?,
+            unavailable: self.color_expr(args[2])?,
         });
         Ok(())
     }

@@ -653,7 +653,8 @@ insertmenu "About",VERSION,2
 versionstr "試作版, 1.0","制作チーム"
 killmenu 1
 killmenu 2
-menuselectcolor #ff0000,#00ff00,#0000ff
+stralias selected,#ff0000
+menuselectcolor selected,#00ff00,#0000ff
 menuselectvoice "open.wav","","hover.wav","choose.wav","warning.wav","yes.wav","no.wav"
 rmenu "Save",save
 game
@@ -736,7 +737,7 @@ fn choice_sounds_follow_input_without_replaying_open_on_restore() {
     let program = Program::parse(
         r#"*define
 selectvoice "open.wav","hover.wav","confirm.wav"
-selectcolor #123456,#abcdef
+selectcolor #123456+"",#abcdef
 game
 *start
 selnum %0,"One","Two"
