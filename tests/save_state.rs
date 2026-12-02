@@ -531,6 +531,47 @@ return
 }
 
 #[test]
+fn text_hook_return_uses_an_optional_label_after_restore() {
+    let program = Program::parse(
+        r#"*define
+textgosub *hook
+game
+*start
+`First@Continued/
+mov $0,"*branch"
+`Second@Hidden
+mov %0,99
+end
+*branch
+mov %0,2
+end
+*hook
+click
+return $0
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().visible_text(), "First");
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 100)
+        .unwrap();
+    assert_eq!(
+        restored.run(100, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(restored.scene().visible_text().contains("Continued"));
+    assert_eq!(
+        restored.run(101, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(restored.number(0), 2);
+    assert!(!restored.scene().visible_text().contains("Hidden"));
+}
+
+#[test]
 fn subroutine_arguments_survive_a_save_before_getparam() {
     for (definitions, multiply, append) in [
         (

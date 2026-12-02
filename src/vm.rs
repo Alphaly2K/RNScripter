@@ -3217,11 +3217,26 @@ impl<'a> Vm<'a> {
                 if self.current_loop().is_some() {
                     return Err("return inside an unfinished for loop".into());
                 }
+                let saved = self.calls.last().copied().ok_or("return without gosub")?;
+                let target = if let Some(argument) = args.first() {
+                    let label = if argument.starts_with('*') {
+                        Cow::Borrowed(*argument)
+                    } else {
+                        Cow::Owned(self.string_expr(argument)?)
+                    };
+                    if label.starts_with('*') {
+                        Some(self.label(&label)?)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 let depth = self.calls.len();
+                self.calls.pop();
                 self.call_arguments.remove(&depth);
                 self.text_waits.remove(&depth);
-                let saved = self.calls.pop().ok_or("return without gosub")?;
-                if !args.is_empty()
+                if target.is_some()
                     && self
                         .deferred_click_text
                         .get(&(depth - 1))
@@ -3229,16 +3244,13 @@ impl<'a> Vm<'a> {
                 {
                     self.deferred_click_text.remove(&(depth - 1));
                 }
-                self.pc = match args.first() {
-                    Some(label) => self.label(label)?,
-                    None => saved,
-                };
-                self.finish_load_return(depth, args.is_empty(), now_ms)?;
+                self.pc = target.unwrap_or(saved);
+                self.finish_load_return(depth, target.is_none(), now_ms)?;
                 let leaving_pretext = self.pretext_depth == Some(depth);
                 if leaving_pretext {
                     self.pretext_depth = None;
                 }
-                if leaving_pretext && args.is_empty() {
+                if leaving_pretext && target.is_none() {
                     let program = self.program.clone();
                     let Some(Op::Text {
                         text,
