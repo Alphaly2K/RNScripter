@@ -5081,7 +5081,7 @@ impl<'a> Vm<'a> {
 
     fn effect_parameters(&self, args: &[&str]) -> Exec<Effect> {
         let kind = self.sprite_slot(args[0])?;
-        if !(1..=18).contains(&kind) {
+        if !matches!(kind, 1..=18 | 99) {
             return Err(format!("unsupported effect kind {kind}"));
         }
         let duration_ms = match (kind, args.get(1)) {
@@ -5090,7 +5090,13 @@ impl<'a> Vm<'a> {
                 u32::try_from(self.number_expr(raw)?).map_err(|_| "negative effect duration")?
             }
         };
-        let mask = args.get(2).map(|raw| self.string_expr(raw)).transpose()?;
+        let variant = args.get(2).map(|raw| self.string_expr(raw)).transpose()?;
+        // An unavailable DLL transition falls back to a crossfade.
+        let (kind, mask) = if kind == 99 {
+            (10, None)
+        } else {
+            (kind, variant)
+        };
         Ok(Effect {
             kind,
             duration_ms,

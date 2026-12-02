@@ -367,6 +367,59 @@ fn wave_demo_keeps_script_wave_playback_during_fast_forward() {
 }
 
 #[test]
+fn dll_effects_use_a_timed_crossfade_in_inline_and_tagged_transitions() {
+    use rnscripter::Effect;
+
+    let program = Program::parse(
+        r#"*define
+filelog
+effect 2,99,500,"plug-in.dll/option"
+game
+*start
+bg black,1
+click
+bg white,99,1000,"effectdll.dll"
+click
+bg black,2
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(
+        vm.run(2, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 1002 }
+    );
+    assert_eq!(
+        vm.scene().effect.as_ref(),
+        Some(&Effect {
+            kind: 10,
+            duration_ms: 1000,
+            mask: None
+        })
+    );
+    assert_eq!(
+        vm.run(1001, None, 100).unwrap(),
+        Yield::Timer { until_ms: 1002 }
+    );
+    assert_eq!(vm.run(1002, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(
+        vm.run(1003, Some(Input::Advance), 100).unwrap(),
+        Yield::Timer { until_ms: 1503 }
+    );
+    assert_eq!(
+        vm.scene().effect.as_ref(),
+        Some(&Effect {
+            kind: 10,
+            duration_ms: 500,
+            mask: None
+        })
+    );
+    assert_eq!(vm.run(1503, None, 100).unwrap(), Yield::End);
+}
+
+#[test]
 fn window_effect_and_quake_expose_distinct_host_state() {
     let program = Program::parse(
         r#"*define
