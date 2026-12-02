@@ -95,7 +95,8 @@ pub(super) fn spb(bytes: &[u8], length: usize) -> Result<Vec<u8>, NsaError> {
     let total = stride
         .checked_mul(height)
         .and_then(|pixels| HEADER.checked_add(pixels))
-        .filter(|&total| total == length)
+        // Some NSA entries round the BMP file size up to a four-byte boundary.
+        .filter(|&total| total == length || total.checked_next_multiple_of(4) == Some(length))
         .ok_or(INVALID_SIZE)?;
     let pixel_count = width * height;
     let minimum_bits = 3 * (8 + 3 * ((pixel_count - 1).div_ceil(4) as u64));
@@ -181,7 +182,9 @@ mod tests {
             &bmp[54..],
             [4, 10, 20, 3, 10, 20, 0, 0, 1, 10, 20, 2, 10, 20, 0, 0]
         );
+        assert_eq!(spb(&packed, 72).unwrap(), bmp);
         assert!(spb(&packed, 69).is_err());
+        assert!(spb(&packed, 71).is_err());
         assert!(spb(&packed[..8], 70).is_err());
     }
 }
