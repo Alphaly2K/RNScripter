@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use rnscripter::{Input, Program, Vm, Yield};
 
@@ -140,6 +140,35 @@ end
         Yield::End
     );
     assert_eq!(restored.number(1), 2);
+}
+
+#[test]
+fn pending_choices_get_translation_before_history_fills_the_request_budget() {
+    let program =
+        Program::parse("*start\n前のページ\\\nselnum %0,\"戻る\",\"進む\"\nend\n").unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert!(matches!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Choice(_)
+    ));
+
+    let remaining = Mutex::new(2usize);
+    vm.set_text_translator(move |source| {
+        let mut remaining = remaining.lock().unwrap();
+        *remaining = remaining.checked_sub(1)?;
+        let translation = match source {
+            "戻る" => "Back",
+            "進む" => "Continue",
+            "前のページ" => "Previous page",
+            _ => unreachable!(),
+        };
+        Some(translation.into())
+    });
+    assert_eq!(
+        vm.run(2, None, 100).unwrap(),
+        Yield::Choice(&["Back".into(), "Continue".into()])
+    );
 }
 
 #[test]

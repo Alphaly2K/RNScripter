@@ -1624,8 +1624,6 @@ impl<'a> Vm<'a> {
             &mut self.scene.translation_spans,
             self.translator.as_ref(),
         );
-        self.dialogue_log
-            .refresh_translations(self.translator.as_ref());
         if let Some(Pause::Choice { options, .. }) = &self.pause {
             let presented = self.present_options(options);
             if let Some(Pause::Choice {
@@ -1642,6 +1640,9 @@ impl<'a> Vm<'a> {
         {
             button.translation = translate(self.translator.as_ref(), &button.caption);
         }
+        // The Host may have a bounded translation queue. Submit visible text first.
+        self.dialogue_log
+            .refresh_translations(self.translator.as_ref());
     }
 
     fn pretext_line(program: &Program, address: usize) -> Option<&Op> {
