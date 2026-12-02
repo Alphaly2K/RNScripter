@@ -1183,6 +1183,66 @@ end
 }
 
 #[test]
+fn old_movie_layer_uses_its_sprite_slot_and_restores_settings() {
+    use rnscripter::{LayerEffect, OldMovieSettings};
+
+    let program = Program::parse(
+        r#"*define
+setlayer 2,100,"oldmovie.dll/0"
+filelog
+game
+*start
+lsp 9,":c;still.bmp",20,30
+lsp 4,"*2"
+layermessage 2,"s|6,12,0,25,500,9"
+print 1
+click
+csp 4
+print 1
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(
+        vm.run(0, None, 100).unwrap(),
+        Yield::ImageAccess("still.bmp")
+    );
+    assert_eq!(
+        vm.run(0, Some(Input::ImageAccessed(true)), 100).unwrap(),
+        Yield::Advance
+    );
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 0)
+        .unwrap();
+    let scene = restored.scene();
+    assert_eq!(scene.sprites[&4].layer_id(), Some(2));
+    assert_eq!(scene.sprites[&9].layer_id(), None);
+    assert_eq!((scene.sprites[&9].x, scene.sprites[&9].y), (20, 30));
+    assert_eq!(
+        scene.layers[&2],
+        LayerEffect::OldMovie {
+            interval_ms: 100,
+            settings: Some(OldMovieSettings {
+                blur: 3,
+                noise: 12,
+                glow: 0,
+                scratches: 25,
+                dust: 400,
+                dust_sprite: Some(9),
+            }),
+        }
+    );
+    assert_eq!(
+        restored.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert!(!restored.scene().sprites.contains_key(&4));
+    assert!(restored.scene().sprites.contains_key(&9));
+}
+
+#[test]
 fn atlas_blits_survive_a_timed_save_and_end_at_the_next_graphics_update() {
     let program = Program::parse(
         r#"*start

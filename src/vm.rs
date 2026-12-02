@@ -82,8 +82,18 @@ pub struct Sprite {
 }
 
 impl Sprite {
+    /// The effect layer referenced by this slot, if the slot contains a layer.
+    pub fn layer_id(&self) -> Option<u16> {
+        if self.multiline_text.is_some() {
+            return None;
+        }
+        layer_sprite_id(&self.image)
+    }
+
     fn cell_count(&self) -> Exec<u16> {
-        if let Some(style) = &self.multiline_text {
+        if self.layer_id().is_some() {
+            Ok(1)
+        } else if let Some(style) = &self.multiline_text {
             Ok(style.colors.len() as u16)
         } else if TextImageSpec::is_tagged(&self.image) {
             Ok(TextImageSpec::parse(&self.image)?.colors.len() as u16)
@@ -247,6 +257,45 @@ pub struct ScreenBlit {
     pub source: [i32; 4],
 }
 
+/// State for a filter drawn at the slot of a matching layer sprite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LayerEffect {
+    OldMovie {
+        interval_ms: u32,
+        settings: Option<OldMovieSettings>,
+    },
+}
+
+/// Script parameters for the old movie filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OldMovieSettings {
+    pub blur: u8,
+    pub noise: u8,
+    pub glow: u8,
+    pub scratches: u16,
+    pub dust: u16,
+    pub dust_sprite: Option<u16>,
+}
+
+impl OldMovieSettings {
+    fn parse(message: &str) -> Option<Self> {
+        let mut values = message.strip_prefix("s|")?.split(',');
+        let mut next = || values.next()?.trim().parse::<i32>().ok();
+        Some(Self {
+            blur: next()?.clamp(0, 3) as u8,
+            noise: next()?.clamp(0, 24) as u8,
+            glow: next()?.clamp(0, 24) as u8,
+            scratches: next()?.clamp(0, 400) as u16,
+            dust: next()?.clamp(0, 400) as u16,
+            dust_sprite: u16::try_from(next()?).ok(),
+        })
+    }
+}
+
+fn layer_sprite_id(image: &str) -> Option<u16> {
+    image.strip_prefix('*')?.parse().ok()
+}
+
 /// The published frame in script coordinates. Paint sprites from largest slot to smallest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scene {
@@ -254,6 +303,9 @@ pub struct Scene {
     #[serde(default, skip_serializing_if = "SceneFilter::is_identity")]
     pub filter: SceneFilter,
     pub sprites: BTreeMap<u16, Sprite>,
+    /// Look up a layer here when a visible sprite refers to its ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub layers: BTreeMap<u16, LayerEffect>,
     /// Separate extended sprite slots, drawn above the ordinary sprites.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extended_sprites: BTreeMap<u16, Sprite>,
@@ -412,6 +464,7 @@ impl Default for Scene {
             background: Background::Color([0, 0, 0]),
             filter: SceneFilter::default(),
             sprites: BTreeMap::new(),
+            layers: BTreeMap::new(),
             extended_sprites: BTreeMap::new(),
             bars: BTreeMap::new(),
             sprites_hidden: false,
@@ -2496,7 +2549,13 @@ impl<'a> Vm<'a> {
         self.scene.line_break_rules.enabled = true;
         self.scene.line_break_rules.reset_indent();
         self.choice_hover = None;
+        let mut layers = std::mem::take(&mut self.scene.layers);
+        for layer in layers.values_mut() {
+            let LayerEffect::OldMovie { settings, .. } = layer;
+            *settings = None;
+        }
         self.scene = Scene {
+            layers,
             line_break_rules: std::mem::take(&mut self.scene.line_break_rules),
             dialogue_font: self.scene.dialogue_font.take(),
             text_shadow_offset: self.scene.text_shadow_offset,
@@ -2579,6 +2638,36 @@ impl<'a> Vm<'a> {
                     "righttup" => ImageTransparency::KeyTopRight,
                     _ => return Err("unknown transmode transparency mode".into()),
                 };
+            }
+            "setlayer" => {
+                count(&args, 3, 3)?;
+                let id = self.sprite_slot(args[0])?;
+                let interval_ms = self.number_expr(args[1])?.max(0) as u32;
+                let plugin = self.string_expr(args[2])?;
+                if plugin
+                    .split(['/', '\\'])
+                    .any(|part| part.eq_ignore_ascii_case("oldmovie.dll"))
+                {
+                    self.scene.layers.insert(
+                        id,
+                        LayerEffect::OldMovie {
+                            interval_ms,
+                            settings: None,
+                        },
+                    );
+                }
+            }
+            "layermessage" => {
+                count(&args, 2, 2)?;
+                let id = self.sprite_slot(args[0])?;
+                let message = self.string_expr(args[1])?;
+                if let Some(LayerEffect::OldMovie { settings, .. }) = self.scene.layers.get_mut(&id)
+                {
+                    if let Some(next) = OldMovieSettings::parse(&message) {
+                        *settings = Some(next);
+                    }
+                    self.return_value = 0;
+                }
             }
             "game" => {
                 count(&args, 0, 0)?;
@@ -4037,16 +4126,35 @@ impl<'a> Vm<'a> {
             "lsp" | "lsph" | "lsp2" | "lsph2" => {
                 let extended = name.ends_with('2');
                 let required = if extended { 7 } else { 4 };
-                count(&args, required, required + 1)?;
+                count(&args, 2, required + 1)?;
                 let slot = self.sprite_slot(args[0])?;
+                let image = self.string_expr(args[1])?;
+                if layer_sprite_id(&image).is_some() {
+                    self.staged_sprite_layer(extended).insert(
+                        slot,
+                        Sprite {
+                            image,
+                            x: 0,
+                            y: 0,
+                            opacity: 255,
+                            visible: matches!(name, "lsp" | "lsp2"),
+                            cell: 0,
+                            text_font_size: None,
+                            text_font: None,
+                            multiline_text: None,
+                            animation: None,
+                            transform: None,
+                        },
+                    );
+                    return Ok(());
+                }
+                count(&args, required, required + 1)?;
                 let transform = if extended {
                     Some(self.sprite_transform(&args[4..7])?)
                 } else {
                     None
                 };
-                let image = self
-                    .image_transparency
-                    .resolve_default(self.string_expr(args[1])?);
+                let image = self.image_transparency.resolve_default(image);
                 let mut text_font = None;
                 let text_font_size = if TextImageSpec::is_tagged(&image) {
                     let spec = TextImageSpec::parse(&image)?;

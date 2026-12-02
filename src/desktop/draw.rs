@@ -398,6 +398,9 @@ impl<'a> Draw<'a> {
     }
 
     fn sprite(&mut self, canvas: &mut Canvas<Window>, sprite: &Sprite) -> HostResult<()> {
+        if sprite.layer_id().is_some() {
+            return Ok(());
+        }
         let (texture, source, [r, g, b]) = self.sprite_image(sprite)?;
         texture.set_alpha_mod(sprite.opacity);
         texture.set_color_mod(r, g, b);
@@ -900,6 +903,9 @@ impl<'a> Draw<'a> {
     }
 
     pub fn sprite_size(&mut self, scene: &Scene, sprite: &Sprite) -> HostResult<[u32; 2]> {
+        if sprite.layer_id().is_some() {
+            return Ok([0; 2]);
+        }
         self.sync_text_style(scene);
         let (_, rect, _) = self.sprite_image(sprite)?;
         Ok([rect.width(), rect.height()])
@@ -975,6 +981,9 @@ impl<'a> Draw<'a> {
     }
 
     fn sprite_alpha(&mut self, sprite: &Sprite, position: [i64; 2]) -> HostResult<u8> {
+        if sprite.layer_id().is_some() {
+            return Ok(0);
+        }
         if let Some((key, _)) = self.sprite_text_image(sprite)? {
             return Ok(self
                 .text_images
