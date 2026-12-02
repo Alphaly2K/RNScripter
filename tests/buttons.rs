@@ -1277,6 +1277,28 @@ end
 }
 
 #[test]
+fn ordinary_button_waits_stop_fast_forward_before_accepting_input() {
+    for command in ["btnwait", "btnwait2"] {
+        let program = Program::parse(&format!(
+            "*start\nisskip %0\nbtn 7,0,0,10,10,0,0\n{command} %1\nisskip %2\nend\n"
+        ))
+        .unwrap();
+        let mut vm = Vm::new(&program);
+        vm.set_fast_forwarding(true);
+
+        assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+        assert_eq!(vm.number(0), 1);
+        assert!(vm.take_stop_skip_request(), "{command}");
+        assert_eq!(
+            vm.run(1, Some(Input::AdvanceSilently), 100).unwrap(),
+            Yield::Button
+        );
+        assert_eq!(vm.run(2, Some(Input::Button(7)), 100).unwrap(), Yield::End);
+        assert_eq!([vm.number(1), vm.number(2)], [7, 0], "{command}");
+    }
+}
+
+#[test]
 fn fast_forward_only_completes_the_bexec_wait_automatically() {
     let program = Program::parse("*start\nbexec $0,%0\nbtnwait %1\nend\n").unwrap();
     for already_skipping in [false, true] {

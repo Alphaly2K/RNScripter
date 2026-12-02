@@ -3949,7 +3949,8 @@ impl<'a> Vm<'a> {
                     count(&args, 1, 1)?;
                     (Some(self.number_target(args[0])?), None)
                 };
-                if matches!(name, "btnwait" | "btnwait2") && !self.keep_text_during_buttons {
+                let ordinary_wait = matches!(name, "btnwait" | "btnwait2");
+                if ordinary_wait && !self.keep_text_during_buttons {
                     self.scene.text_window_visible = false;
                 }
                 self.scene.sprite_buttons.clear();
@@ -3983,6 +3984,10 @@ impl<'a> Vm<'a> {
                     }
                 }
                 self.apply_button_default();
+                if ordinary_wait && self.fast_forwarding {
+                    self.stop_skip_pending = true;
+                    self.fast_forwarding = false;
+                }
                 let text_wait = name == "textbtnwait";
                 let automatic = (text_wait && self.button_timeout_ms.is_none())
                     .then(|| self.dialogue_deadline(now_ms))
