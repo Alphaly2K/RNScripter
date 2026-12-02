@@ -203,10 +203,15 @@ fn parse_fields(text: &str) -> Exec<Vec<String>> {
         }
         fields.push(field);
         match input.next() {
-            Some('\r') => {
-                input.next_if_eq(&'\n');
+            Some(end @ ('\r' | '\n')) => {
+                if end == '\r' {
+                    input.next_if_eq(&'\n');
+                }
+                if input.peek().is_none() {
+                    return Ok(fields);
+                }
             }
-            Some(',' | '\n') => {}
+            Some(',') => {}
             None => return Ok(fields),
             Some(_) => return Err("expected a separator after a quoted CSV field".into()),
         }
@@ -225,5 +230,22 @@ fn append_field(row: &mut String, field: &str) {
         row.push('"');
     } else {
         row.push_str(field);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_fields;
+
+    #[test]
+    fn final_line_ending_does_not_add_an_empty_record() {
+        for ending in ["", "\r\n", "\n", "\r"] {
+            assert_eq!(
+                parse_fields(&format!("name,5{ending}")).unwrap(),
+                ["name", "5"]
+            );
+        }
+        assert_eq!(parse_fields("name,\r\n").unwrap(), ["name", ""]);
+        assert_eq!(parse_fields("name\n\n").unwrap(), ["name", ""]);
     }
 }
