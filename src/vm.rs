@@ -930,6 +930,7 @@ pub struct Vm<'a> {
     pretext_hook: Option<usize>,
     pretext_depth: Option<usize>,
     dialogue_continued: bool,
+    dialogue_page_break_pending: bool,
     dialogue_log: DialogueLog,
     load_hook: Option<usize>,
     load_return: Option<LoadReturn>,
@@ -1109,6 +1110,7 @@ impl<'a> Vm<'a> {
             pretext_hook: None,
             pretext_depth: None,
             dialogue_continued: false,
+            dialogue_page_break_pending: false,
             dialogue_log: DialogueLog::default(),
             load_hook: None,
             load_return: None,
@@ -1508,7 +1510,7 @@ impl<'a> Vm<'a> {
                     literal,
                     starts_line,
                 } => self
-                    .prepare_dialogue_save_point(*starts_line, now_ms)
+                    .prepare_dialogue_line(*starts_line, now_ms)
                     .and_then(|()| {
                         let depth = self.calls.len();
                         if self
@@ -1686,8 +1688,14 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
-    fn prepare_dialogue_save_point(&mut self, starts_line: bool, now_ms: u64) -> Exec {
-        if !starts_line || !self.page_save_point_pending {
+    fn prepare_dialogue_line(&mut self, starts_line: bool, now_ms: u64) -> Exec {
+        if !starts_line {
+            return Ok(());
+        }
+        if self.dialogue_page_break_pending {
+            self.advance_page();
+        }
+        if !self.page_save_point_pending {
             return Ok(());
         }
         if self.manual_save_points {
@@ -1715,6 +1723,9 @@ impl<'a> Vm<'a> {
         if deferred.as_ref().is_some_and(|text| text.line_break) {
             self.finish_text(TextWait::None, now_ms);
             return Ok(());
+        }
+        if self.dialogue_page_break_pending {
+            self.advance_page();
         }
         let start = self.scene.text.len();
         let controls_only = !literal && {
@@ -2574,6 +2585,7 @@ impl<'a> Vm<'a> {
     }
 
     fn clear_text(&mut self) {
+        self.dialogue_page_break_pending = false;
         self.page_save_point_pending = true;
         self.dialogue_log.tag = None;
         self.dialogue_continued = false;
@@ -2616,6 +2628,7 @@ impl<'a> Vm<'a> {
         self.calls.clear();
         self.pretext_depth = None;
         self.dialogue_continued = false;
+        self.dialogue_page_break_pending = false;
         self.text_waits.clear();
         self.deferred_click_text.clear();
         self.click_trap = ClickTrap::default();
@@ -2986,11 +2999,15 @@ impl<'a> Vm<'a> {
                 let destination = self.number_target(args[0])?;
                 self.write_number(destination, i32::from(self.text_hook_is_page()));
             }
-            "texec" => {
+            "texec" | "texec2" => {
                 count(&args, 0, 0)?;
                 let next_page = self.text_hook_is_page();
                 if next_page {
-                    self.advance_page();
+                    if name == "texec2" {
+                        self.dialogue_page_break_pending = true;
+                    } else {
+                        self.advance_page();
+                    }
                 }
                 self.saving_allowed = true;
                 if !self.manual_save_points && (next_page || self.text_waits.is_empty()) {

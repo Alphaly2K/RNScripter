@@ -549,6 +549,74 @@ end
 }
 
 #[test]
+fn texec2_keeps_dialogue_until_the_next_line_even_after_restoring_a_choice() {
+    let program = Program::parse(
+        r#"*define
+textgosub *wait
+game
+*start
+`First@ page\
+`Second page
+end
+*wait
+ispage %0
+texec2
+if %0=0 return
+btndef ""
+btn 1,10,10,20,20,0,0
+btnwait %1
+wait 20
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Button);
+    assert_eq!(vm.scene().text, "First page");
+
+    let mut restored = Vm::new(&program);
+    restored
+        .load_game_at(&vm.save_game_at(0).unwrap(), 10)
+        .unwrap();
+    assert_eq!(restored.scene().text, "First page");
+    assert_eq!(
+        restored.run(11, Some(Input::Button(1)), 100).unwrap(),
+        Yield::Timer { until_ms: 31 }
+    );
+    assert_eq!(restored.number(1), 1);
+    assert_eq!(restored.scene().text, "First page");
+    assert_eq!(restored.run(31, None, 100).unwrap(), Yield::End);
+    assert_eq!(restored.scene().text, "Second page\n");
+    assert_eq!(
+        restored.lookback_pages().collect::<Vec<_>>(),
+        ["Second page\n", "First page"]
+    );
+}
+
+#[test]
+fn texec2_breaks_the_page_when_puttext_resumes_with_more_dialogue() {
+    let program = Program::parse(
+        r#"*define
+textgosub *wait
+game
+*start
+puttext `First page\Second page
+end
+*wait
+texec2
+wait 20
+return
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Timer { until_ms: 20 });
+    assert_eq!(vm.scene().text, "First page");
+    assert_eq!(vm.run(20, None, 100).unwrap(), Yield::End);
+    assert_eq!(vm.scene().text, "Second page\n");
+}
+
+#[test]
 fn automatic_dialogue_button_ids_restart_on_the_next_page_after_loading() {
     let program = Program::parse(
         r#"*define

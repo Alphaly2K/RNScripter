@@ -188,6 +188,8 @@ pub(super) struct Snapshot {
     #[serde(default)]
     dialogue_continued: bool,
     #[serde(default)]
+    dialogue_page_break_pending: bool,
+    #[serde(default)]
     dialogue_log: DialogueLog,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     load_hook: Option<usize>,
@@ -906,6 +908,7 @@ impl Vm<'_> {
             pretext_hook: self.pretext_hook,
             pretext_depth: self.pretext_depth,
             dialogue_continued: self.dialogue_continued,
+            dialogue_page_break_pending: self.dialogue_page_break_pending,
             dialogue_log: self.dialogue_log.clone(),
             load_hook: self.load_hook,
             load_return: self.load_return.clone(),
@@ -1264,6 +1267,7 @@ impl Vm<'_> {
         self.pretext_hook = state.pretext_hook;
         self.pretext_depth = state.pretext_depth;
         self.dialogue_continued = state.dialogue_continued;
+        self.dialogue_page_break_pending = state.dialogue_page_break_pending;
         self.dialogue_log = state.dialogue_log;
         self.load_hook = state.load_hook;
         self.load_return = state.load_return;
