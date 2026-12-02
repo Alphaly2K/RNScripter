@@ -505,6 +505,51 @@ fn wave_demo_keeps_script_wave_playback_during_fast_forward() {
 }
 
 #[test]
+fn background_resolves_string_expressions_before_loading_an_image() {
+    let program = Program::parse(
+        r##"*define
+filelog
+stralias palette,#12AB34
+stralias filename,"cover"
+game
+*start
+bg palette,1
+click
+mov $0,"#11"+"2233"
+bg $0,1
+click
+bg "white",1
+click
+bg filename+".bmp",1
+end
+"##,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().background, Background::Color([0x12, 0xab, 0x34]));
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().background, Background::Color([0x11, 0x22, 0x33]));
+    assert_eq!(
+        vm.run(2, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(vm.scene().background, Background::Color([255; 3]));
+    assert_eq!(
+        vm.run(3, Some(Input::Advance), 100).unwrap(),
+        Yield::ImageAccess("cover.bmp")
+    );
+    assert_eq!(
+        vm.run(4, Some(Input::ImageAccessed(true)), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!(vm.scene().background, Background::Image("cover.bmp".into()));
+}
+
+#[test]
 fn dll_effects_use_a_timed_crossfade_in_inline_and_tagged_transitions() {
     use rnscripter::Effect;
 

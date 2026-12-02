@@ -4218,7 +4218,14 @@ impl<'a> Vm<'a> {
             "bg" => {
                 count(&args, 2, 4)?;
                 let effect = self.effect(&args[1..])?;
-                let background = self.background(args[0])?;
+                let background = match self.background(args[0])? {
+                    Background::Image(path)
+                        if path.starts_with('#') || matches!(path.as_str(), "black" | "white") =>
+                    {
+                        self.background(&path)?
+                    }
+                    background => background,
+                };
                 if let Background::Image(path) = &background {
                     self.queue_image_read(path);
                 }
