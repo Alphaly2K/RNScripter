@@ -2473,6 +2473,41 @@ end
 }
 
 #[test]
+fn for_loops_use_the_clamped_counter_after_loading() {
+    let program = Program::parse(
+        r#"*define
+intlimit 0,0,2
+game
+*start
+for %0=1 to 2
+inc %1
+if %1=3 break
+click
+next
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(
+        vm.run(1, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!([vm.number(0), vm.number(1)], [2, 2]);
+
+    let mut restored = Vm::new(&program);
+    restored
+        .restore_state(&vm.save_state().unwrap(), 10)
+        .unwrap();
+    assert_eq!(
+        restored.run(10, Some(Input::Advance), 100).unwrap(),
+        Yield::End
+    );
+    assert_eq!([restored.number(0), restored.number(1)], [2, 3]);
+}
+
+#[test]
 fn clickstr_page_wait_reveals_one_segment_and_restores_the_text_hook() {
     for (columns, rows, direction) in [(10, 2, 0), (2, 10, 1)] {
         let program = Program::parse(&format!(

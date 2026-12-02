@@ -3268,7 +3268,7 @@ impl<'a> Vm<'a> {
                 let frame = self.current_loop().ok_or("next without for")?;
                 let value = self.number(frame.slot).wrapping_add(frame.step);
                 self.write_number(NumberTarget::Scalar(frame.slot), value);
-                if frame.is_past_end(value) {
+                if frame.is_past_end(self.number(frame.slot)) {
                     self.loops.pop();
                 } else {
                     self.pc = frame.body;

@@ -38,7 +38,7 @@ The first desktop milestone is complete. The Rust core exposes script state, ren
 - `date` and `time` use the host’s local calendar and clock while VM timers use the supplied monotonic clock. The desktop and terminal hosts verified both commands with a configured timezone.
 - `len`, `mid`, and `itoa2` follow the script’s Shift-JIS or UTF-8 mode. `atoi` reads a decimal prefix. Tests cover mixed Japanese text and signed values in both encodings.
 - `split` and `splitstring` assign text and decimal pieces to string, numeric, and array destinations. `sin`, `cos`, and `tan` accept degrees and return values scaled by 1000.
-- `intlimit` clamps numeric variable writes. Save states preserve the limits, including during a pending button wait.
+- `intlimit` clamps numeric variable writes. `next` tests the stored counter after clamping. Save states preserve the limits during an active loop or button wait.
 - `loadgosub` runs after a game slot is restored. An in-progress dialogue reveal finishes before the callback. Pending waits resume after it returns, and saves made in the callback resume the same invocation. Desktop scripted loads and terminal menu loads passed a round trip.
 - Button waits return legacy codes for keys requested with `getenter`, `gettab`, `getfunction`, `getcursor`, `getpageup`, `getpage`, and `getmclick`. The engine also accepts `getpagedown` for Page Down alone. `getinsert` returns `-50` for Insert, and `getzxc` returns `-51` to `-53` for Z, X, and C. Save states retain these requests. Completing the wait or running `btndef` clears them.
 - Enter submits an empty button hit when the pointer is outside the buttons. `getenter` takes precedence when the script requests the key code.
