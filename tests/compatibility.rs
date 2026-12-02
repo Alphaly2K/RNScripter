@@ -1472,11 +1472,13 @@ labellog
 stralias prefix,"画面"
 stralias marker,"+|"
 stralias route,"*rou"
+stralias palette,#12AB34
 game
 *start
 mov $1,"終"
 mov $2,"te"
 mov $0,prefix + marker + $1
+mov $4,palette + #567890
 add $0,"/"+$1
 click
 if prefix + marker + $1 + "/" + $1 = $0 + "" && %0+1=1 mov %0,1
@@ -1486,7 +1488,7 @@ mov %0,99
 if lchk *Han + "dle" goto route + $2
 end
 *route
-if *Ta + "il"=$3 & $3="*tail" & lchk "*ROU" + $2 mov %1,2
+if #12AB34 + #567890 = $4 if *Ta + "il"=$3 & $3="*tail" & lchk "*ROU" + $2 mov %1,2
 end
 *handle
 click

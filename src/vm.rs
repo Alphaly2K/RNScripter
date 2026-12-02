@@ -4920,7 +4920,7 @@ impl<'a> Vm<'a> {
             Number(i32),
         }
         let alias = command.to_ascii_lowercase();
-        let is_string = input.starts_with(['"', '$', '*'])
+        let is_string = input.starts_with(['"', '$', '*', '#'])
             || (self.string_aliases.contains_key(&alias)
                 && !self.number_aliases.contains_key(&alias));
         let (left, rhs) = if is_string {
@@ -5026,6 +5026,8 @@ impl<'a> Vm<'a> {
             } else {
                 let value = if atom.starts_with('"') {
                     &atom[1..end - 1]
+                } else if atom.starts_with('#') {
+                    atom
                 } else if atom.starts_with('$') {
                     self.string(self.slot(atom, '$')?)
                 } else {
@@ -5555,6 +5557,11 @@ fn string_atom_end(input: &str) -> Exec<usize> {
             .find('"')
             .map(|i| i + 2)
             .ok_or_else(|| "unterminated string".into());
+    }
+    if input.starts_with('#') {
+        return dialogue_color_prefix(input)
+            .map(|(_, tail)| input.len() - tail.len())
+            .ok_or_else(|| "expected #RRGGBB color".into());
     }
     let rest = if let Some(label) = input.strip_prefix('*') {
         label.trim_start()
