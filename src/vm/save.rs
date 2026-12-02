@@ -274,6 +274,8 @@ pub(super) struct Snapshot {
     staged_extended_sprites: BTreeMap<u16, Sprite>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     staged_bars: BTreeMap<u16, Bar>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    staged_number_displays: BTreeMap<u16, Sprite>,
     staged_standing: BTreeMap<StandingPosition, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     staged_standing_animations: BTreeMap<StandingPosition, StandingAnimation>,
@@ -388,8 +390,10 @@ impl Snapshot {
             .sprites
             .values_mut()
             .chain(self.scene.extended_sprites.values_mut())
+            .chain(self.scene.number_displays.values_mut())
             .chain(self.staged_sprites.values_mut())
             .chain(self.staged_extended_sprites.values_mut())
+            .chain(self.staged_number_displays.values_mut())
     }
 }
 
@@ -977,6 +981,7 @@ impl Vm<'_> {
             staged_sprites: self.staged_sprites.clone(),
             staged_extended_sprites: self.staged_extended_sprites.clone(),
             staged_bars: self.staged_bars.clone(),
+            staged_number_displays: self.staged_number_displays.clone(),
             staged_standing: self.staged_standing.clone(),
             staged_standing_animations: self.staged_standing_animations.clone(),
             staged_standing_baselines: self.staged_standing_baselines.clone(),
@@ -1335,6 +1340,7 @@ impl Vm<'_> {
         self.staged_sprites = state.staged_sprites;
         self.staged_extended_sprites = state.staged_extended_sprites;
         self.staged_bars = state.staged_bars;
+        self.staged_number_displays = state.staged_number_displays;
         self.staged_standing = state.staged_standing;
         self.staged_standing_animations = state.staged_standing_animations;
         self.staged_standing_baselines = state.staged_standing_baselines;

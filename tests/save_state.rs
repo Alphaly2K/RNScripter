@@ -2853,3 +2853,45 @@ end
     assert_eq!(vm.run(200, Some(Input::Advance), 100).unwrap(), Yield::Advance);
     assert_eq!(vm.scene().standing_opacity(Center), 255);
 }
+
+#[test]
+fn number_displays_keep_independent_slots_and_staged_updates_after_load() {
+    let program = Program::parse(
+        r#"*define
+game
+*start
+prnum 1,7,10,20,16,18,#ff0000
+print 1
+prnum 1,-1234,10,20,16,18,#00ff00
+prnum 3,1254,10,48,16,18,#0000ff
+click
+print 1
+click
+prnumclear
+print 1
+click
+end
+"#,
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::Advance);
+    assert_eq!(vm.scene().number_displays[&1].image, "  7");
+    assert!(!vm.scene().number_displays.contains_key(&3));
+
+    let slot = vm.save_state().unwrap();
+    let mut resumed = Vm::new(&program);
+    resumed.restore_state(&slot, 100).unwrap();
+    assert_eq!(resumed.scene().number_displays[&1].image, "  7");
+    assert_eq!(
+        resumed.run(100, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert_eq!(resumed.scene().number_displays[&1].image, "-12");
+    assert_eq!(resumed.scene().number_displays[&3].image, "125");
+    assert_eq!(
+        resumed.run(100, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    assert!(resumed.scene().number_displays.is_empty());
+}

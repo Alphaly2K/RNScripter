@@ -252,6 +252,9 @@ impl<'a> Draw<'a> {
                 canvas.fill_rect(Rect::new(x, y, width as u32, height as u32))?;
             }
         }
+        for display in scene.number_displays.values() {
+            self.scene_sprite(canvas, scene, display, now_ms)?;
+        }
         if !scene.window_behind_sprites && draw_dialogue {
             self.text_window(canvas, scene)?;
         }

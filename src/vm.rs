@@ -316,6 +316,9 @@ pub struct Scene {
     /// Published script bars in ascending draw order.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bars: BTreeMap<u16, Bar>,
+    /// Script number displays drawn above bars in ascending slot order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub number_displays: BTreeMap<u16, Sprite>,
     /// Temporarily mask ordinary sprites and standing portraits during presentation.
     #[serde(default)]
     pub sprites_hidden: bool,
@@ -480,6 +483,7 @@ impl Default for Scene {
             layers: BTreeMap::new(),
             extended_sprites: BTreeMap::new(),
             bars: BTreeMap::new(),
+            number_displays: BTreeMap::new(),
             sprites_hidden: false,
             extended_sprites_hidden: false,
             standing: BTreeMap::new(),
@@ -987,6 +991,7 @@ pub struct Vm<'a> {
     staged_sprites: BTreeMap<u16, Sprite>,
     staged_extended_sprites: BTreeMap<u16, Sprite>,
     staged_bars: BTreeMap<u16, Bar>,
+    staged_number_displays: BTreeMap<u16, Sprite>,
     fullscreen: bool,
     staged_standing: BTreeMap<StandingPosition, String>,
     staged_standing_animations: BTreeMap<StandingPosition, StandingAnimation>,
@@ -1171,6 +1176,7 @@ impl<'a> Vm<'a> {
             staged_sprites: BTreeMap::new(),
             staged_extended_sprites: BTreeMap::new(),
             staged_bars: BTreeMap::new(),
+            staged_number_displays: BTreeMap::new(),
             fullscreen: false,
             staged_standing: BTreeMap::new(),
             staged_standing_animations: BTreeMap::new(),
@@ -2741,6 +2747,7 @@ impl<'a> Vm<'a> {
         self.staged_sprites.clear();
         self.staged_extended_sprites.clear();
         self.staged_bars.clear();
+        self.staged_number_displays.clear();
         self.clear_staged_standing();
         self.staged_standing_order = default_standing_order();
         self.buttons.clear();
@@ -4417,6 +4424,48 @@ impl<'a> Vm<'a> {
                 count(&args, 0, 0)?;
                 self.staged_bars.clear();
             }
+            "prnum" => {
+                count(&args, 7, 7)?;
+                let id = self.number_expr(args[0])?;
+                if (0..100).contains(&id) {
+                    let value = self.number_expr(args[1])?;
+                    let x = self.number_expr(args[2])?;
+                    let y = self.number_expr(args[3])?;
+                    let width = self.number_expr(args[4])?.clamp(1, 256) as u16;
+                    let height = self.number_expr(args[5])?.clamp(1, 256) as u16;
+                    let color = self.color_expr(args[6])?;
+                    let digits = value.to_string();
+                    let digits = &digits[..digits.len().min(3)];
+                    let text = format_script_digits(format!("{digits:>3}"), self.program.encoding);
+                    self.staged_number_displays.insert(
+                        id as u16,
+                        Sprite {
+                            image: text,
+                            x,
+                            y,
+                            opacity: 255,
+                            visible: true,
+                            cell: 0,
+                            text_font_size: None,
+                            text_font: None,
+                            multiline_text: Some(MultilineTextStyle {
+                                grid: [3, 1],
+                                font_size: [width, height],
+                                spacing: [0, 0],
+                                bold: false,
+                                shadow: false,
+                                colors: vec![color],
+                            }),
+                            animation: None,
+                            transform: None,
+                        },
+                    );
+                }
+            }
+            "prnumclear" => {
+                count(&args, 0, 0)?;
+                self.staged_number_displays.clear();
+            }
             "getspsize" => {
                 count(&args, 3, 4)?;
                 let sprite = self.sprite_slot(args[0])?;
@@ -5413,6 +5462,9 @@ impl<'a> Vm<'a> {
             .extended_sprites
             .clone_from(&self.staged_extended_sprites);
         self.scene.bars.clone_from(&self.staged_bars);
+        self.scene
+            .number_displays
+            .clone_from(&self.staged_number_displays);
         self.scene.standing.clone_from(&self.staged_standing);
         self.scene
             .standing_animations
@@ -5554,13 +5606,17 @@ fn script_bytes(text: &str, encoding: ScriptEncoding) -> Exec<Cow<'_, [u8]>> {
 }
 
 fn format_script_number(value: i32, encoding: ScriptEncoding) -> String {
-    let text = value.to_string();
+    format_script_digits(value.to_string(), encoding)
+}
+
+fn format_script_digits(text: String, encoding: ScriptEncoding) -> String {
     if encoding != ScriptEncoding::ShiftJis {
         return text;
     }
     text.bytes()
         .map(|byte| match byte {
             b'-' => '－',
+            b' ' => '　',
             digit => char::from_u32('０' as u32 + u32::from(digit - b'0')).expect("decimal digit"),
         })
         .collect()
