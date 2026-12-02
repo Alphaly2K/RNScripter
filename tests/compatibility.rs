@@ -1460,11 +1460,20 @@ mov $0,prefix + marker + $1
 add $0,"/"+$1
 click
 if prefix + marker + $1 + "/" + $1 = $0 + "" && %0+1=1 mov %0,1
-goto route + $2
+gosub *Han + "dle",* Ta + "il"
 mov %0,99
-*route
-if lchk "*ROU" + $2 mov %1,2
+*resume
+if lchk *Han + "dle" goto route + $2
 end
+*route
+if $3="*tail" & lchk "*ROU" + $2 mov %1,2
+end
+*handle
+click
+getparam $3
+goto * + "continue"
+*continue
+return *r + "esume"
 "#,
     )
     .unwrap();
@@ -1473,6 +1482,15 @@ end
     assert_eq!(vm.string(0), "画面+|終/終");
     let saved = vm.save_state().unwrap();
     let mut restored = Vm::new(&program);
+    restored.restore_state(&saved, 0).unwrap();
+    assert_eq!(
+        restored.run(0, Some(Input::Advance), 100).unwrap(),
+        Yield::Advance
+    );
+    let saved = restored.save_state().unwrap();
+    let label_log = restored.save_label_log().unwrap();
+    let mut restored = Vm::new(&program);
+    restored.restore_label_log(&label_log).unwrap();
     restored.restore_state(&saved, 0).unwrap();
     assert_eq!(
         restored.run(0, Some(Input::Advance), 100).unwrap(),

@@ -3219,13 +3219,10 @@ impl<'a> Vm<'a> {
                 }
                 let saved = self.calls.last().copied().ok_or("return without gosub")?;
                 let target = if let Some(argument) = args.first() {
-                    let label = if argument.starts_with('*') {
-                        Cow::Borrowed(*argument)
-                    } else {
-                        Cow::Owned(self.string_expr(argument)?)
-                    };
+                    let label = self.string_expr(argument)?;
                     if label.starts_with('*') {
-                        Some(self.label(&label)?)
+                        let name = normalize_label(&label)?;
+                        Some(self.label_index(&name)?)
                     } else {
                         None
                     }
@@ -4715,11 +4712,10 @@ impl<'a> Vm<'a> {
                 self.write_number(NumberTarget::Scalar(slot), i32::from(value));
             } else if destination.starts_with('$') {
                 let slot = self.slot(destination, '$')?;
-                let value = match argument {
-                    Some(label) if label.starts_with('*') => label.to_owned(),
-                    Some(argument) => self.string_expr(argument)?,
-                    None => String::new(),
-                };
+                let value = argument
+                    .map(|argument| self.string_expr(argument))
+                    .transpose()?
+                    .unwrap_or_default();
                 self.strings.insert(slot, value);
             } else {
                 let slot = self.number_target(destination)?;
@@ -4896,16 +4892,8 @@ impl<'a> Vm<'a> {
         let input = input.trim_start();
         let (command, operand) = command(input);
         if command.eq_ignore_ascii_case("lchk") {
-            let (name, tail) = if let Some(label) = operand.strip_prefix('*') {
-                let end = 1 + string_atom_end(label)?;
-                (
-                    normalize_label(&operand[..end])?,
-                    operand[end..].trim_start(),
-                )
-            } else {
-                let (label, tail) = self.string_prefix(operand)?;
-                (normalize_label(&label)?, tail)
-            };
+            let (label, tail) = self.string_prefix(operand)?;
+            let name = normalize_label(&label)?;
             return Ok((self.visited_labels.contains(&name), tail));
         }
         if command.eq_ignore_ascii_case("fchk") {
@@ -4963,19 +4951,18 @@ impl<'a> Vm<'a> {
         Ok((matched, tail))
     }
 
-    fn label_name(&self, name: &str) -> Exec<String> {
-        if name.starts_with('*') {
-            normalize_label(name)
-        } else {
-            normalize_label(&self.string_expr(name)?)
-        }
+    fn label_name(&self, input: &str) -> Exec<String> {
+        normalize_label(&self.string_expr(input)?)
     }
 
-    fn label(&self, name: &str) -> Exec<usize> {
-        let name = self.label_name(name)?;
+    fn label(&self, input: &str) -> Exec<usize> {
+        self.label_index(&self.label_name(input)?)
+    }
+
+    fn label_index(&self, name: &str) -> Exec<usize> {
         self.program
             .labels
-            .get(&name)
+            .get(name)
             .copied()
             .ok_or_else(|| format!("unknown label *{name}"))
     }
@@ -5021,16 +5008,21 @@ impl<'a> Vm<'a> {
         loop {
             let end = string_atom_end(input)?;
             let atom = &input[..end];
-            let value = if atom.starts_with('"') {
-                &atom[1..end - 1]
-            } else if atom.starts_with('$') {
-                self.string(self.slot(atom, '$')?)
+            if let Some(label) = atom.strip_prefix('*') {
+                result.push('*');
+                result.push_str(&label.trim_start().to_ascii_lowercase());
             } else {
-                self.string_aliases
-                    .get(&atom.to_ascii_lowercase())
-                    .ok_or_else(|| format!("unknown string {atom:?}"))?
-            };
-            result.push_str(value);
+                let value = if atom.starts_with('"') {
+                    &atom[1..end - 1]
+                } else if atom.starts_with('$') {
+                    self.string(self.slot(atom, '$')?)
+                } else {
+                    self.string_aliases
+                        .get(&atom.to_ascii_lowercase())
+                        .ok_or_else(|| format!("unknown string {atom:?}"))?
+                };
+                result.push_str(value);
+            }
             let tail = input[end..].trim_start();
             let Some(next) = tail.strip_prefix('+') else {
                 return Ok((result, tail));
@@ -5552,12 +5544,16 @@ fn string_atom_end(input: &str) -> Exec<usize> {
             .map(|i| i + 2)
             .ok_or_else(|| "unterminated string".into());
     }
-    let rest = input
-        .strip_prefix('$')
-        .map_or(input, |name| name.trim_start_matches('%'));
+    let rest = if let Some(label) = input.strip_prefix('*') {
+        label.trim_start()
+    } else {
+        input
+            .strip_prefix('$')
+            .map_or(input, |name| name.trim_start_matches('%'))
+    };
     let prefix = input.len() - rest.len();
     let len = rest.bytes().take_while(|&byte| ident_byte(byte)).count();
-    if len == 0 {
+    if len == 0 && !input.starts_with('*') {
         Err("expected string".into())
     } else {
         Ok(prefix + len)
