@@ -1299,7 +1299,21 @@ fn ordinary_button_waits_stop_fast_forward_before_accepting_input() {
 }
 
 #[test]
-fn fast_forward_only_completes_the_bexec_wait_automatically() {
+fn fast_forward_completes_textbtnwait_before_a_button_timeout() {
+    let program = Program::parse(
+        "*start\nmov %0,99\nbtntime 0\ntextbtnwait %0\nisskip %1\ncheckkey %2,\"SKIP\"\nend\n",
+    )
+    .unwrap();
+    let mut vm = Vm::new(&program);
+    vm.set_fast_forwarding(true);
+
+    assert_eq!(vm.run(0, None, 100).unwrap(), Yield::End);
+    assert_eq!([vm.number(0), vm.number(1), vm.number(2)], [0, 1, 1]);
+    assert!(!vm.take_stop_skip_request());
+}
+
+#[test]
+fn fast_forward_completes_bexec_and_keeps_btnwait_pending() {
     let program = Program::parse("*start\nbexec $0,%0\nbtnwait %1\nend\n").unwrap();
     for already_skipping in [false, true] {
         let mut vm = Vm::new(&program);

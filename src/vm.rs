@@ -2401,11 +2401,11 @@ impl<'a> Vm<'a> {
             ) => {
                 let (slot, event_slot, preserve) = (*slot, *event_slot, *preserve);
                 let bexec = event_slot.is_some();
-                let skipping = bexec
+                let skipping = (bexec || *text_wait)
                     && input == Some(Input::Advance)
                     && (self.fast_forwarding || silent_advance);
                 let (id, event, selected) = if skipping {
-                    (-1, "SKIP".to_owned(), false)
+                    (if bexec { -1 } else { 0 }, "SKIP".to_owned(), false)
                 } else if deadline_reached {
                     let id = if *timeout_advances_text {
                         0
@@ -4008,7 +4008,7 @@ impl<'a> Vm<'a> {
                         .map(|delay| now_ms.saturating_add(u64::from(delay)))
                         .or(automatic),
                 });
-                if event_slot.is_some() && self.fast_forwarding {
+                if (text_wait || event_slot.is_some()) && self.fast_forwarding {
                     self.resume(now_ms, Some(Input::AdvanceSilently));
                 }
             }
